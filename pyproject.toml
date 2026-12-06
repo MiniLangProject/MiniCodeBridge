@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "minicodebridge"
+version = "0.1.0.dev1"
+description = "A self-hosted Flask portal and native MiniLang bridge to local OpenCode sessions"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{name = "Nils Kopal"}]
+dependencies = [
+  "Flask>=3.1.3,<4",
+  "flask-sock>=0.7,<0.8",
+]
+
+[project.optional-dependencies]
+production = ["gunicorn>=23,<26; sys_platform != 'win32'"]
+test = ["pytest>=8,<10", "websockets>=14,<16", "httpx>=0.27,<1", "cryptography>=43"]
+
+[project.urls]
+Homepage = "https://github.com/MiniLangProject/MiniCodeBridge"
+Issues = "https://github.com/MiniLangProject/MiniCodeBridge/issues"
+
+[tool.setuptools]
+package-dir = {"" = "server"}
+
+[tool.setuptools.packages.find]
+where = ["server"]
+
+[tool.setuptools.package-data]
+minicodebridge = ["templates/*.html", "static/*.css", "static/*.js", "static/*.mjs"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["server"]

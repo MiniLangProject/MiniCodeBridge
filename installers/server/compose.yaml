@@ -1,0 +1,35 @@
+services:
+  server:
+    build:
+      context: ../..
+      dockerfile: installers/server/Dockerfile
+    restart: unless-stopped
+    environment:
+      MCB_SECRET_KEY: ${MCB_SECRET_KEY:?Set a long random MCB_SECRET_KEY in .env}
+      MCB_DATABASE: /data/minicodebridge.sqlite3
+      MCB_TRUST_PROXY: "1"
+    volumes:
+      - bridge-data:/data
+    expose:
+      - "8000"
+    security_opt:
+      - no-new-privileges:true
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      MCB_DOMAIN: ${MCB_DOMAIN:?Set MCB_DOMAIN to your public hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - server
+
+volumes:
+  bridge-data:
+  caddy-data:
+  caddy-config:

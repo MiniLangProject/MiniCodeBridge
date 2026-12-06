@@ -1,0 +1,348 @@
+"""Security and delivery invariants for the first relay implementation."""
+
+import json
+import queue
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from minicodebridge import create_app, db
+from minicodebridge.bridge import AgentConnection, Bridge, BridgeError, validate_request
+
+
+PASSWORD = "a-long-test-password-2026"
+
+
+@pytest.fixture
+def app(tmp_path):
+    app = create_app({
+        "TESTING": True,
+        "SECRET_KEY": "test-secret-with-more-than-thirty-two-characters",
+        "DATABASE": str(tmp_path / "bridge.sqlite3"),
+        "ALLOW_HTTP": True,
+        "RPC_TIMEOUT": 0.1,
+        "SSE_HEARTBEAT": 0.01,
+    })
+    with app.app_context():
+        db.create_user("admin", PASSWORD, True)
+        db.create_user("alice", PASSWORD)
+        db.create_user("bob", PASSWORD)
+    return app
+
+
+def sign_in(app, username="alice"):
+    client = app.test_client()
+    assert client.get("/login").status_code == 200
+    with client.session_transaction() as state:
+        csrf = state["login_csrf"]
+    response = client.post("/login", data={
+        "username": username, "password": PASSWORD, "csrf_token": csrf,
+    })
+    assert response.status_code == 302
+    current = client.get("/api/me").json
+    return client, {"X-CSRF-Token": current["csrf_token"]}, current
+
+
+def pair(app, client, headers, name="Workstation"):
+    code = client.post("/api/pairing-codes", headers=headers, json={}).json["code"]
+    response = app.test_client().post("/api/agent/register", json={
+        "code": code, "name": name, "platform": "linux", "version": "0.1.0",
+    })
+    assert response.status_code == 201
+    return response.json
+
+
+class FakeSocket:
+    def __init__(self):
+        self.sent = queue.Queue()
+        self.closed = False
+        self.on_send = None
+
+    def send(self, value):
+        if self.closed:
+            raise RuntimeError("closed")
+        message = json.loads(value)
+        self.sent.put(message)
+        if self.on_send:
+            self.on_send(message)
+
+    def close(self, **_kwargs):
+        self.closed = True
+
+
+def attach(app, device_id):
+    socket = FakeSocket()
+    connection = AgentConnection(device_id, socket)
+    with app.app_context():
+        app.extensions["bridge"].attach(connection, lambda: db.device_authorized(device_id))
+    return connection, socket
+
+
+def test_login_logout_csrf_and_session_replay(app):
+    anonymous = app.test_client()
+    assert anonymous.get("/api/me").status_code == 401
+    assert anonymous.post("/api/pairing-codes", json={}).status_code == 401
+    anonymous.get("/login")
+    assert anonymous.post("/login", data={"username": "alice", "password": PASSWORD}).status_code == 403
+    client, headers, _ = sign_in(app)
+    old_cookie = client.get_cookie("mcb_session").value
+    assert client.post("/api/pairing-codes", json={}).status_code == 403
+    assert client.post("/api/pairing-codes", headers={"X-CSRF-Token": "wrong"}, json={}).status_code == 403
+    assert client.post("/logout", headers=headers).status_code == 302
+    replay = app.test_client()
+    replay.set_cookie("mcb_session", old_cookie)
+    assert replay.get("/api/me").status_code == 401
+
+
+def test_passwords_and_device_secrets_are_hashed(app):
+    client, headers, _ = sign_in(app)
+    paired = pair(app, client, headers)
+    with app.app_context():
+        row = db.get_db().execute("SELECT * FROM devices WHERE id=?", (paired["device_id"],)).fetchone()
+        assert row["token_hash"] == db.token_hash(paired["device_token"])
+        assert paired["device_token"] not in dict(row).values()
+        user = db.get_db().execute("SELECT * FROM users WHERE username='alice'").fetchone()
+        assert user["password_hash"] != PASSWORD
+        assert db.get_db().execute("SELECT COUNT(*) FROM pairing_codes").fetchone()[0] == 0
+    public = client.get("/api/devices").json
+    assert "token" not in json.dumps(public)
+    assert "password" not in json.dumps(public)
+
+
+def test_pairing_code_is_single_use_under_concurrent_redemption(app):
+    client, headers, _ = sign_in(app)
+    code = client.post("/api/pairing-codes", headers=headers, json={}).json["code"]
+    gate = threading.Barrier(2)
+
+    def register():
+        gate.wait()
+        return app.test_client().post("/api/agent/register", json={
+            "code": code, "name": "Workstation", "platform": "linux", "version": "0.1.0",
+        }).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = sorted(pool.map(lambda _: register(), range(2)))
+    assert statuses == [201, 401]
+    assert len(client.get("/api/devices").json["devices"]) == 1
+
+
+def test_pairing_expiry_and_input_validation_do_not_create_devices(app):
+    client, headers, _ = sign_in(app)
+    code = client.post("/api/pairing-codes", headers=headers, json={}).json["code"]
+    body = {"code": code, "name": "x" * 81, "platform": "linux", "version": "0.1.0"}
+    assert app.test_client().post("/api/agent/register", json=body).status_code == 400
+    with app.app_context():
+        row = db.get_db().execute("SELECT * FROM pairing_codes").fetchone()
+        assert row is not None
+        db.get_db().execute("UPDATE pairing_codes SET expires_at=?", (db.now() - 1,))
+    body["name"] = "Workstation"
+    assert app.test_client().post("/api/agent/register", json=body).status_code == 401
+    assert client.get("/api/devices").json == {"devices": []}
+
+
+def test_device_owner_isolation_including_administrators(app):
+    alice, alice_headers, _ = sign_in(app)
+    paired = pair(app, alice, alice_headers)
+    device_id = paired["device_id"]
+    for username in ["bob", "admin"]:
+        other, headers, _ = sign_in(app, username)
+        assert other.get("/api/devices").json == {"devices": []}
+        assert other.post(f"/api/devices/{device_id}/revoke", headers=headers).status_code == 404
+        assert other.get(f"/api/devices/{device_id}/events").status_code == 404
+        assert other.post(f"/api/devices/{device_id}/request", headers=headers, json={
+            "method": "GET", "path": "/api/project", "body": None,
+        }).status_code == 404
+    assert alice.get("/api/devices").json["devices"][0]["revoked"] is False
+
+
+def test_admin_user_management_and_active_session_invalidation(app):
+    alice, alice_headers, me = sign_in(app)
+    paired = pair(app, alice, alice_headers)
+    connection, socket = attach(app, paired["device_id"])
+    assert alice.get("/api/admin/users").status_code == 403
+    admin, admin_headers, _ = sign_in(app, "admin")
+    response = admin.post("/api/admin/users", headers=admin_headers, json={
+        "username": "carol", "password": PASSWORD, "is_admin": False,
+    })
+    assert response.status_code == 201
+    assert response.json["user"]["username"] == "carol"
+    assert admin.post("/api/admin/users", headers=admin_headers, json={
+        "username": "Carol", "password": PASSWORD,
+    }).status_code == 409
+    assert admin.patch(f"/api/admin/users/{me['id']}", headers=admin_headers, json={"active": False}).status_code == 200
+    assert alice.get("/api/me").status_code == 401
+    assert socket.closed and connection.closed
+    with app.app_context():
+        assert db.agent_device(paired["device_token"]) is None
+    admin_me = admin.get("/api/me").json
+    assert admin.patch(f"/api/admin/users/{admin_me['id']}", headers=admin_headers, json={"active": False}).status_code == 409
+
+
+def test_revocation_disconnects_an_existing_agent_and_wakes_pending_rpc(app):
+    client, headers, _ = sign_in(app)
+    paired = pair(app, client, headers)
+    device_id = paired["device_id"]
+    connection, socket = attach(app, device_id)
+    assert client.get("/api/devices").json["devices"][0]["online"] is True
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(connection.submit, {"method": "GET", "path": "/api/project", "body": None}, 5)
+        socket.sent.get(timeout=1)
+        assert client.post(f"/api/devices/{device_id}/revoke", headers=headers).status_code == 200
+        with pytest.raises(BridgeError, match="revoked"):
+            future.result(timeout=1)
+    assert socket.closed
+    assert client.get("/api/devices").json["devices"][0]["revoked"] is True
+    assert client.get(f"/api/devices/{device_id}/events").status_code == 410
+    with app.app_context():
+        assert db.agent_device(paired["device_token"]) is None
+        with pytest.raises(BridgeError):
+            app.extensions["bridge"].attach(AgentConnection(device_id, FakeSocket()), lambda: db.device_authorized(device_id))
+
+
+def test_relay_returns_real_upstream_status_and_body(app):
+    client, headers, _ = sign_in(app)
+    paired = pair(app, client, headers)
+    connection, socket = attach(app, paired["device_id"])
+
+    def reply(message):
+        assert message["path"] == "/api/project?archived=true"
+        connection.resolve({"type": "response", "id": message["id"], "status": 200, "body": '[{"id":"project1"}]'})
+
+    socket.on_send = reply
+    result = client.post(f"/api/devices/{paired['device_id']}/request", headers=headers, json={
+        "method": "GET", "path": "/api/project?archived=true", "body": None,
+    })
+    assert result.status_code == 200
+    assert result.json == {"status": 200, "body": '[{"id":"project1"}]'}
+
+
+def test_relay_timeout_does_not_repeat_a_possibly_accepted_prompt(app):
+    client, headers, _ = sign_in(app)
+    paired = pair(app, client, headers)
+    connection, socket = attach(app, paired["device_id"])
+    result = client.post(f"/api/devices/{paired['device_id']}/request", headers=headers, json={
+        "method": "POST", "path": "/api/session/session123/prompt", "body": '{"text":"continue"}',
+    })
+    assert result.status_code == 504
+    assert "unknown" in result.json["error"]
+    assert socket.sent.qsize() == 1
+    sent = socket.sent.get()
+    # A late response is harmless; it must not become the next request's reply.
+    connection.resolve({"type": "response", "id": sent["id"], "status": 200, "body": "{}"})
+    assert not connection.pending
+
+
+def test_second_inflight_request_is_rejected_without_sending():
+    socket = FakeSocket()
+    connection = AgentConnection("device1", socket)
+    request = {"method": "GET", "path": "/api/project", "body": None}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(connection.submit, request, 2)
+        sent = socket.sent.get(timeout=1)
+        with pytest.raises(BridgeError) as rejected:
+            connection.submit(request, 2)
+        assert rejected.value.status == 429
+        assert socket.sent.empty()
+        connection.resolve({"type": "response", "id": sent["id"], "status": 200, "body": "[]"})
+        assert first.result(timeout=1) == {"status": 200, "body": "[]"}
+
+
+@pytest.mark.parametrize("request_value", [
+    {"method": "GET", "path": "https://example.com/api/project"},
+    {"method": "GET", "path": "//example.com/api/project"},
+    {"method": "GET", "path": "/api/config"},
+    {"method": "GET", "path": "/api/credential"},
+    {"method": "GET", "path": "/api/session/../credential"},
+    {"method": "GET", "path": "/api/session/%2e%2e/credential"},
+    {"method": "GET", "path": "/api/project?url=https%3A%2F%2Fexample.com"},
+    {"method": "GET", "path": "/api/session?directory=x%0d%0aAuthorization%3Asecret"},
+    {"method": "GET", "path": "/api/session?limit=1&limit=2"},
+    {"method": "GET", "path": "/api/session?limit=999999"},
+    {"method": "POST", "path": "/api/session/x/shell", "body": '{"command":"anything"}'},
+    {"method": "DELETE", "path": "/api/session/x"},
+    {"method": "GET", "path": "/api/project", "body": "{}"},
+    {"method": "POST", "path": "/api/session", "body": "not JSON"},
+])
+def test_relay_rejects_unexposed_or_ambiguous_routes(request_value):
+    with pytest.raises(ValueError):
+        validate_request(request_value)
+
+
+@pytest.mark.parametrize("request_value", [
+    {"method": "GET", "path": "/api/session?project=p1&order=desc&limit=50"},
+    {"method": "GET", "path": "/api/session?cursor=eyJpZCI6MX0%3D&limit=50"},
+    {"method": "GET", "path": "/session?directory=C%3A%5CProjects%5CWusel"},
+    {"method": "GET", "path": "/api/session/x/message?order=desc&limit=50"},
+    {"method": "POST", "path": "/api/session/x/interrupt?resume=false", "body": None},
+    {"method": "POST", "path": "/api/session", "body": '{"location":{"directory":"/work"}}'},
+    {"method": "POST", "path": "/session/x/prompt_async?directory=%2Fwork", "body": '{"parts":[{"type":"text","text":"hi"}]}'},
+])
+def test_both_supported_opencode_route_families(request_value):
+    assert validate_request(request_value)["path"] == request_value["path"]
+
+
+def test_sse_queue_overflow_requests_an_authoritative_resync():
+    bridge = Bridge()
+    channel = bridge.subscribe("device")
+    for index in range(100):
+        bridge.publish("device", "opencode", {"index": index})
+    output = []
+    while not channel.empty():
+        output.append(channel.get_nowait())
+    assert len(output) <= 32
+    assert any(kind == "resync" for kind, _ in output)
+    bridge.unsubscribe("device", channel)
+    assert not bridge.subscribers
+
+
+def test_old_socket_cleanup_cannot_remove_a_replacement_connection():
+    bridge = Bridge()
+    old = AgentConnection("same-device", FakeSocket())
+    new = AgentConnection("same-device", FakeSocket())
+    bridge.attach(old, lambda: True)
+    bridge.attach(new, lambda: True)
+    bridge.detach(old)
+    assert old.closed
+    assert bridge.online("same-device")
+    assert bridge.connections["same-device"] is new
+
+
+def test_websocket_authentication_and_origin_are_checked_before_upgrade(app):
+    client, headers, _ = sign_in(app)
+    paired = pair(app, client, headers)
+    assert app.test_client().get("/api/agent/connect").status_code == 401
+    assert app.test_client().get("/api/agent/connect", headers={
+        "Authorization": "Bearer " + paired["device_token"], "Origin": "https://attacker.example",
+    }).status_code == 403
+
+
+def test_secure_transport_default_and_loopback_development_limit(tmp_path):
+    secure = create_app({
+        "TESTING": True, "SECRET_KEY": "another-long-test-secret-more-than-thirty-two",
+        "DATABASE": str(tmp_path / "secure.sqlite3"),
+    })
+    client = secure.test_client()
+    assert client.get("/healthz").status_code == 200
+    assert client.get("/login").status_code == 400
+    response = client.get("/login", base_url="https://bridge.example")
+    assert response.status_code == 200
+    cookie = response.headers.get("Set-Cookie")
+    assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Lax" in cookie
+    assert response.headers["Content-Security-Policy"]
+    assert client.get("/login", headers={"X-Forwarded-Proto": "https"}).status_code == 400
+    secure.config["ALLOW_HTTP"] = True
+    assert client.get("/login", environ_overrides={"REMOTE_ADDR": "203.0.113.1"}).status_code == 400
+
+
+def test_explicit_proxy_mode_accepts_the_deployment_tls_header(tmp_path):
+    app = create_app({
+        "TESTING": True, "SECRET_KEY": "another-long-test-secret-more-than-thirty-two",
+        "DATABASE": str(tmp_path / "proxy.sqlite3"), "TRUST_PROXY": True,
+    })
+    response = app.test_client().get("/login", headers={
+        "X-Forwarded-Proto": "https", "X-Forwarded-Host": "bridge.example",
+    })
+    assert response.status_code == 200
+    assert "Secure" in response.headers["Set-Cookie"]

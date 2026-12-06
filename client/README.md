@@ -1,0 +1,75 @@
+# MiniCodeBridge native connector
+
+This component is written in MiniLang and targets **Windows x64** and **Linux x64 with glibc**. The resulting program needs neither Python nor Node.js. Python is used only by the optional build helper and development tests.
+
+## Current functionality
+
+- Register with a short-lived portal pairing code over HTTPS.
+- Keep an authenticated, outbound WSS connection to the portal.
+- Relay a small allowlist of project/session/chat HTTP operations to a fixed local OpenCode endpoint, preserving its original IDs and response bodies.
+- Validate server certificates and hostnames, mask client WebSocket frames, handle fragmented text frames and Ping/Pong, bound input sizes, and reconnect with backoff.
+- Store pairing credentials in an owner-only file on Linux and with per-user Windows DPAPI encryption on Windows.
+- Read the local OpenCode password from an environment variable; do not send it to the portal.
+
+**This is the initial RPC connector.** Native forwarding of OpenCode's SSE event stream, automatic background-service discovery, permission/question interactions, installers, and a tray UI are later milestones. The web application currently refreshes through RPC. Do not describe this version as complete OpenCode feature parity or token-by-token streaming.
+
+## Build
+
+Use the matching compiler and standard library from MiniLang 1.3.20 or newer. No toolchain is downloaded by the build scripts.
+
+```sh
+python3 build.py --compiler /path/to/MiniLangCompilerPy/mlc_win64.py --target all --test
+```
+
+Alternatively use a native compiler:
+
+```sh
+python3 build.py --compiler /path/to/mlc --stdlib /path/to/compiler-package --target all --test
+```
+
+`--stdlib` is the directory containing `std/`. Outputs are `build/minicodebridge-agent`, `build/minicodebridge-agent.exe`, and a `build-info.json` manifest with compiler revision and SHA-256 values. On Windows run the same helper with `python` or use `build.ps1`. Cross-compilation of a Windows executable is not a Windows runtime test.
+
+Linux TLS/crypto uses `libssl.so.3` and `libcrypto.so.3`, along with the system CA store. Windows uses Schannel and BCrypt. TLS 1.2 is the minimum, with stronger versions negotiated where available. CPU architectures other than x64 and musl distributions are outside this first target matrix.
+
+## Pair and run
+
+First find the API URL of the **same OpenCode service used by your local client**. For current OpenCode versions, inspect `opencode service status`; older versions may require an explicitly configured local server. Run the connector as the same operating-system user. This first version requires an explicit endpoint rather than guessing a service or starting a second backend.
+
+```sh
+./build/minicodebridge-agent probe --opencode http://127.0.0.1:4096
+
+./build/minicodebridge-agent pair \
+  --server https://bridge.example.com \
+  --code CODE_FROM_PORTAL \
+  --name "Workstation" \
+  --opencode http://127.0.0.1:4096
+
+./build/minicodebridge-agent connect
+```
+
+Port `4096` is an example, not automatic service discovery. Use the actual URL reported by your installation. `OPENCODE_PASSWORD` supplies local Basic authentication if set; `--password-env NAME` selects another environment variable at pairing time. Set the same variable in the environment of the subsequent `connect` process.
+
+`status` prints the saved configuration without the token. It does not claim that a background connection is online. `--config /absolute/path/agent.json` selects a different configuration for all commands. Pairing again requires `--replace`; revoke the previous device in the portal when replacing its identity.
+
+Default configuration locations:
+
+| System | Location and protection |
+| --- | --- |
+| Linux | `$XDG_CONFIG_HOME/minicodebridge/agent.json`, falling back to `$HOME/.config/minicodebridge/agent.json`; mode 0600, current owner, symlinks rejected on read |
+| Windows | `%LOCALAPPDATA%\MiniCodeBridge\agent.json`; DPAPI encryption tied to the current Windows user |
+
+On Linux, `--ca-file /path/to/ca.pem` at pairing time configures an additional deployment CA. It is also used for subsequent WSS connections. Schannel uses the Windows certificate store; import your deployment CA there instead. There is deliberately no `--insecure` switch.
+
+For a local development server only, pairing with `--allow-http-loopback` permits HTTP/WS to **`localhost` or `127.0.0.1`**. The option is persisted explicitly and cannot enable cleartext connections to other hosts. The OpenCode endpoint itself must also be on one of those two loopback names. IPv6 and HTTP proxies are not supported in this initial transport.
+
+## Execution and delivery rules
+
+The connector processes one RPC at a time; the matching server must allow only one in-flight request per device. Local TCP connects time out after three seconds. Once connected, each HTTP exchange has a ten-second absolute I/O deadline and shorter per-call timeouts, so the connector returns to WebSocket Ping/Pong handling promptly. Large or slow replies fail with an explicit error. The UI should use OpenCode's asynchronous prompt endpoint for long-running work.
+
+An HTTP or WSS failure never replays a prompt. A local failure after sending may mean that OpenCode already accepted the request. The response reports unknown delivery, and the caller must reload the actual session before deciding to send anything again. Ordinary reconnects re-establish only the transport.
+
+Limits: 64 KiB HTTP headers, 4 MiB local HTTP response bodies, 1 MiB relayed request bodies, 8 MiB complete WebSocket messages, 128-character identifiers, and bounded JSON envelope nesting. The server and connector independently reject credential/configuration routes, arbitrary URLs, encoded path traversal, unsupported methods and unsupported query parameters.
+
+## Development checks
+
+`build.py --test` executes native JSON, Unicode, URL, route-policy, header-boundary and WebSocket-handshake checks. The repository's `tests/test_native_integration.py` additionally runs the actual Linux executable through HTTPS pairing, a verified TLS WebSocket, authenticated local OpenCode fixtures and revocation. These fixture tests do not establish compatibility with every real OpenCode release.

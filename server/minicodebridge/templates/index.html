@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="same-origin">
+  <title>MiniCodeBridge</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <script type="module" src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+<body class="app-page">
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="MiniCodeBridge home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>MiniCode<span class="brand-light">Bridge</span></span></a>
+    <nav class="main-nav" aria-label="Main navigation">
+      <button class="nav-button active" data-view="workspace" aria-current="page">Workspace</button>
+      <button class="nav-button" data-view="devices">Computers <span id="device-count" class="count">0</span></button>
+      <button class="nav-button" data-view="admin" id="admin-nav" hidden>Users</button>
+    </nav>
+    <div class="account-actions"><span id="account-name" class="account-name">Connecting…</span><button class="button ghost small-button" id="logout-button">Sign out</button></div>
+  </header>
+  <div id="global-notice" class="global-notice" role="status" aria-live="polite" hidden></div>
+  <main id="main-content" class="app-main">
+    <section id="view-workspace" class="workspace-view" aria-label="Workspace">
+      <aside class="workspace-sidebar" id="workspace-sidebar">
+        <div class="sidebar-section computer-section">
+          <div class="section-label"><label for="device-select">COMPUTER</label><button class="icon-button" id="add-computer-sidebar" aria-label="Add computer" title="Add computer">+</button></div>
+          <select id="device-select" aria-label="Select a computer"><option value="">Select a computer</option></select>
+          <p id="device-status" class="status-line muted"><span class="status-dot"></span><span>No computer selected</span></p>
+        </div>
+        <div class="sidebar-section project-section">
+          <label class="section-label" for="project-select">PROJECT</label>
+          <select id="project-select" disabled><option value="">Select a project</option></select>
+          <p id="project-path" class="path-text"></p>
+        </div>
+        <div class="chat-list-heading"><span class="section-label">CONVERSATIONS <span id="session-count" class="count">0</span></span><button class="icon-button" id="new-chat-button" aria-label="New conversation" title="New conversation" disabled>+</button></div>
+        <label class="sr-only" for="session-search">Filter loaded conversations</label><input id="session-search" class="search-input" type="search" placeholder="Filter conversations…" disabled>
+        <div id="session-list" class="session-list" role="list" aria-label="Conversations"><p class="sidebar-hint">Select a connected computer to browse its projects.</p></div>
+        <button id="more-sessions" class="button ghost load-more" hidden>Load more conversations</button>
+        <div class="sidebar-footer"><span class="tiny-status-dot"></span><span>Your projects stay on your computer.</span></div>
+      </aside>
+      <section class="conversation-panel" aria-labelledby="conversation-title">
+        <header class="conversation-header">
+          <button class="button ghost mobile-sidebar-toggle" id="sidebar-toggle" aria-expanded="false" aria-controls="workspace-sidebar">Browse</button>
+          <div class="conversation-heading"><p id="conversation-context" class="eyebrow">YOUR WORKSPACE</p><h1 id="conversation-title">Ready when you are.</h1></div>
+          <div class="conversation-actions"><span id="sync-status" class="sync-status">Choose a computer</span><button id="refresh-chat-button" class="button ghost small-button" disabled>Refresh</button></div>
+        </header>
+        <div id="workspace-notice" class="notice workspace-notice" role="status" aria-live="polite" hidden></div>
+        <div id="conversation-scroll" class="conversation-scroll">
+          <div id="workspace-empty" class="empty-state">
+            <div class="empty-symbol" aria-hidden="true">↗</div><p class="eyebrow">LOCAL WORK. OPEN ACCESS.</p><h2 id="empty-title">Bring your workspace with you.</h2><p id="empty-description">Connect a computer to browse your existing OpenCode projects and continue a conversation.</p><button id="empty-add-button" class="button primary">Connect a computer <span aria-hidden="true">+</span></button>
+            <div class="empty-features"><span>Existing conversations</span><span>Native connector</span><span>Your own server</span></div>
+          </div>
+          <button id="older-messages" class="button ghost load-more older-messages" hidden>Load earlier messages</button>
+          <div id="message-list" class="message-list" aria-label="Conversation messages"></div>
+        </div>
+        <form id="composer-form" class="composer" hidden>
+          <label class="sr-only" for="prompt-input">Message OpenCode</label>
+          <textarea id="prompt-input" rows="3" placeholder="Continue this conversation…" maxlength="65536" disabled></textarea>
+          <div class="composer-footer"><span id="composer-hint" class="muted small">Ctrl / ⌘ + Enter to send</span><div class="composer-buttons"><button type="button" class="button ghost" id="abort-button" disabled>Stop</button><button type="submit" class="button primary" id="send-button" disabled>Send message <span aria-hidden="true">↑</span></button></div></div>
+        </form>
+      </section>
+    </section>
+    <section id="view-devices" class="management-view" aria-labelledby="computers-title" hidden>
+      <header class="page-heading"><div><p class="eyebrow">YOUR CONNECTIONS</p><h1 id="computers-title">Computers</h1><p class="muted">Choose where your OpenCode work happens.</p></div><button id="add-computer-button" class="button primary">Add computer <span aria-hidden="true">+</span></button></header>
+      <div id="devices-grid" class="devices-grid"></div>
+      <div class="management-note"><h2>One connection, your existing workspace.</h2><p>Run the MiniCodeBridge connector under the same user account as OpenCode. A computer must be online and connected before you can open or continue its conversations.</p></div>
+    </section>
+    <section id="view-admin" class="management-view" aria-labelledby="users-title" hidden>
+      <header class="page-heading"><div><p class="eyebrow">ADMINISTRATION</p><h1 id="users-title">Users</h1><p class="muted">Manage who can sign in to this MiniCodeBridge server.</p></div></header>
+      <div class="admin-layout"><section class="panel"><h2>Accounts</h2><div id="users-list" class="users-list"><p class="muted">Loading accounts…</p></div></section><section class="panel"><h2>Create account</h2><form id="create-user-form" class="stack-form"><label for="new-username">Username</label><input id="new-username" autocomplete="off" minlength="3" maxlength="64" required><p class="field-hint">3–64 letters, digits, dots, underscores or hyphens.</p><label for="new-password">Initial password</label><input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required><p class="field-hint">Use at least 12 characters.</p><label for="new-role">Role</label><select id="new-role"><option value="user">User</option><option value="admin">Administrator</option></select><button class="button primary wide" type="submit">Create account</button></form></section></div>
+    </section>
+  </main>
+  <dialog id="pairing-dialog" class="modal" aria-labelledby="pairing-title">
+    <div class="modal-heading"><div><p class="eyebrow">CONNECT YOUR COMPUTER</p><h2 id="pairing-title">Create a new bridge</h2></div><button class="icon-button" id="close-pairing" aria-label="Close pairing dialog">×</button></div>
+    <p class="muted">Open the MiniCodeBridge connector on your computer and use this server address and pairing code.</p>
+    <label for="pairing-server">Server address</label><input id="pairing-server" readonly>
+    <label for="pairing-code">One-time pairing code</label><div class="copy-field"><input id="pairing-code" class="pairing-code" readonly value="Generating…"><button class="button secondary" id="copy-pairing" disabled>Copy</button></div>
+    <p id="pairing-expiry" class="field-hint" role="status">Preparing a one-time code…</p><div id="pairing-notice" class="notice" role="status" hidden></div>
+    <div class="modal-footer"><p class="small muted">Your computer will appear here after pairing.</p><button class="button ghost" id="new-pairing-code">New code</button></div>
+  </dialog>
+  <dialog id="confirm-dialog" class="modal compact-modal" aria-labelledby="confirm-title"><h2 id="confirm-title">Confirm action</h2><p id="confirm-description" class="muted"></p><div class="confirm-actions"><button class="button ghost" id="confirm-cancel">Cancel</button><button class="button danger" id="confirm-accept">Confirm</button></div></dialog>
+  <noscript><div class="noscript-notice">JavaScript is required to browse and control your connected computers.</div></noscript>
+</body>
+</html>

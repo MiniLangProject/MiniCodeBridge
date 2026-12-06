@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="same-origin">
+  <title>Sign in · MiniCodeBridge</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body class="login-page">
+  <main class="login-shell">
+    <section class="login-story" aria-labelledby="welcome-title">
+      <a class="brand" href="/" aria-label="MiniCodeBridge home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>MiniCode<span class="brand-light">Bridge</span></span></a>
+      <div class="login-intro">
+        <p class="eyebrow">YOUR LOCAL WORKSPACE, CONNECTED</p>
+        <h1 id="welcome-title">Pick up where<br>you left off.</h1>
+        <p class="login-description">Your OpenCode projects and conversations, accessible from your browser. The work stays on your computer.</p>
+        <div class="connection-illustration" aria-hidden="true"><span class="connection-node">YOUR COMPUTER</span><span class="connection-line"></span><span class="connection-node accent-node">YOUR BROWSER</span></div>
+      </div>
+      <p class="muted small">A MiniLang Project application</p>
+    </section>
+    <section class="login-card" aria-labelledby="signin-title">
+      <p class="eyebrow">WELCOME BACK</p>
+      <h2 id="signin-title">Sign in to your bridge</h2>
+      <p class="muted">Use the account provided by your administrator.</p>
+      {% if error %}<div class="notice notice-error" role="alert">{{ error }}</div>{% endif %}
+      <form method="post" action="/login" class="stack-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" autocomplete="username" maxlength="64" required autofocus value="{{ request.form.get('username', '') }}">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="button primary wide" type="submit">Sign in <span aria-hidden="true">→</span></button>
+      </form>
+      <p class="login-footnote">Account access is managed by your administrator.</p>
+    </section>
+  </main>
+</body>
+</html>

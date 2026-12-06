@@ -1,0 +1,6 @@
+{$MCB_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy server:8000 {
+        flush_interval -1
+    }
+}

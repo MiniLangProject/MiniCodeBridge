@@ -1,0 +1,33 @@
+# Local state and secrets
+.env
+.env.*
+!.env.example
+instance/
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.pem
+*.key
+agent-config.json
+device-token*
+logs/
+
+# Build output and language environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+client/bin/
+*.exe
+*.pdb
+*.mlo
+*.zip
+*.tar.gz
+node_modules/
+.DS_Store

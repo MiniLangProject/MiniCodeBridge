@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+instance
+build
+dist
+client
+tests
+__pycache__
+.pytest_cache
+*.egg-info
+*.sqlite*
+*.db
+*.pem
+*.key

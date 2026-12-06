@@ -1,0 +1,10 @@
+MiniCodeBridge
+Copyright 2026 Nils Kopal
+
+MiniCodeBridge is an independent MiniLangProject project.
+It is not affiliated with or endorsed by the OpenCode team.
+
+The local connector uses the MiniLang standard library, licensed under Apache-2.0.
+The server uses Flask and Flask-Sock and their transitive dependencies under
+their respective licenses. TLS is provided by the target operating system's
+Schannel or OpenSSL implementation; these libraries retain their own licenses.

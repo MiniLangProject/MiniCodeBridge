@@ -1,0 +1,516 @@
+"""MiniCodeBridge: authenticated access to user-owned OpenCode connectors."""
+
+from __future__ import annotations
+
+import getpass
+import hmac
+import json
+import os
+import queue
+import secrets
+import sqlite3
+import threading
+import time
+import uuid
+from collections import OrderedDict, deque
+from functools import wraps
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import click
+from flask import (
+    Flask, Response, g, jsonify, redirect, render_template, request,
+    session, stream_with_context,
+)
+from flask_sock import Sock
+from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from . import db
+from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, validate_request
+
+
+__version__ = "0.1.0"
+
+
+class RateLimiter:
+    """Bounded process-local throttling; deployments use one relay process."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.buckets = OrderedDict()
+
+    def allow(self, key: tuple, limit: int, period: int) -> bool:
+        timestamp = time.monotonic()
+        with self.lock:
+            timestamps = self.buckets.setdefault(key, deque())
+            self.buckets.move_to_end(key)
+            while timestamps and timestamps[0] <= timestamp - period:
+                timestamps.popleft()
+            if len(timestamps) >= limit:
+                return False
+            timestamps.append(timestamp)
+            while len(self.buckets) > 4096:
+                self.buckets.popitem(last=False)
+            return True
+
+
+def create_app(config: dict | None = None) -> Flask:
+    app = Flask(__name__, instance_relative_config=True)
+    app.config.from_mapping(
+        SECRET_KEY=os.environ.get("MCB_SECRET_KEY"),
+        DATABASE=os.environ.get("MCB_DATABASE", str(Path(app.instance_path) / "bridge.sqlite3")),
+        ALLOW_HTTP=os.environ.get("MCB_ALLOW_HTTP") == "1",
+        TRUST_PROXY=os.environ.get("MCB_TRUST_PROXY") == "1",
+        SESSION_COOKIE_NAME="mcb_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=True,
+        SESSION_LIFETIME=12 * 60 * 60,
+        PAIRING_LIFETIME=10 * 60,
+        RPC_TIMEOUT=30.0,
+        SSE_HEARTBEAT=15.0,
+        MAX_CONTENT_LENGTH=2 * 1024 * 1024,
+        SOCK_SERVER_OPTIONS={"ping_interval": 25, "max_message_size": 8 * 1024 * 1024},
+    )
+    if config:
+        app.config.update(config)
+    secret = app.config["SECRET_KEY"]
+    if not isinstance(secret, str) or len(secret) < 32:
+        raise RuntimeError("Set MCB_SECRET_KEY to a persistent random secret of at least 32 characters.")
+    app.config["SESSION_COOKIE_SECURE"] = not app.config["ALLOW_HTTP"]
+    if app.config["TRUST_PROXY"]:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    app.teardown_appcontext(db.close_db)
+    with app.app_context():
+        db.initialize()
+
+    bridge = Bridge()
+    limiter = RateLimiter()
+    app.extensions["bridge"] = bridge
+    app.extensions["rate_limiter"] = limiter
+    dummy_password = generate_password_hash(secrets.token_urlsafe(32))
+
+    def error(message: str, status: int = 400):
+        return jsonify(error=message), status
+
+    def json_object():
+        value = request.get_json(silent=True)
+        if not isinstance(value, dict):
+            raise ValueError("A JSON object is required.")
+        return value
+
+    def require_user(function):
+        @wraps(function)
+        def guarded(*args, **kwargs):
+            if g.user is None:
+                return error("Please sign in.", 401)
+            return function(*args, **kwargs)
+        return guarded
+
+    def require_admin(function):
+        @wraps(function)
+        @require_user
+        def guarded(*args, **kwargs):
+            if not g.user["is_admin"]:
+                return error("Administrator access is required.", 403)
+            return function(*args, **kwargs)
+        return guarded
+
+    def owned_device(device_id: str):
+        return db.get_db().execute(
+            "SELECT * FROM devices WHERE id=? AND user_id=?",
+            (device_id, g.user["id"]),
+        ).fetchone()
+
+    def good_csrf(expected: str | None) -> bool:
+        supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
+        return isinstance(supplied, str) and isinstance(expected, str) and hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+
+    @app.before_request
+    def request_guards():
+        g.user = None
+        if request.path == "/healthz":
+            return None
+        if not request.is_secure:
+            if not app.config["ALLOW_HTTP"] or request.remote_addr not in {"127.0.0.1", "::1"}:
+                return error("HTTPS is required. Plain HTTP is permitted only for explicit loopback development.", 400)
+        g.user = db.session_user(session.get("sid"))
+        if g.user is None and session.get("sid"):
+            session.clear()
+        if request.path == "/api/agent/connect":
+            auth = request.headers.get("Authorization", "")
+            token = auth[7:] if auth.startswith("Bearer ") else None
+            g.agent = db.agent_device(token)
+            if g.agent is None:
+                return error("Invalid device credentials.", 401)
+            origin = request.headers.get("Origin")
+            if origin:
+                parsed = urlsplit(origin)
+                expected_scheme = "https" if request.is_secure else "http"
+                if parsed.scheme != expected_scheme or parsed.netloc != request.host:
+                    return error("Invalid WebSocket origin.", 403)
+        if request.path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            if request.path == "/api/agent/register":
+                return None
+            if g.user is None:
+                return error("Please sign in.", 401)
+            if not good_csrf(g.user["csrf_token"]):
+                return error("Invalid or missing CSRF token.", 403)
+        return None
+
+    @app.after_request
+    def response_headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+            "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        )
+        if request.path != "/healthz" and not request.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store"
+        if request.is_secure:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return response
+
+    @app.errorhandler(ValueError)
+    def value_error(exc):
+        return error(str(exc), 400)
+
+    @app.errorhandler(BridgeError)
+    def bridge_error(exc):
+        return error(str(exc), exc.status)
+
+    @app.errorhandler(HTTPException)
+    def http_error(exc):
+        if request.path.startswith("/api/"):
+            return error(exc.description, exc.code)
+        return exc
+
+    @app.get("/healthz")
+    def health():
+        return jsonify(status="ok", version=__version__)
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if g.user is not None:
+            return redirect("/")
+        if "login_csrf" not in session:
+            session["login_csrf"] = secrets.token_urlsafe(32)
+        message = None
+        status = 200
+        if request.method == "POST":
+            if not good_csrf(session.get("login_csrf")):
+                message, status = "Your sign-in form expired. Please try again.", 403
+            elif not limiter.allow(("login", request.remote_addr), 10, 600):
+                message, status = "Too many sign-in attempts. Please try again later.", 429
+            else:
+                username = request.form.get("username", "")
+                password = request.form.get("password", "")
+                user = None
+                if len(username) <= 64 and len(password) <= 1024:
+                    user = db.get_db().execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+                matches = check_password_hash(user["password_hash"] if user else dummy_password, password[:1024])
+                if user and user["active"] and matches:
+                    sid = secrets.token_urlsafe(32)
+                    csrf = secrets.token_urlsafe(32)
+                    timestamp = db.now()
+                    db.get_db().execute("DELETE FROM auth_sessions WHERE expires_at<=?", (timestamp,))
+                    db.get_db().execute(
+                        "INSERT INTO auth_sessions(token_hash,user_id,csrf_token,expires_at) VALUES(?,?,?,?)",
+                        (db.token_hash(sid), user["id"], csrf, timestamp + app.config["SESSION_LIFETIME"]),
+                    )
+                    session.clear()
+                    session["sid"] = sid
+                    db.audit("session.login", user["id"])
+                    return redirect("/")
+                message, status = "Invalid username or password.", 401
+        return render_template("login.html", csrf_token=session["login_csrf"], error=message), status
+
+    @app.post("/logout")
+    def logout():
+        if g.user is None:
+            return redirect("/login")
+        if not good_csrf(g.user["csrf_token"]):
+            return error("Invalid or missing CSRF token.", 403)
+        db.get_db().execute("DELETE FROM auth_sessions WHERE token_hash=?", (db.token_hash(session["sid"]),))
+        session.clear()
+        return redirect("/login")
+
+    @app.get("/")
+    def index():
+        if g.user is None:
+            return redirect("/login")
+        return render_template("index.html", user=db.public_user(g.user), csrf_token=g.user["csrf_token"])
+
+    @app.get("/api/me")
+    @require_user
+    def me():
+        return jsonify(
+            id=g.user["id"], username=g.user["username"], is_admin=bool(g.user["is_admin"]),
+            csrf_token=g.user["csrf_token"],
+        )
+
+    @app.get("/api/devices")
+    @require_user
+    def devices():
+        rows = db.get_db().execute(
+            "SELECT * FROM devices WHERE user_id=? ORDER BY created_at DESC, id", (g.user["id"],)
+        ).fetchall()
+        return jsonify(devices=[{
+            "id": row["id"], "name": row["name"], "platform": row["platform"],
+            "version": row["version"], "last_seen": row["last_seen"],
+            "online": row["revoked_at"] is None and bridge.online(row["id"]),
+            "revoked": row["revoked_at"] is not None,
+        } for row in rows])
+
+    @app.post("/api/pairing-codes")
+    @require_user
+    def pairing_code():
+        if not limiter.allow(("pair", g.user["id"]), 10, 600):
+            return error("Too many pairing codes. Please try again later.", 429)
+        code = secrets.token_urlsafe(24)
+        timestamp = db.now()
+        expires = timestamp + app.config["PAIRING_LIFETIME"]
+        db.get_db().execute("DELETE FROM pairing_codes WHERE expires_at<=?", (timestamp,))
+        db.get_db().execute(
+            "INSERT INTO pairing_codes(code_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+            (db.token_hash(code), g.user["id"], expires, timestamp),
+        )
+        db.audit("device.pairing_created", g.user["id"])
+        return jsonify(code=code, expires_at=expires), 201
+
+    @app.post("/api/agent/register")
+    def agent_register():
+        if not limiter.allow(("register", request.remote_addr), 20, 600):
+            return error("Too many registration attempts. Please try again later.", 429)
+        value = json_object()
+        code = value.get("code")
+        name, platform, version = value.get("name"), value.get("platform"), value.get("version")
+        if not isinstance(code, str) or not 16 <= len(code) <= 128:
+            return error("Invalid or expired pairing code.", 401)
+        for field, item, maximum in [("name", name, 80), ("platform", platform, 32), ("version", version, 64)]:
+            if not isinstance(item, str) or not 1 <= len(item.strip()) <= maximum or any(ord(c) < 32 for c in item):
+                return error(f"Invalid device {field}.")
+        token = secrets.token_urlsafe(32)
+        device_id = uuid.uuid4().hex
+        connection = db.get_db()
+        # A writer transaction makes redemption and device creation atomic.
+        # Two simultaneous registrations cannot both consume the same code.
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            pairing = connection.execute(
+                """SELECT p.* FROM pairing_codes p JOIN users u ON u.id=p.user_id
+                   WHERE p.code_hash=? AND p.expires_at>? AND u.active=1""",
+                (db.token_hash(code), db.now()),
+            ).fetchone()
+            if pairing is None:
+                connection.rollback()
+                return error("Invalid or expired pairing code.", 401)
+            connection.execute("DELETE FROM pairing_codes WHERE code_hash=?", (pairing["code_hash"],))
+            connection.execute(
+                """INSERT INTO devices(id,user_id,name,platform,version,token_hash,created_at)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (device_id, pairing["user_id"], name.strip(), platform.strip(), version.strip(), db.token_hash(token), db.now()),
+            )
+            db.audit("device.paired", pairing["user_id"], device_id)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        return jsonify(device_id=device_id, device_token=token), 201
+
+    @app.post("/api/devices/<device_id>/revoke")
+    @require_user
+    def revoke(device_id):
+        if owned_device(device_id) is None:
+            return error("Device not found.", 404)
+        db.get_db().execute(
+            "UPDATE devices SET revoked_at=COALESCE(revoked_at,?) WHERE id=? AND user_id=?",
+            (db.now(), device_id, g.user["id"]),
+        )
+        bridge.disconnect(device_id)
+        db.audit("device.revoked", g.user["id"], device_id)
+        return jsonify(revoked=True)
+
+    @app.route("/api/admin/users", methods=["GET", "POST"])
+    @require_admin
+    def users():
+        if request.method == "GET":
+            rows = db.get_db().execute("SELECT * FROM users ORDER BY username COLLATE NOCASE").fetchall()
+            return jsonify(users=[db.public_user(row) for row in rows])
+        value = json_object()
+        try:
+            user = db.create_user(value.get("username"), value.get("password"), value.get("is_admin", False))
+        except sqlite3.IntegrityError:
+            return error("This username is already in use.", 409)
+        db.audit("user.created", g.user["id"], user["id"])
+        return jsonify(user=user), 201
+
+    @app.patch("/api/admin/users/<user_id>")
+    @require_admin
+    def update_user(user_id):
+        value = json_object()
+        if set(value) != {"active"} or not isinstance(value.get("active"), bool):
+            return error("Only a boolean active field can be updated.")
+        if user_id == g.user["id"] and not value["active"]:
+            return error("You cannot deactivate your own account.", 409)
+        connection = db.get_db()
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            target = connection.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+            if target is None:
+                connection.rollback()
+                return error("User not found.", 404)
+            connection.execute("UPDATE users SET active=? WHERE id=?", (int(value["active"]), user_id))
+            if not value["active"]:
+                connection.execute("DELETE FROM auth_sessions WHERE user_id=?", (user_id,))
+                connection.execute("DELETE FROM pairing_codes WHERE user_id=?", (user_id,))
+            rows = connection.execute("SELECT id FROM devices WHERE user_id=?", (user_id,)).fetchall()
+            db.audit("user.activated" if value["active"] else "user.deactivated", g.user["id"], user_id)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        if not value["active"]:
+            for row in rows:
+                bridge.disconnect(row["id"], "Device account was disabled; delivery may be unknown.")
+        return jsonify(user=db.public_user(connection.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()))
+
+    @app.post("/api/devices/<device_id>/request")
+    @require_user
+    def relay(device_id):
+        device = owned_device(device_id)
+        if device is None:
+            return error("Device not found.", 404)
+        if device["revoked_at"] is not None:
+            return error("Device access was revoked.", 410)
+        value = validate_request(json_object())
+        result = bridge.request(
+            device_id, value, app.config["RPC_TIMEOUT"],
+            lambda: db.device_authorized(device_id, g.user["id"]) and db.session_user(session.get("sid")) is not None,
+        )
+        # Recheck after the local response. A disabled account must not receive
+        # a response that was pending when an administrator removed access.
+        if not db.device_authorized(device_id, g.user["id"]) or db.session_user(session.get("sid")) is None:
+            return error("Access was revoked while the request was in progress.", 403)
+        return jsonify(result)
+
+    @app.get("/api/devices/<device_id>/events")
+    @require_user
+    def events(device_id):
+        device = owned_device(device_id)
+        if device is None:
+            return error("Device not found.", 404)
+        if device["revoked_at"] is not None:
+            return error("Device access was revoked.", 410)
+        owner_id = g.user["id"]
+        sid = session.get("sid")
+        channel = bridge.subscribe(device_id)
+
+        @stream_with_context
+        def generate():
+            try:
+                yield "event: status\ndata: " + json.dumps({"online": bridge.online(device_id)}) + "\n\n"
+                yield "event: resync\ndata: {\"reason\":\"browser_connected\"}\n\n"
+                while True:
+                    try:
+                        kind, payload = channel.get(timeout=app.config["SSE_HEARTBEAT"])
+                    except queue.Empty:
+                        kind, payload = "heartbeat", None
+                    if db.session_user(sid) is None or not db.device_authorized(device_id, owner_id):
+                        yield "event: status\ndata: {\"online\":false,\"revoked\":true}\n\n"
+                        return
+                    if kind == "heartbeat":
+                        yield ": heartbeat\n\n"
+                    else:
+                        # Re-encode event data onto one SSE line. An untrusted
+                        # agent cannot smuggle an additional SSE event header.
+                        yield f"event: {kind}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
+            finally:
+                bridge.unsubscribe(device_id, channel)
+
+        response = Response(generate(), mimetype="text/event-stream")
+        response.headers["X-Accel-Buffering"] = "no"
+        return response
+
+    sock = Sock(app)
+
+    @sock.route("/api/agent/connect")
+    def agent_connect(ws):
+        device_id = g.agent["id"]
+        connection = None
+        try:
+            ws.send(json.dumps({"type": "welcome", "protocol": 1}))
+            raw = ws.receive(timeout=10)
+            hello = json.loads(raw) if isinstance(raw, str) else None
+            if not isinstance(hello, dict) or hello.get("type") != "hello" or type(hello.get("protocol")) is not int or hello["protocol"] != 1:
+                ws.close(reason=1008, message="Protocol 1 hello is required.")
+                return
+            connection = AgentConnection(device_id, ws)
+            bridge.attach(connection, lambda: db.device_authorized(device_id))
+            last_touch = 0
+            while not connection.closed:
+                if not db.device_authorized(device_id):
+                    break
+                timestamp = db.now()
+                if timestamp - last_touch >= 5:
+                    db.get_db().execute("UPDATE devices SET last_seen=? WHERE id=?", (timestamp, device_id))
+                    last_touch = timestamp
+                raw = ws.receive(timeout=15)
+                if raw is None:
+                    continue
+                if not isinstance(raw, str):
+                    raise ValueError("Only text protocol messages are accepted.")
+                message = json.loads(raw)
+                if not isinstance(message, dict):
+                    raise ValueError("An object protocol message is required.")
+                kind = message.get("type")
+                if kind == "response":
+                    connection.resolve(message)
+                elif kind == "event":
+                    payload = message.get("payload")
+                    if not isinstance(payload, str) or len(payload.encode("utf-8")) > MAX_EVENT:
+                        raise ValueError("Event payload is invalid or too large.")
+                    document = json.loads(payload)
+                    if not isinstance(document, dict):
+                        raise ValueError("OpenCode events must be JSON objects.")
+                    bridge.publish(device_id, "opencode", document)
+                elif kind == "heartbeat":
+                    continue
+                else:
+                    raise ValueError("Unsupported protocol message.")
+        except (ValueError, RecursionError, BridgeError):
+            try:
+                ws.close(reason=1008, message="Invalid protocol message or revoked access.")
+            except Exception:
+                pass
+        finally:
+            if connection is not None:
+                bridge.detach(connection)
+
+    @app.cli.command("create-admin")
+    @click.option("--username", prompt=True, help="Administrator username (3–64 ASCII characters).")
+    def create_admin(username):
+        """Create an administrator without putting a password in shell history."""
+        password = getpass.getpass("Password (at least 12 characters): ")
+        confirmation = getpass.getpass("Repeat password: ")
+        if not hmac.compare_digest(password.encode("utf-8"), confirmation.encode("utf-8")):
+            raise click.ClickException("Passwords do not match.")
+        try:
+            user = db.create_user(username, password, True)
+        except (ValueError, sqlite3.IntegrityError) as exc:
+            raise click.ClickException("Username already exists." if isinstance(exc, sqlite3.IntegrityError) else str(exc)) from exc
+        db.audit("user.bootstrap_admin", user["id"], user["id"])
+        click.echo(f"Created administrator {user['username']}.")
+
+    @app.cli.command("init-db")
+    def init_db():
+        """Ensure the database schema exists; existing records are preserved."""
+        db.initialize()
+        click.echo("Database is ready.")
+
+    return app
