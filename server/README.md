@@ -85,6 +85,12 @@ lifetime. Logout deletes the session record, and account deactivation deletes
 all of that user's browser sessions. A signed cookie copied before logout
 cannot revive the deleted session.
 
+Every signed-in user can open **Account → Change password**, enter the current
+password and confirm a different new password of 12–1024 characters. A
+successful change replaces the password hash and invalidates all of that user's
+browser sessions and unused pairing codes in one transaction. The browser
+returns to sign-in. Existing paired computers and other users are unaffected.
+
 SQLite is the initial deployment database. PostgreSQL, schema migrations,
 multi-process routing, password recovery, MFA, and production operational
 hardening are subsequent work; their presence is not implied by this release.
@@ -98,6 +104,7 @@ also accept a hidden `csrf_token` field. A missing or invalid token is rejected.
 | Method | Route | Response / action |
 | --- | --- | --- |
 | `GET` | `/api/me` | `{id, username, is_admin, csrf_token}` |
+| `POST` | `/api/me/password` | Change the signed-in user's password; revoke their browser sessions and unused pairing codes |
 | `GET` | `/api/devices` | `{devices: [...]}`; only the signed-in user's devices |
 | `POST` | `/api/pairing-codes` | `201 {code, expires_at}`; single-use code, 10-minute lifetime |
 | `POST` | `/api/devices/:id/revoke` | Revoke the device credential and close its live connection |
@@ -112,6 +119,31 @@ automatically gain access to another user's machines, chats, or events.
 Deactivating an account closes its connector connections and invalidates
 pending pairing codes. Reactivating it permits still-unrevoked device
 credentials to connect again. A device revoked separately remains revoked.
+
+### Password changes
+
+`POST /api/me/password` requires the existing authenticated session and
+`X-CSRF-Token`. Send a JSON object with exactly `current_password`,
+`new_password`, and `confirm_password`, all strings. The current password must
+be correct; the new password must differ, contain 12–1024 Unicode characters,
+and match its confirmation. Whitespace is preserved.
+
+Success returns `200 {"changed": true, "reauthenticate": true}` and clears the
+current login session. All browser sessions belonging to that user, including
+other devices and copied cookies, are invalidated. Pending pairing codes are
+deleted, while existing connector credentials remain valid. The web interface
+displays a confirmation on the sign-in page.
+
+Invalid input or an incorrect current password returns `400`; a missing or
+revoked session returns `401`; an invalid CSRF token returns `403`. A shared
+per-user limit permits five attempts in ten minutes, with `429` beyond that
+limit. Hashing occurs outside a short write transaction. The transaction
+rechecks the session and password before committing. Login and pairing-code
+issuance likewise recheck their state so that an already running request cannot
+issue a new session from the old password or a pairing code from a revoked
+session after the password change completes.
+
+### OpenCode requests
 
 For example, the relay accepts:
 

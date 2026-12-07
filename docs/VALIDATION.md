@@ -4,7 +4,41 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
-## Executed checks
+## Password-change update — 2026-12-07
+
+Server/package version `0.1.0.dev2` adds self-service password changes without a
+database migration or connector protocol change.
+
+| Area | Result |
+| --- | --- |
+| Full Python regression suite | **64 passed**, zero skipped; includes the existing real native Linux connector integration |
+| JavaScript OpenCode adapters and request queue | **7 passed** |
+| Password form and live Flask HTTP flow | **24 assertions passed** using jsdom and the actual application module, templates, cookies and API |
+| Source/module checks | JavaScript module syntax and `git diff --check` passed |
+
+Password regression coverage includes current-password verification, exact
+confirmation, Unicode bounds and whitespace preservation, ordinary/admin
+accounts, CSRF, a shared per-user rate limit, revocation of all own sessions and
+unused pairing codes, preservation of other users and existing devices, stale
+login/pairing requests, concurrent password changes/logout, and transactional
+rollback on a write failure.
+
+The form/HTTP check exercised normal-user navigation, validation, cancellation,
+wrong-password errors, duplicate-submit blocking, server rate limiting, exact
+Unicode limits, clearing of password fields, and successful sign-in with the
+new password. It also reproduced an old-session background response arriving
+after password rotation: the form retained navigation control and the sign-in
+page still displayed the success notice. No password data was written to browser
+local/session storage.
+
+The DOM check used jsdom with a dialog-method shim, **not a rendering browser**;
+it does not establish visual layout, native dialog accessibility, or password
+manager behavior. The native regression reused the previously built Linux
+connector rather than rebuilding it. No Docker engine was available for running
+the updated container here. The Python run retained the same upstream AnyIO
+deprecation warning noted below.
+
+## Initial implementation checks — 2026-12-06
 
 | Area | Result |
 | --- | --- |

@@ -11,6 +11,7 @@ const state = {
   deviceBusy: false, sessionsBusy: null, messagesBusy: null, promptBusy: false,
   creating: false, olderLoaded: false, source: null, eventTimer: null, lastRender: "",
   pairingExpiry: 0, pairingTimer: null, pairingBusy: false, retryCandidate: null,
+  passwordBusy: false,
 };
 
 class APIError extends Error {
@@ -63,7 +64,9 @@ async function api(path, { method = "GET", data, signal, timeout = 40000 } = {})
       signal: controller.signal, credentials: "same-origin", cache: "no-store",
     });
     if (response.status === 401 || (response.redirected && new URL(response.url).pathname === "/login")) {
-      window.location.assign("/login");
+      // Session rotation can invalidate an in-flight poll before the password
+      // response arrives. The password form owns navigation while it is busy.
+      if (!state.passwordBusy) window.location.assign("/login");
       throw new APIError("Your sign-in session has expired.", 401);
     }
     let payload;
@@ -233,10 +236,11 @@ function renderDevices() {
 }
 
 async function refreshDevices() {
-  if (state.deviceBusy || !state.me) return;
+  if (state.deviceBusy || !state.me || state.passwordBusy) return;
   state.deviceBusy = true;
   try {
     const payload = await api("/api/devices");
+    if (state.passwordBusy) return;
     const old = state.device;
     state.devices = Array.isArray(payload.devices) ? payload.devices : [];
     if (old) state.device = state.devices.find((device) => device.id === old.id) || null;
@@ -259,12 +263,15 @@ async function refreshDevices() {
 
 function startEvents(deviceID) {
   state.source?.close();
+  state.source = null;
+  if (state.passwordBusy) return;
   const source = new EventSource("/api/devices/" + encodeURIComponent(deviceID) + "/events");
   state.source = source;
   source.addEventListener("opencode", (event) => {
-    if (state.device?.id !== deviceID || document.hidden) return;
+    if (state.device?.id !== deviceID || document.hidden || state.passwordBusy) return;
     clearTimeout(state.eventTimer);
     state.eventTimer = setTimeout(() => {
+      if (state.passwordBusy) return;
       loadMessages().catch((e) => handleError(e, "workspace-notice"));
       let payload;
       try { payload = JSON.parse(event.data); } catch { return; }
@@ -276,7 +283,7 @@ function startEvents(deviceID) {
     }, 400);
   });
   source.addEventListener("resync", () => {
-    if (state.device?.id !== deviceID || document.hidden) return;
+    if (state.device?.id !== deviceID || document.hidden || state.passwordBusy) return;
     if (state.session) refreshConversation().catch((e) => handleError(e, "workspace-notice"));
     else if (state.project) loadSessions().catch((e) => handleError(e, "workspace-notice"));
   });
@@ -814,6 +821,107 @@ async function createUser(event) {
   finally { button.disabled = false; }
 }
 
+function clearPasswordForm() {
+  $("password-form").reset();
+  for (const input of $("password-form").querySelectorAll('input[type="password"]')) {
+    input.value = "";
+    input.removeAttribute("aria-invalid");
+  }
+  notice("password-notice");
+}
+
+function passwordNotice(message, error = false, field = null) {
+  const target = $("password-notice");
+  target.setAttribute("role", error ? "alert" : "status");
+  target.setAttribute("aria-live", error ? "assertive" : "polite");
+  notice("password-notice", message, error ? "error" : "");
+  if (field) { $(field).setAttribute("aria-invalid", "true"); $(field).focus(); }
+  else if (error) target.focus();
+}
+
+function openPasswordDialog() {
+  if (!state.me || state.passwordBusy) return;
+  clearPasswordForm();
+  $("password-username").value = state.me.username;
+  $("password-dialog").showModal();
+  $("current-account-password").focus();
+}
+
+async function changePassword(event) {
+  event.preventDefault();
+  if (state.passwordBusy) return;
+  for (const input of $("password-form").querySelectorAll('input[type="password"]')) input.removeAttribute("aria-invalid");
+  const current = $("current-account-password").value;
+  const password = $("new-account-password").value;
+  const confirmation = $("confirm-account-password").value;
+  // Match Python's Unicode character count. HTML maxlength counts UTF-16
+  // units, so the inputs allow space for 1024 supplementary characters.
+  if (!current || [...current].length > 1024) {
+    passwordNotice("Enter your current password (up to 1024 characters).", true, "current-account-password");
+    return;
+  }
+  if ([...password].length < 12 || [...password].length > 1024) {
+    passwordNotice("Your new password must contain 12–1024 characters.", true, "new-account-password");
+    return;
+  }
+  if (password !== confirmation) {
+    passwordNotice("The new passwords do not match. Enter the same password twice.", true, "confirm-account-password");
+    return;
+  }
+  if (password === current) {
+    passwordNotice("Choose a password different from your current password.", true, "new-account-password");
+    return;
+  }
+  state.passwordBusy = true;
+  $("password-form").setAttribute("aria-busy", "true");
+  for (const control of $("password-form").querySelectorAll("input, button")) control.disabled = true;
+  $("close-password").disabled = true;
+  $("password-submit").textContent = "Changing…";
+  passwordNotice("Changing your password…");
+  const resumeEvents = Boolean(state.source);
+  state.source?.close();
+  state.source = null;
+  clearTimeout(state.eventTimer);
+  let navigating = false;
+  try {
+    const result = await api("/api/me/password", { method: "POST", data: {
+      current_password: current, new_password: password, confirm_password: confirmation,
+    } });
+    if (result.changed !== true || result.reauthenticate !== true) {
+      throw new Error("The result could not be confirmed. Try signing in with your new password before changing it again.");
+    }
+    navigating = true;
+    clearPasswordForm();
+    state.csrf = "";
+    state.me = null;
+    $("password-dialog").close();
+    // A concurrent revoked-session response may clear the success flash cookie.
+    // This constant marker preserves the notice without putting secrets in a URL.
+    window.location.assign("/login?password_changed=1");
+  } catch (error) {
+    if (error.status === 401) {
+      navigating = true;
+      clearPasswordForm();
+      $("password-dialog").close();
+      window.location.assign("/login");
+      return;
+    }
+    const message = error.status === 504 || error instanceof TypeError
+      ? "The result could not be confirmed. Try signing in with your new password before changing it again."
+      : error.message || "Your password could not be changed. Please try again.";
+    passwordNotice(message, true);
+  } finally {
+    if (!navigating) {
+      state.passwordBusy = false;
+      $("password-form").removeAttribute("aria-busy");
+      for (const control of $("password-form").querySelectorAll("input, button")) control.disabled = false;
+      $("close-password").disabled = false;
+      $("password-submit").textContent = "Change password";
+      if (resumeEvents && state.device && !state.device.revoked) startEvents(state.device.id);
+    }
+  }
+}
+
 function bindEvents() {
   for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => showView(button.dataset.view));
   for (const id of ["add-computer-sidebar", "add-computer-button", "empty-add-button"]) $(id).addEventListener("click", openPairing);
@@ -857,6 +965,16 @@ function bindEvents() {
     }
   });
   $("create-user-form").addEventListener("submit", createUser);
+  $("account-button").addEventListener("click", openPasswordDialog);
+  $("password-form").addEventListener("submit", changePassword);
+  for (const id of ["password-cancel", "close-password"]) $(id).addEventListener("click", () => {
+    if (!state.passwordBusy) $("password-dialog").close();
+  });
+  $("password-dialog").addEventListener("cancel", (event) => { if (state.passwordBusy) event.preventDefault(); });
+  $("password-dialog").addEventListener("close", () => { clearPasswordForm(); $("account-button").focus(); });
+  for (const input of $("password-form").querySelectorAll('input[type="password"]')) {
+    input.addEventListener("input", () => input.removeAttribute("aria-invalid"));
+  }
   $("logout-button").addEventListener("click", async () => {
     $("logout-button").disabled = true;
     try {
@@ -867,12 +985,13 @@ function bindEvents() {
     } catch (error) { $("logout-button").disabled = false; handleError(error); }
   });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
+    if (!document.hidden && !state.passwordBusy) {
       refreshDevices().catch(handleError);
       if (state.session) refreshConversation().catch((e) => handleError(e, "workspace-notice"));
     }
   });
   window.addEventListener("beforeunload", () => state.source?.close());
+  window.addEventListener("pagehide", clearPasswordForm);
 }
 
 async function start() {
@@ -882,19 +1001,20 @@ async function start() {
     state.csrf = state.me.csrf_token;
     $("account-name").textContent = state.me.username;
     $("admin-nav").hidden = !state.me.is_admin;
+    $("account-button").disabled = false;
     await refreshDevices();
   } catch (error) { handleError(error); }
-  setInterval(() => { if (!document.hidden) refreshDevices().catch(handleError); }, 10000);
+  setInterval(() => { if (!document.hidden && !state.passwordBusy) refreshDevices().catch(handleError); }, 10000);
   // Authoritative refresh also works while a connector has no event subscription.
   // Mutating requests are never automatically retried.
   setInterval(() => {
-    if (!document.hidden && state.view === "workspace" && state.session) loadMessages().catch((e) => handleError(e, "workspace-notice"));
+    if (!document.hidden && !state.passwordBusy && state.view === "workspace" && state.session) loadMessages().catch((e) => handleError(e, "workspace-notice"));
   }, 3000);
   setInterval(() => {
-    if (!document.hidden && state.view === "workspace" && state.project) loadSessions().catch((e) => handleError(e, "workspace-notice"));
+    if (!document.hidden && !state.passwordBusy && state.view === "workspace" && state.project) loadSessions().catch((e) => handleError(e, "workspace-notice"));
   }, 15000);
   setInterval(() => {
-    if (!document.hidden && state.view === "workspace") refreshProjects().catch((e) => handleError(e, "workspace-notice"));
+    if (!document.hidden && !state.passwordBusy && state.view === "workspace") refreshProjects().catch((e) => handleError(e, "workspace-notice"));
   }, 30000);
 }
 

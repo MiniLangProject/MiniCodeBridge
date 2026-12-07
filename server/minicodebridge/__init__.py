@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import click
 from flask import (
-    Flask, Response, g, jsonify, redirect, render_template, request,
+    Flask, Response, flash, g, jsonify, redirect, render_template, request,
     session, stream_with_context,
 )
 from flask_sock import Sock
@@ -31,7 +31,7 @@ from . import db
 from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, validate_request
 
 
-__version__ = "0.1.0"
+__version__ = "0.1.0.dev2"
 
 
 class RateLimiter:
@@ -217,16 +217,28 @@ def create_app(config: dict | None = None) -> Flask:
                 if user and user["active"] and matches:
                     sid = secrets.token_urlsafe(32)
                     csrf = secrets.token_urlsafe(32)
-                    timestamp = db.now()
-                    db.get_db().execute("DELETE FROM auth_sessions WHERE expires_at<=?", (timestamp,))
-                    db.get_db().execute(
-                        "INSERT INTO auth_sessions(token_hash,user_id,csrf_token,expires_at) VALUES(?,?,?,?)",
-                        (db.token_hash(sid), user["id"], csrf, timestamp + app.config["SESSION_LIFETIME"]),
-                    )
-                    session.clear()
-                    session["sid"] = sid
-                    db.audit("session.login", user["id"])
-                    return redirect("/")
+                    connection = db.get_db()
+                    with connection:
+                        connection.execute("BEGIN IMMEDIATE")
+                        # Password verification is expensive and runs without a
+                        # writer lock. Recheck its snapshot before issuing a
+                        # session: a password change may have completed meanwhile.
+                        current = connection.execute(
+                            "SELECT id FROM users WHERE id=? AND active=1 AND password_hash=?",
+                            (user["id"], user["password_hash"]),
+                        ).fetchone()
+                        if current is not None:
+                            timestamp = db.now()
+                            connection.execute("DELETE FROM auth_sessions WHERE expires_at<=?", (timestamp,))
+                            connection.execute(
+                                "INSERT INTO auth_sessions(token_hash,user_id,csrf_token,expires_at) VALUES(?,?,?,?)",
+                                (db.token_hash(sid), user["id"], csrf, timestamp + app.config["SESSION_LIFETIME"]),
+                            )
+                            db.audit("session.login", user["id"])
+                    if current is not None:
+                        session.clear()
+                        session["sid"] = sid
+                        return redirect("/")
                 message, status = "Invalid username or password.", 401
         return render_template("login.html", csrf_token=session["login_csrf"], error=message), status
 
@@ -254,6 +266,56 @@ def create_app(config: dict | None = None) -> Flask:
             csrf_token=g.user["csrf_token"],
         )
 
+    @app.post("/api/me/password")
+    @require_user
+    def change_password():
+        if not limiter.allow(("password", g.user["id"]), 5, 600):
+            return error("Too many password change attempts. Please try again in ten minutes.", 429)
+        value = json_object()
+        if set(value) != {"current_password", "new_password", "confirm_password"}:
+            return error("Provide the current password, new password and password confirmation.")
+        current_password = value["current_password"]
+        new_password = value["new_password"]
+        confirmation = value["confirm_password"]
+        if not all(isinstance(item, str) for item in (current_password, new_password, confirmation)):
+            return error("Passwords must be strings.")
+        if not 1 <= len(current_password) <= 1024:
+            return error("Enter your current password (at most 1024 characters).")
+        if not 12 <= len(new_password) <= 1024:
+            return error("The new password must contain 12–1024 characters.")
+        if len(confirmation) > 1024:
+            return error("Password confirmation must contain at most 1024 characters.")
+        try:
+            current_bytes = current_password.encode("utf-8")
+            new_bytes = new_password.encode("utf-8")
+            confirmation_bytes = confirmation.encode("utf-8")
+        except UnicodeEncodeError:
+            return error("Passwords must contain valid Unicode characters.")
+        if not hmac.compare_digest(new_bytes, confirmation_bytes):
+            return error("The new passwords do not match.")
+        observed_hash = g.user["password_hash"]
+        if not check_password_hash(observed_hash, current_password):
+            return error("Your current password is incorrect.")
+        if hmac.compare_digest(current_bytes, new_bytes):
+            return error("Choose a new password different from your current password.")
+        password_hash = generate_password_hash(new_password)
+        connection = db.get_db()
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            # Recheck the session and password after the costly hash operations.
+            # A concurrent logout, deactivation or password change wins cleanly.
+            current = db.session_user(session.get("sid"))
+            if current is None or current["id"] != g.user["id"] or current["password_hash"] != observed_hash:
+                session.clear()
+                return error("Your session changed. Please sign in again.", 401)
+            connection.execute("UPDATE users SET password_hash=? WHERE id=?", (password_hash, current["id"]))
+            connection.execute("DELETE FROM auth_sessions WHERE user_id=?", (current["id"],))
+            connection.execute("DELETE FROM pairing_codes WHERE user_id=?", (current["id"],))
+            db.audit("user.password_changed", current["id"], current["id"])
+        session.clear()
+        flash("Password changed. Sign in with your new password.", "success")
+        return jsonify(changed=True, reauthenticate=True)
+
     @app.get("/api/devices")
     @require_user
     def devices():
@@ -273,14 +335,22 @@ def create_app(config: dict | None = None) -> Flask:
         if not limiter.allow(("pair", g.user["id"]), 10, 600):
             return error("Too many pairing codes. Please try again later.", 429)
         code = secrets.token_urlsafe(24)
-        timestamp = db.now()
-        expires = timestamp + app.config["PAIRING_LIFETIME"]
-        db.get_db().execute("DELETE FROM pairing_codes WHERE expires_at<=?", (timestamp,))
-        db.get_db().execute(
-            "INSERT INTO pairing_codes(code_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
-            (db.token_hash(code), g.user["id"], expires, timestamp),
-        )
-        db.audit("device.pairing_created", g.user["id"])
+        connection = db.get_db()
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            # The request's cached user may predate a password change/logout.
+            current = db.session_user(session.get("sid"))
+            if current is None or current["id"] != g.user["id"]:
+                session.clear()
+                return error("Your session changed. Please sign in again.", 401)
+            timestamp = db.now()
+            expires = timestamp + app.config["PAIRING_LIFETIME"]
+            connection.execute("DELETE FROM pairing_codes WHERE expires_at<=?", (timestamp,))
+            connection.execute(
+                "INSERT INTO pairing_codes(code_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+                (db.token_hash(code), current["id"], expires, timestamp),
+            )
+            db.audit("device.pairing_created", current["id"])
         return jsonify(code=code, expires_at=expires), 201
 
     @app.post("/api/agent/register")

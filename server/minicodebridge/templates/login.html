@@ -24,6 +24,12 @@
       <p class="eyebrow">WELCOME BACK</p>
       <h2 id="signin-title">Sign in to your bridge</h2>
       <p class="muted">Use the account provided by your administrator.</p>
+      {% set success_messages = get_flashed_messages(category_filter=["success"]) %}
+      {% if request.args.get('password_changed') == '1' %}
+      <div class="notice" role="status">Password changed. Sign in with your new password.</div>
+      {% else %}
+      {% for message in success_messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
+      {% endif %}
       {% if error %}<div class="notice notice-error" role="alert">{{ error }}</div>{% endif %}
       <form method="post" action="/login" class="stack-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

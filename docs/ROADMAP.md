@@ -3,6 +3,8 @@
 ## 0.1 — Working bridge foundation
 
 - Flask application, user login, admin-managed accounts and session revocation.
+- Self-service password changes with current-password verification and revocation
+  of all of the account's browser sessions and unused pairing codes.
 - User-owned devices, single-use pairing and token revocation.
 - Native MiniLang HTTP/TLS/WebSocket connector.
 - Existing OpenCode project/session browsing and continuing a conversation.

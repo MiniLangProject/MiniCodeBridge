@@ -12,8 +12,8 @@ by the OpenCode team.
 
 ## Development status
 
-This repository contains the first implementation, `0.1.0.dev1`. Its initial
-scope is account management, device pairing and revocation, an authenticated
+The current development version is `0.1.0.dev2`. It includes account management,
+self-service password changes, device pairing and revocation, an authenticated
 WebSocket relay, and browsing and continuing existing local OpenCode sessions.
 See [validation](docs/VALIDATION.md) for what has actually been executed and
 [the roadmap](docs/ROADMAP.md) for remaining work.
@@ -44,6 +44,19 @@ embedded passwords or preconfigured remote endpoints.
 The computer must be awake and connected to execute work. Browser disconnection
 does not intentionally cancel already accepted OpenCode work. An uncertain
 request outcome must be reconciled with the local session before resending it.
+
+## Change your password
+
+After signing in, select **Account** in the top navigation to open **Change
+password**. Enter your current password and the new password twice. The new
+password must be different and contain 12–1024 characters.
+
+A successful change signs you out of every browser. Sign in again with your
+new password. Unused pairing codes are invalidated; already paired computers
+retain their credentials and connections. This is available to every account,
+including administrators. The fresh installer's private
+`instance/deployment-admin.json` retains only the original setup credentials;
+it is not updated when you change your password.
 
 ## Run the server locally
 

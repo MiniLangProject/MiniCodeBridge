@@ -128,6 +128,38 @@ Use one application container and the image's single Gunicorn worker. Active
 connector connections belong to that process; increasing replicas or workers
 is not supported by this version.
 
+## Update an existing installation
+
+Keep the existing `.env`, Compose project name, proxy connection mode, and
+database volume. From the repository root, first check `git status` and retain
+any local source changes before selecting the revision to deploy:
+
+```sh
+git fetch origin main
+git checkout --detach REVIEWED_COMMIT
+```
+
+Replace `REVIEWED_COMMIT` with the full commit ID you intend to run. For an
+installation using the Docker proxy mode, rebuild and replace only the
+application service:
+
+```sh
+docker compose --project-name minicodebridge --env-file .env \
+  -f installers/server/compose.app.yaml \
+  -f installers/server/compose.docker-proxy.yaml \
+  up -d --no-deps --build server
+```
+
+For host proxy mode, replace the second file with `compose.host-proxy.yaml`.
+This retains account/device data and the existing proxy configuration. Active
+connector connections briefly disconnect when the application is replaced and
+reconnect with their existing credentials. Verify `/healthz` and `/login`
+afterward; the health response includes the running server version.
+
+The password-change update in `0.1.0.dev2` requires no database migration or
+connector update. Do not rerun the fresh-install helper, regenerate the secret,
+create the admin again, or remove the database volume as part of this update.
+
 ## Proxy requirements
 
 - Terminate HTTPS for the requested hostname and redirect public HTTP to HTTPS.
