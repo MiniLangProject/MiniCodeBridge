@@ -1,0 +1,384 @@
+/* Loaded after the component styles: one compact app frame, with the original
+   navigation and sidebar moved into native dialogs by workspace-layout.mjs. */
+.app-page {
+  --workspace-gutter: clamp(16px, 1.8vw, 28px);
+  --workspace-content-width: 1640px;
+  min-width: 0;
+}
+.app-page .topbar {
+  display: flex;
+  flex: 0 0 52px;
+  min-height: 52px;
+  grid-template: none;
+  align-items: center;
+  gap: 20px;
+  padding: 0 16px;
+}
+.app-page .topbar > .brand { flex: 0 0 auto; gap: 8px; font-size: 1.03rem; }
+.app-page .app-navigation { display: flex; flex: 1; align-self: stretch; align-items: center; justify-content: space-between; gap: 14px; min-width: 0; }
+.app-page .main-nav { align-self: stretch; gap: 2px; min-width: 0; }
+.app-page .nav-button { padding: 0 10px; font-size: .82rem; }
+.app-page .account-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
+.app-page .account-name { max-width: 90px; white-space: nowrap; }
+.app-page .topbar .display-preferences { gap: 7px; padding: 0; }
+.app-page .topbar .preference-control > span { display: none; }
+.app-page .topbar .preference-control select { min-height: 32px; min-width: 77px; max-width: 120px; padding: 5px 7px; font-size: .78rem; }
+.app-page .topbar #logout-button { padding: 6px 9px; font-size: .8rem; }
+.app-page #app-menu-toggle { display: none; }
+.app-page .layout-icon { display: block; width: 20px; height: 20px; flex: 0 0 20px; }
+.app-page .layout-icon-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  line-height: 1;
+  cursor: pointer;
+}
+.app-page .layout-icon-button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.app-page .layout-icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.app-page .layout-icon-button[aria-expanded="true"] { color: var(--accent); background: var(--accent-bg); }
+.app-page .global-notice { padding: 7px 16px; }
+.app-page :is(.global-notice, .workspace-notice) { max-height: min(8rem, calc(var(--mcb-viewport-height, 100dvh) * .2)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.app-page :is(.global-notice, .workspace-notice):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* A narrow persistent sidebar leaves laptop width to the working conversation. */
+.app-page .workspace-sidebar { width: 236px; flex: 0 0 236px; min-width: 0; }
+.app-page.sidebar-collapsed .workspace-view > .workspace-sidebar { display: none; }
+.app-page .sidebar-section { flex: 0 0 auto; padding: 10px 12px; }
+.app-page .sidebar-section > .section-label { margin-bottom: 5px; }
+.app-page .sidebar-section select { min-height: 34px; padding: 6px 8px; font-size: .86rem; }
+.app-page .status-line { margin-top: 6px; }
+.app-page .path-text { margin-top: 5px; }
+.app-page .chat-list-heading { flex: 0 0 auto; padding: 1px 12px 5px; }
+.app-page .search-input { flex: 0 0 auto; width: calc(100% - 24px); margin: 0 12px 8px; padding: 7px 9px; font-size: .85rem; }
+.app-page .session-list { min-height: 0; padding: 0 6px; scrollbar-width: thin; }
+.app-page .session-item { padding: 8px 8px; margin-bottom: 2px; }
+.app-page .session-title { font-size: .86rem; }
+.app-page .session-meta { margin-top: 2px; font-size: .7rem; }
+.app-page .sidebar-footer { flex: 0 0 auto; gap: 6px; padding: 10px 12px; font-size: .69rem; }
+
+/* One header row, with less frequent actions in a keyboard-accessible menu. */
+.app-page .conversation-header {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  min-height: 56px;
+  padding: 7px var(--workspace-gutter);
+  gap: 10px;
+}
+.app-page .conversation-heading { flex: 1 1 0; min-width: 0; }
+.app-page .conversation-heading h1 { margin-top: 2px; font-size: 1rem; line-height: 1.25; }
+.app-page .conversation-heading .eyebrow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .66rem; letter-spacing: .07em; }
+.app-page .conversation-actions { flex: 0 0 auto; flex-wrap: nowrap; width: auto; gap: 5px; margin-left: 0; }
+.app-page .sync-status { display: block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .72rem; }
+.app-page #refresh-chat-button { min-height: 34px; gap: 6px; padding: 6px 8px; font-size: .8rem; }
+.app-page .conversation-actions-menu { position: relative; flex: 0 0 auto; }
+.app-page .conversation-actions-menu > summary { list-style: none; }
+.app-page .conversation-actions-menu > summary::-webkit-details-marker { display: none; }
+.app-page .conversation-actions-menu[open] > summary { background: var(--surface-2); color: var(--text); }
+.app-page .conversation-actions-popover {
+  position: absolute;
+  z-index: 30;
+  inset-inline-end: 0;
+  top: calc(100% + 6px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  min-width: 205px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(var(--mcb-viewport-height, 100dvh) - 120px);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 28px #0003;
+}
+.app-page .conversation-actions-popover > .button { width: 100%; justify-content: flex-start; min-height: 36px; padding: 7px 10px; font-size: .85rem; white-space: normal; text-align: left; }
+.app-page .workspace-notice { margin: 8px var(--workspace-gutter) 0; padding: 8px 11px; }
+.app-page .conversation-scroll { min-width: 0; overscroll-behavior-y: contain; scrollbar-width: thin; }
+.app-page .message-list { width: 100%; max-width: var(--workspace-content-width); padding: 10px var(--workspace-gutter) 16px; }
+
+/* Density comes from spacing, retaining readable response and log text. */
+.app-page .chat-turn { grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding: 9px 0 12px; }
+.app-page .chat-turn + .chat-turn { margin-top: 3px; }
+.app-page .chat-avatar { width: 25px; height: 25px; border-radius: 7px; }
+.app-page .chat-turn-meta { gap: 4px 9px; min-height: 25px; margin-bottom: 5px; }
+.app-page .chat-turn-body { font-size: .96rem; line-height: 1.65; }
+.app-page .chat-turn-body > .markdown-body + .markdown-body { margin-top: 11px; }
+.app-page .chat-turn-user { max-width: 94%; grid-template-columns: minmax(0, 1fr) 26px; padding: 10px 0 12px; }
+.app-page .chat-turn-user .chat-turn-body { padding: 10px 13px; }
+.app-page .chat-turn-event { padding: 1px 0 5px 36px; }
+.app-page .chat-copy { font-size: .72rem; }
+.app-page .markdown-body p { margin-bottom: 9px; }
+.app-page .markdown-body :is(h1, h2, h3, h4, h5, h6) { margin-top: 17px; margin-bottom: 8px; }
+.app-page .markdown-body :is(ul, ol) { margin-top: 6px; margin-bottom: 11px; }
+.app-page .markdown-body li { margin: 3px 0; }
+.app-page .markdown-body li > p { margin-bottom: 4px; }
+.app-page .markdown-body li > :is(ul, ol) { margin-top: 4px; margin-bottom: 7px; }
+.app-page .markdown-body blockquote { margin-top: 10px; margin-bottom: 10px; }
+.app-page .markdown-body hr { margin-top: 15px; margin-bottom: 15px; }
+.app-page .markdown-body > :first-child { margin-top: 0; }
+.app-page .markdown-body > :last-child { margin-bottom: 0; }
+.app-page :is(.code-block, .markdown-code, .markdown-table-wrap) { margin-top: 9px; margin-bottom: 9px; }
+.app-page .code-block pre { padding: 10px 12px; font-size: .81rem; }
+.app-page .chat-activity-wrap { margin: 7px 0 9px; }
+.app-page .chat-activity-summary { padding: 6px 10px; font-size: .78rem; }
+.app-page .chat-detail-summary { padding: 7px 2px; font-size: .78rem; }
+.app-page .chat-detail-content { padding-bottom: 9px; padding-left: 18px; }
+.app-page .chat-detail .markdown-body { font-size: .88rem; }
+.app-page .chat-background { margin: 8px 0; }
+.app-page .chat-background-summary { padding: 8px 11px; }
+.app-page .chat-background-heading { font-size: .8rem; }
+.app-page .chat-background-content { padding: 9px 11px; }
+.app-page .chat-background-log { margin: 9px 0; }
+.app-page .chat-context-activity > .chat-activity-summary { padding-top: 4px; padding-bottom: 4px; font-size: .74rem; }
+.app-page .chat-turn-automation { grid-template-columns: 26px minmax(0, 1fr); }
+.app-page .chat-turn-automation .chat-turn-body { padding: 10px 12px; font-size: .88rem; }
+.app-page .tool-section { margin: 10px 0; }
+.app-page .tool-section:first-child { margin-top: 4px; }
+.app-page .tool-output-block + .tool-output-block { margin-top: 11px; }
+.app-page .tool-raw { margin-top: 9px; }
+.app-page .tool-table { font-size: .78rem; }
+.app-page .tool-table :is(th, td) { padding: 7px 9px; }
+.app-page .chat-metrics { margin-top: 9px; padding-top: 6px; gap: 5px 7px; font-size: .73rem; }
+.app-page .chat-metrics-note { font-size: .7rem; line-height: 1.5; }
+.app-page .chat-metrics > .chat-metrics-note,
+.app-page .chat-metrics > .chat-metrics-steps { flex-basis: auto; }
+.app-page .chat-metrics > .chat-metrics-steps[open] { flex-basis: 100%; }
+.app-page .chat-metrics-steps > summary { font-size: .72rem; }
+.app-page .chat-metrics-step { padding: 5px 0; }
+
+/* An expanding editor and a single model toolbar replace the tall footer. */
+.app-page .composer { width: 100%; max-width: var(--workspace-content-width); padding: 0 var(--workspace-gutter) 10px; }
+.app-page .composer-input-row { display: flex; align-items: flex-end; gap: 5px; min-width: 0; padding: 4px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.app-page .composer-input-row:focus-within { border-color: var(--accent); }
+.app-page #prompt-input {
+  display: block;
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  max-height: min(180px, 25dvh);
+  padding: 9px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 1rem;
+  line-height: 1.5;
+  resize: none;
+  scrollbar-width: thin;
+}
+.app-page #prompt-input:focus { outline: none; }
+.app-page .composer-buttons { flex: 0 0 auto; gap: 4px; padding: 3px 2px 3px 0; }
+.app-page .composer-buttons .button { min-height: 36px; gap: 6px; padding: 6px 10px; font-size: .8rem; }
+.app-page .composer-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; margin-top: 4px; }
+:root .app-page .composer-modelbar { display: flex; flex: 1 1 270px; align-items: center; gap: 5px; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.app-page .composer-modelbar label { flex: 0 0 auto; color: var(--muted); font-size: .76rem; }
+.app-page .composer-modelbar select { flex: 1 1 0; width: 0; min-width: 0; max-width: 480px; min-height: 30px; padding: 4px 7px; font-size: .79rem; }
+.app-page .composer-modelbar .layout-icon-button { width: 30px; height: 30px; padding: 5px; }
+.app-page #composer-hint { flex: 0 1 auto; font-size: .73rem; line-height: 1.5; overflow-wrap: anywhere; }
+.app-page #composer-hint[data-important="true"] { flex: 1 0 100%; color: var(--muted); }
+:root .app-page .model-status { margin-top: 5px; padding: 4px 7px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: .76rem; line-height: 1.5; overflow-wrap: anywhere; max-height: min(8rem, calc(var(--mcb-viewport-height, 100dvh) * .2)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.app-page #model-status:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:root .app-page .model-status.model-error { padding: 7px 9px; background: var(--activity-warning-bg); color: var(--activity-warning); }
+
+/* Native modal containers keep one copy of each original control. */
+.app-page .layout-dialog {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  width: min(380px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(var(--mcb-viewport-height, 100dvh) - 24px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 70px #0005;
+}
+.app-page .layout-dialog[open] { display: flex; flex-direction: column; }
+.app-page .layout-dialog::backdrop { background: #07121e88; }
+.app-page .layout-dialog-heading { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); }
+.app-page .layout-dialog-heading h2 { min-width: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.app-page .layout-dialog-body { flex: 1 1 auto; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 12px; }
+.app-page .navigation-dialog { top: calc(var(--mcb-viewport-top, 0px) + 10px + env(safe-area-inset-top)); inset-inline-end: max(10px, env(safe-area-inset-right)); max-height: calc(var(--mcb-viewport-height, 100dvh) - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+.app-page .navigation-dialog .app-navigation { flex-direction: column; align-items: stretch; gap: 16px; }
+.app-page .navigation-dialog .main-nav { flex-direction: column; gap: 3px; overflow: visible; }
+.app-page .navigation-dialog .nav-button { flex: 0 0 auto; justify-content: flex-start; min-height: 44px; padding: 10px 12px; border: 0; border-radius: 7px; font-size: .96rem; }
+.app-page .navigation-dialog .nav-button.active { color: var(--accent); background: var(--accent-bg); }
+.app-page .navigation-dialog .account-actions { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 15px 0 2px; border-top: 1px solid var(--line-soft); }
+.app-page .navigation-dialog .display-preferences { flex-direction: column; align-items: stretch; gap: 10px; }
+.app-page .navigation-dialog .preference-control { display: flex; justify-content: space-between; gap: 12px; }
+.app-page .navigation-dialog .preference-control > span { font-size: .88rem; }
+.app-page .navigation-dialog .preference-control select { width: 140px; min-height: 44px; max-width: 55%; padding: 8px; font-size: 16px; }
+.app-page .navigation-dialog .account-name { display: block; max-width: 100%; padding: 0 5px; font-size: .88rem; }
+.app-page .navigation-dialog #logout-button { width: 100%; min-height: 44px; font-size: .9rem; }
+.app-page .workspace-drawer { top: var(--mcb-viewport-top, 0px); inset-inline-start: 0; width: 340px; max-width: calc(100vw - 24px); height: var(--mcb-viewport-height, 100dvh); max-height: var(--mcb-viewport-height, 100dvh); border-block: 0; border-inline-start: 0; border-radius: 0 12px 12px 0; }
+.app-page .workspace-drawer .layout-dialog-heading { padding-top: calc(8px + env(safe-area-inset-top)); padding-inline-start: max(12px, env(safe-area-inset-left)); }
+.app-page #workspace-drawer-content { display: flex; overflow: hidden; padding: 0; }
+:root .app-page .workspace-drawer .workspace-sidebar { display: flex; position: static; flex: 1 1 0; width: 100%; min-height: 0; overflow-y: auto; border: 0; box-shadow: none; }
+.app-page .workspace-drawer .session-list { flex: 1 0 140px; min-height: 140px; }
+.app-page .workspace-drawer .sidebar-footer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+
+/* Management views use the same available space without disturbing table scroll. */
+.app-page .management-view { padding: 26px clamp(18px, 3vw, 48px) 36px; overscroll-behavior: contain; }
+.app-page .page-heading { gap: 16px; margin-bottom: 24px; }
+.app-page .page-heading h1 { font-size: 1.8rem; margin-top: 5px; margin-bottom: 7px; }
+.app-page .devices-grid { grid-template-columns: repeat(auto-fill, minmax(min(265px, 100%), 1fr)); gap: 16px; }
+.app-page .device-card { min-width: 0; padding: 20px; }
+.app-page .device-card :is(h2, h3, p), .app-page .user-row > div { min-width: 0; overflow-wrap: anywhere; }
+.app-page .panel { min-width: 0; }
+.app-page .statistics-card { padding: 17px; }
+.app-page .statistics-activity { gap: 14px; margin: 18px 0; }
+.app-page .statistics-section-heading { margin-bottom: 14px; }
+.app-page .statistics-table-wrap { min-width: 0; }
+
+@media (max-width: 1440px) {
+  .app-page .topbar .account-name { display: none; }
+}
+
+/* Keep this query identical to workspace-layout.mjs: tablets with a primary
+   touch pointer get the drawer even when their landscape width exceeds 1024. */
+@media (max-width: 1024px), (max-width: 1366px) and (pointer: coarse) {
+  .app-page {
+    --workspace-gutter: 12px;
+    position: fixed;
+    inset-inline: 0;
+    top: var(--mcb-viewport-top, 0px);
+    width: 100%;
+    height: var(--mcb-viewport-height, 100dvh);
+  }
+  .app-page .topbar {
+    display: flex;
+    flex-basis: calc(48px + env(safe-area-inset-top));
+    min-height: calc(48px + env(safe-area-inset-top));
+    grid-template: none;
+    justify-content: space-between;
+    gap: 8px;
+    padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+  }
+  .app-page .topbar > .brand { gap: 8px; font-size: 1.04rem; }
+  .app-page .topbar > .app-navigation { display: none; }
+  .app-page #app-menu-toggle { display: inline-flex; }
+  .app-page .workspace-view > .workspace-sidebar { display: none; }
+  .app-page .conversation-header { min-height: 48px; padding: 2px max(6px, env(safe-area-inset-right)) 2px max(6px, env(safe-area-inset-left)); gap: 5px; }
+  .app-page .conversation-heading h1 { margin-top: 1px; font-size: .97rem; }
+  .app-page .conversation-heading .eyebrow { font-size: .65rem; line-height: 1.3; letter-spacing: .04em; }
+  .app-page .conversation-actions { gap: 2px; }
+  .app-page .sync-status { display: none; }
+  .app-page #refresh-chat-button { width: 44px; height: 44px; padding: 10px; }
+  .app-page #refresh-chat-button .button-label { display: none; }
+  .app-page .conversation-actions-popover { max-height: calc(var(--mcb-viewport-height, 100dvh) - 116px - env(safe-area-inset-top)); }
+  .app-page .conversation-actions-popover > .button { min-height: 44px; padding: 10px 12px; font-size: .92rem; }
+  .app-page .message-list { padding: 6px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); }
+  .app-page .chat-turn-body { font-size: 1rem; line-height: 1.6; }
+  .app-page .chat-turn-meta { gap: 3px 7px; margin-bottom: 3px; }
+  .app-page .chat-model { max-width: min(260px, 45vw); font-size: .71rem; }
+  .app-page .chat-copy { opacity: 1; font-size: .75rem; }
+  .app-page .chat-activity-summary { font-size: .8rem; }
+  .app-page .chat-background-summary { padding: 9px 10px; }
+  .app-page .chat-background-content { padding: 8px 9px; }
+  .app-page .chat-detail-content { padding-left: 10px; }
+  .app-page .code-block .code-block-header { padding: 3px 7px; gap: 3px 8px; }
+  .app-page .code-block-controls { max-width: 100%; flex-wrap: wrap; }
+  .app-page .code-block :is([data-code-copy], [data-code-wrap]) { padding: 8px; font-size: .76rem; }
+  .app-page .code-block pre { padding: 9px 10px; font-size: .81rem; }
+  .app-page .composer { padding: 0 max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+  .app-page .composer-input-row { padding: 3px; gap: 2px; }
+  .app-page #prompt-input { min-height: 44px; max-height: max(44px, min(160px, calc(var(--mcb-viewport-height, 100dvh) * .24))); padding: 10px 7px; font-size: 16px; }
+  .app-page .composer-buttons { gap: 2px; padding: 0; }
+  .app-page .composer-buttons .button { width: 44px; height: 44px; padding: 10px; }
+  .app-page .composer-buttons .button-label { display: none; }
+  .app-page .composer-toolbar { gap: 2px 6px; margin-top: 2px; }
+  .app-page .composer-modelbar { flex-basis: 100%; gap: 2px; }
+  .app-page .composer-modelbar label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .app-page .composer-modelbar select { max-width: none; min-height: 44px; padding: 7px; font-size: 16px; }
+  .app-page .composer-modelbar .layout-icon-button { width: 44px; height: 44px; padding: 10px; }
+  .app-page #composer-hint { display: none; }
+  .app-page #composer-hint[data-important="true"] { display: block; flex-basis: 100%; padding: 2px 4px; font-size: .78rem; }
+  .app-page .model-status { font-size: .8rem; }
+  .app-page .empty-state { padding: 22px 18px 28px; }
+  .app-page .empty-symbol { width: 48px; height: 48px; margin-bottom: 15px; }
+  .app-page .empty-state h2 { font-size: 1.65rem; }
+  .app-page .empty-state > .button { margin-top: 18px; }
+  .app-page .empty-features { gap: 8px 16px; margin-top: 20px; }
+  .app-page .sidebar-section { padding: 9px 12px; }
+  .app-page .sidebar-section select { padding: 8px; font-size: 16px; }
+  .app-page .search-input { font-size: 16px; }
+  .app-page .session-title { font-size: .95rem; }
+  .app-page .session-meta { font-size: .75rem; }
+  .app-page .session-item { padding: 9px; }
+  .app-page .management-view { padding: 20px max(14px, env(safe-area-inset-right)) max(26px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+  .app-page .page-heading { flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+  .app-page .page-heading h1 { font-size: 1.65rem; }
+  .app-page .page-heading > .button { margin-top: 0; }
+  .app-page .admin-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .app-page .panel, .app-page .device-card { padding: 16px; }
+  .app-page .user-row { flex-wrap: wrap; gap: 8px; }
+  .app-page :is(.device-actions, .modal-actions) { flex-wrap: wrap; }
+  .app-page .statistics-heading { align-items: stretch; }
+  .app-page .statistics-controls { flex-wrap: wrap; gap: 6px; }
+  .app-page .statistics-controls select { flex: 1 1 140px; min-width: 0; }
+  .app-page .statistics-card { padding: 14px; }
+  .app-page .statistics-card dt { overflow-wrap: anywhere; }
+  .app-page .statistics-activity, .app-page .statistics-inventory-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .app-page .statistics-table :is(th, td) { padding: 9px 7px; font-size: .78rem; }
+  .app-page .modal { inset: auto; top: calc(var(--mcb-viewport-top, 0px) + 12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(530px, calc(100vw - 24px)); max-height: calc(var(--mcb-viewport-height, 100dvh) - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); margin: 0; padding: 20px; overscroll-behavior: contain; }
+  .app-page :is(.modal, .management-view) :is(input:not([type="checkbox"]), select, textarea) { font-size: 16px; }
+}
+
+/* Touch controls remain large even on a large tablet or a narrow mouse window. */
+@media (max-width: 1024px), (max-width: 1366px) and (pointer: coarse), (pointer: coarse) {
+  .app-page button, .app-page .layout-icon-button { min-width: 44px; min-height: 44px; }
+  .app-page :is(select, input:not([type="checkbox"])) { min-height: 44px; }
+  .app-page .topbar .preference-control select,
+  .app-page .sidebar-section select,
+  .app-page .composer-modelbar select { min-height: 44px; }
+  .app-page #refresh-chat-button,
+  .app-page .composer-buttons .button,
+  .app-page .conversation-actions-popover > .button { min-height: 44px; }
+  .app-page :is(.chat-activity-summary, .chat-detail-summary, .chat-background-summary) { min-height: 44px; }
+  .app-page :is(.chat-background-log, .tool-raw, .chat-automation-instructions, .chat-metrics-steps, .statistics-daily) > summary { min-height: 44px; padding-top: 11px; padding-bottom: 11px; }
+  .app-page .chat-detail-summary { align-items: center; }
+}
+
+@media (max-width: 420px) {
+  .app-page .chat-turn, .app-page .chat-turn-user, .app-page .chat-turn-automation { grid-template-columns: minmax(0, 1fr); }
+  .app-page .chat-avatar { display: none; }
+  .app-page .chat-turn-content, .app-page .chat-turn-user .chat-turn-content, .app-page .chat-turn-automation .chat-turn-content { grid-column: 1; }
+  .app-page .chat-turn-event { padding-left: 0; }
+  .app-page .chat-turn-user { max-width: 97%; }
+  .app-page .chat-turn-role { font-size: .8rem; }
+  .app-page .chat-turn-time { font-size: .7rem; }
+  .app-page .chat-model { max-width: 46vw; }
+  .app-page .chat-background-summary > time { margin-left: 15px; }
+  .app-page .tool-table :is(th, td) { padding: 7px; }
+  .app-page .modal { padding: 17px; }
+}
+
+/* A landscape phone or an on-screen keyboard must retain a usable scroll area. */
+@media (max-height: 500px) and (max-width: 1024px), (max-height: 500px) and (max-width: 1366px) and (pointer: coarse) {
+  .app-page .topbar { flex-basis: calc(44px + env(safe-area-inset-top)); min-height: calc(44px + env(safe-area-inset-top)); }
+  .app-page .conversation-header { min-height: 44px; padding-top: 0; padding-bottom: 0; }
+  .app-page .composer { padding-bottom: max(3px, env(safe-area-inset-bottom)); }
+  .app-page .composer-input-row { padding-top: 1px; padding-bottom: 1px; }
+  .app-page .message-list { padding-top: 3px; padding-bottom: 7px; }
+  .app-page .workspace-notice { margin-top: 4px; padding-top: 5px; padding-bottom: 5px; }
+  .app-page .empty-state { padding-top: 16px; padding-bottom: 18px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-page *, .app-page *::before, .app-page *::after { scroll-behavior: auto; transition: none; }
+}

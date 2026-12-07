@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev6` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev7` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -10,6 +10,8 @@ implemented in the same interface. An administrator-only statistics page
 reports server usage, payload transfers and current account/computer inventory.
 Native activity cards, structured tools/logs, supplied diffs and source-code
 highlighting use the same original history responses.
+The workspace has compact laptop spacing and automatic phone/tablet drawers,
+touch controls and a bounded, automatically growing composer.
 The native connector remains version
 `0.1.1` and lives in the same repository.
 
@@ -113,19 +115,35 @@ hardening are subsequent work; their presence is not implied by this release.
 ### Upgrade from an earlier development version
 
 Keep the existing SQLite database, signing secret and device configuration when
-rebuilding the server container. Version `0.1.0.dev6` adds no schema change and
+rebuilding the server container. Version `0.1.0.dev7` adds no schema change and
 requires no manual migration. When upgrading an earlier installation, startup
 also creates the additive statistics tables introduced in `0.1.0.dev5`.
 Existing accounts and paired-device credentials remain valid.
 
-Rich activity rendering, appearance, language, export, measurements and
-statistics need only the server update and a browser reload; they need no new
-connector operations.
+Responsive workspace layout, rich activity rendering, appearance, language,
+export, measurements and statistics need only the server update and a browser
+reload; they need no new connector operations.
 An installed `0.1.1` connector requires no rebuild or re-pairing. Users still on
 `0.1.0` need `0.1.1` for the preceding model catalog, model-change, rename and
 delete additions. The browser explains this restriction for that older version.
 
 ## Browser conversation interface
+
+The desktop workspace uses a narrow, collapsible conversation sidebar, compact
+headers and a wider transcript. Only the desktop sidebar preference is persisted
+in local storage. The responsive mode is selected from viewport width and the
+primary pointer, rather than a user-agent string: up to 1024 CSS pixels, or up
+to 1366 CSS pixels with a coarse pointer. Native modal drawers then hold the
+existing navigation/sidebar controls, giving them focus containment and leaving
+the chat full width when closed. Resizing back restores those same nodes and
+their handlers; forms and conversation controls are not duplicated.
+
+The three-dot menu holds export, rename and delete. The composer keeps its model
+picker and send/stop actions available while growing to fit a draft within the
+available height. Ordinary repeated model details are optional; model failures,
+uncertain selections and relevant loading states stay visible. Layout changes
+do not submit messages or change a selected model. Available mobile viewport
+height and safe-area insets are respected; pinch zoom is not disabled.
 
 The selected session is still the authoritative local OpenCode conversation.
 Markdown text is formatted with headings, lists, tables, quotes and code blocks.
@@ -168,8 +186,9 @@ ordinary user messages from their wording. See
 [rendering definitions and limits](../docs/OPENCODE_COMPATIBILITY.md#rendering-and-current-boundaries).
 
 English/German interface controls and System/Light/Dark appearance selectors
-are available on the sign-in page and in the application header. Preferences
-are retained by the browser. German labels, dialogs and portal messages do not
+are available on the sign-in page and in the application header or compact
+navigation drawer. Preferences are retained by the browser. German labels,
+dialogs and portal messages do not
 translate original conversation text, provider/model names or tool output.
 Language changes also update date and number formatting. System appearance
 follows operating-system changes; an explicit Light or Dark selection overrides

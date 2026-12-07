@@ -4,6 +4,81 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Compact laptop and responsive touch workspace — 2026-12-07
+
+Server/package `0.1.0.dev7` reduces fixed workspace chrome, adds a remembered
+desktop sidebar preference, and automatically moves the existing navigation and
+conversation controls into modal drawers on compact/touch layouts. The message
+field grows within a bounded height. Native connector `0.1.1`, wire protocol 1,
+the database schema and source-message/export formats are unchanged.
+
+| Area | Result |
+| --- | --- |
+| Complete Python regression suite | **152 passed**, zero skipped, with the existing actual native `0.1.1` Linux connector |
+| JavaScript adapters, rendering and layout | **149 passed**, including 15 focused layout cases |
+| Actual Flask UI in Chromium **158.0.8127.0** | **208 assertions passed**: all 143 preceding checks plus 65 responsive checks; no browser JavaScript errors or external runtime requests |
+| Production wheel | **173 smoke assertions passed**; all 41 packaged application files byte-matched source, and all 31 static responses matched the packaged bytes |
+| Source checks | JavaScript syntax and `git diff --check` passed |
+
+The measured chat viewport heights below compare the committed `0.1.0.dev6`
+layout with `0.1.0.dev7` using the browser fixtures at the same CSS viewport
+sizes. Touch rows use a separate coarse-pointer browser context. These are
+layout measurements, not measurements from a user's live installation.
+
+| Viewport and input | Previous chat height | New chat height |
+| --- | ---: | ---: |
+| 1366 × 768, laptop | 362 px | 564 px |
+| 1280 × 720, laptop | 286 px | 516 px |
+| 1366 × 600, short laptop | 194 px | 396 px |
+| 320 × 568, touch phone | 69 px | 367 px |
+| 390 × 844, touch phone | 392 px | 643 px |
+| 844 × 390, touch landscape | 0 px | 204 px |
+| 768 × 1024, touch tablet | 555 px | 823 px |
+| 1024 × 768, touch tablet | 334 px | 567 px |
+| 1280 × 800, touch tablet | 366 px | 599 px |
+
+The ordinary composer measures 96 px on laptops, 104 px in the touch layout and
+97 px in the tested landscape layout. Every touch send target measures at least
+44 × 44 px, remains inside the viewport, and the document has no horizontal
+overflow. Laptop, narrow phone, landscape, tablet, conversation-drawer and
+administrator-menu screenshots were inspected in light/German and dark/English
+layouts. Test records, commands and output are invented fixtures.
+
+The layout controller tests and browser flow check that only the original
+navigation/sidebar nodes move between their existing desktop anchors and native
+dialogs. Controls, model selection, drafts, source output and disclosures survive
+breakpoint changes. Desktop collapse persists across reloads without controlling
+the compact drawer's open state. Escape, backdrop and selection dismissal,
+visible focus restoration and resizing open panels are covered. Browser chrome
+can receive Tab focus, but background application controls remain inert while a
+native modal is open. Account and other dialogs replace the navigation drawer
+without queued close events stealing their focus.
+
+The textarea grows, shrinks and retains its exact draft, selection and reading
+position. Reducing the available viewport to 390 × 420 while it is focused keeps
+the send target reachable. A separate CSS scenario injects invented long model
+and workspace diagnostic strings, verifies that their complete text remains
+independently scrollable and keyboard accessible with positive chat space, then
+restores the original display state. Important model failures/uncertain outcomes
+stay visible while routine repeated details are optional. Source mutations and
+prompt counts remain unchanged during navigation and layout checks.
+
+The isolated production wheel includes six Python modules, 31 static assets
+and four templates, including the new layout stylesheet/controller and SVG
+macro. Module, distribution and health versions are `0.1.0.dev7`. The extracted
+package smoke checks authentication, production cookies and headers, German
+login/application rendering, the 542-entry catalog, all static responses,
+30 relevant MIME types, all three vendor manifest hashes/licenses and the
+administrator statistics endpoint. No production Node dependency is added.
+
+The Python/native suite took 46.00 seconds and emitted only the previously known
+upstream AnyIO/pytest deprecation warning. The existing Linux executable was
+reused. Touch pointer behavior and reduced available heights were emulated in
+Chromium; this does not establish native iOS/Android soft-keyboard behavior on
+real hardware. No Windows execution, Docker image execution or live-server
+deployment is established by these checks. See the
+[repeatable browser flow](../tests/browser/README.md).
+
 ## Rich native activity, logs and source views — 2026-12-07
 
 Server/package `0.1.0.dev6` adds source-backed background-result cards,

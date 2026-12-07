@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium as playwright } from "playwright-core";
 
@@ -21,18 +21,69 @@ page.on("request", (request) => {if (!request.url().startsWith(base) && !request
 const downloads = [];
 page.on("download", (download) => downloads.push(download));
 let adminPage;
+let touchPage;
+const layoutMeasurements = [];
 let checks = 0;
 function check(value, message) { assert.ok(value, message); checks++; }
 const fixture = async () => (await context.request.get(base + "/_fixture")).json();
 const mutateFixture = (value) => context.request.post(base + "/_fixture", {data: value});
-const waitText = (selector, text) => page.waitForFunction(({selector, text}) => document.querySelector(selector)?.textContent.includes(text), {selector, text});
-const waitEnabled = (selector) => page.waitForFunction((selector) => !document.querySelector(selector)?.disabled, selector);
-const waitTheme = (theme) => page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
-const waitLanguage = (language) => page.waitForFunction(language => document.documentElement.lang === language, language);
-const openSession = async (label = "MiniCodeBridge · Überblick") => {
-  await page.locator("#session-list .session-item").filter({hasText: label}).click();
-  await page.waitForSelector("#composer-form:not([hidden])");
-  await waitText("#model-status", "model");
+const waitText = (selector, text, tab = page) => tab.waitForFunction(({selector, text}) => document.querySelector(selector)?.textContent.includes(text), {selector, text});
+const waitEnabled = (selector, tab = page) => tab.waitForFunction((selector) => !document.querySelector(selector)?.disabled, selector);
+const waitTheme = (theme, tab = page) => tab.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
+const waitLanguage = (language, tab = page) => tab.waitForFunction(language => document.documentElement.lang === language, language);
+const isCompact = (tab = page) => tab.locator("body").getAttribute("data-layout").then(value => value === "compact");
+const openNavigation = async (tab = page) => {
+  if (await isCompact(tab) && !await tab.locator("#app-menu-dialog").evaluate(el => el.open)) await tab.click("#app-menu-toggle");
+};
+const closeNavigation = async (tab = page) => {
+  if (await tab.locator("#app-menu-dialog").evaluate(el => el.open)) await tab.click("#app-menu-close");
+};
+const openConversations = async (tab = page) => {
+  if (!await tab.locator("#workspace-sidebar").isVisible()) await tab.click("#sidebar-toggle");
+};
+const selectDevice = async (label, tab = page) => {
+  await openConversations(tab);
+  await tab.selectOption("#device-select", {label});
+  await tab.waitForSelector("#session-list .session-item");
+};
+const openSession = async (label = "MiniCodeBridge · Überblick", tab = page) => {
+  await openConversations(tab);
+  await tab.locator("#session-list .session-item").filter({hasText: label}).click();
+  await tab.waitForSelector("#composer-form:not([hidden])");
+  await waitText("#model-status", "model", tab);
+};
+const clickAction = async (selector, tab = page) => {
+  if (!await tab.locator("#conversation-actions-menu").evaluate(el => el.open)) await tab.click("#conversation-actions-toggle");
+  await tab.click(selector);
+};
+const setPreference = async (selector, value, tab = page) => {
+  const opened = !await tab.locator(selector).isVisible();
+  if (opened) await openNavigation(tab);
+  await tab.selectOption(selector, value);
+  if (opened) await closeNavigation(tab);
+};
+const measureLayout = async (tab, label) => {
+  const value = await tab.evaluate(() => {
+    const box = selector => {
+      const el = document.querySelector(selector), rect = el.getBoundingClientRect();
+      return {x: rect.x, y: rect.y, width: rect.width, height: rect.height, bottom: rect.bottom, visible: Boolean(rect.width && rect.height)};
+    };
+    return {viewport: [innerWidth, innerHeight], coarse: matchMedia("(pointer: coarse)").matches, layout: document.body.dataset.layout, overflow: document.documentElement.scrollWidth > innerWidth, topbar: box(".topbar"), header: box(".conversation-header"), chat: box("#conversation-scroll"), messages: box("#message-list"), composer: box("#composer-form"), prompt: box("#prompt-input"), send: box("#send-button")};
+  });
+  layoutMeasurements.push({label, ...value});
+  return value;
+};
+const clickBackdrop = async (selector, tab = page) => {
+  const box = await tab.locator(selector).boundingBox(), viewport = tab.viewportSize();
+  if (box.x > 2) await tab.mouse.click(1, Math.min(viewport.height - 1, box.y + 20));
+  else if (box.x + box.width < viewport.width - 2) await tab.mouse.click(viewport.width - 1, Math.min(viewport.height - 1, box.y + 20));
+  else if (box.y > 2) await tab.mouse.click(viewport.width - 1, 1);
+  else throw new Error("This fixture viewport leaves no dialog backdrop to click");
+};
+const resizeViewport = async (tab, width, height) => {
+  await tab.setViewportSize({width, height});
+  await tab.waitForFunction(() => document.body.dataset.layout === (matchMedia("(max-width: 1024px), (max-width: 1366px) and (pointer: coarse)").matches ? "compact" : "wide"));
+  await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 };
 try {
   await page.goto(base + "/login");
@@ -62,6 +113,15 @@ try {
   await waitTheme("dark");
   await page.selectOption("#device-select", {label: "Windows workstation"});
   await page.waitForSelector("#session-list .session-item");
+  await openSession();
+  await waitEnabled("#model-select");
+  const expandedChatWidth = (await page.locator("#conversation-scroll").boundingBox()).width;
+  await page.click("#sidebar-toggle");
+  check(await page.locator("#workspace-sidebar").isHidden() && (await page.locator("#conversation-scroll").boundingBox()).width > expandedChatWidth + 150, "desktop sidebar can collapse to give the conversation more width");
+  await page.reload();
+  await page.waitForSelector("#device-select option:nth-child(4)", {state: "attached"});
+  check(await page.locator("body").evaluate(el => el.classList.contains("sidebar-collapsed")) && await page.locator("#workspace-sidebar").isHidden(), "desktop sidebar preference survives a workspace reload");
+  await selectDevice("Windows workstation");
   await openSession();
   await waitEnabled("#model-select");
   check(await page.locator(".markdown-body h2").filter({hasText: "Aktueller Stand"}).count() === 1, "Markdown headings render");
@@ -100,18 +160,18 @@ try {
   check(state.devices["Windows workstation"].sessions.ses_primary.model.id === "chat-deep", "model saved upstream");
   check(state.records.filter(r => r.method === "POST" && r.path.endsWith("/model")).length === 1, "exactly one model mutation");
   check(await page.inputValue("#prompt-input") === "Mein Entwurf bleibt bestehen.", "model change preserves draft");
-  await page.click("#rename-session-button");
+  await clickAction("#rename-session-button");
   check(await page.inputValue("#rename-input") === "MiniCodeBridge · Überblick", "rename prefilled");
   await page.click("#rename-cancel");
   check((await fixture()).records.filter(r => r.method === "PATCH").length === 0, "cancel rename makes no mutation");
-  await page.click("#rename-session-button");
+  await clickAction("#rename-session-button");
   await page.fill("#rename-input", "Umbenannt <svg onload=alert(1)> ✓");
   await page.click("#rename-submit");
   await page.waitForSelector("#rename-dialog:not([open])", {state: "attached"});
   await waitText("#conversation-title", "Umbenannt");
   check(await page.locator("#conversation-title svg").count() === 0, "session title remains literal text");
   check((await fixture()).devices["Windows workstation"].sessions.ses_primary.title === "Umbenannt <svg onload=alert(1)> ✓", "rename persisted exact Unicode");
-  await page.click("#delete-session-button");
+  await clickAction("#delete-session-button");
   check((await page.locator("#confirm-description").textContent()).includes("child conversations"), "delete confirms recursive impact");
   await page.click("#confirm-cancel");
   check((await fixture()).records.filter(r => r.method === "DELETE").length === 0, "cancel delete makes no mutation");
@@ -131,6 +191,7 @@ try {
   await page.selectOption("#model-select", '["local-provider","chat-deep",""]');
   await waitText("#model-status", "could not be confirmed");
   check(await page.locator("#send-button").isDisabled(), "unresolved model outcome blocks next prompt");
+  check(await page.locator("#model-status").isVisible(), "an unresolved model warning remains visible in the compact composer");
   check(await page.locator("#model-select option:checked").textContent() === "Model not confirmed", "unknown outcome does not display stale model");
   check((await fixture()).records.filter(r => r.method === "POST" && r.path.endsWith("/model")).length === 4, "failed reconciliation still no replay");
   await mutateFixture({failDetail: false});
@@ -196,7 +257,9 @@ try {
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "German light-mode document fits the " + width + "px viewport");
     const composerButton = await page.locator("#send-button").boundingBox();
     check(composerButton && composerButton.x >= 0 && composerButton.x + composerButton.width <= width && composerButton.y + composerButton.height <= 844, "German send button remains reachable at " + width + "px");
-    check(await page.locator("[data-language-select]").isVisible() && await page.locator("[data-theme-select]").isVisible(), "display preferences remain available at " + width + "px");
+    await openNavigation();
+    check(await page.locator("[data-language-select]").isVisible() && await page.locator("[data-theme-select]").isVisible(), "display preferences remain available from the menu at " + width + "px");
+    await closeNavigation();
   }
   await page.setViewportSize({width: 1440, height: 1100});
   await page.selectOption("[data-language-select]", "en");
@@ -210,7 +273,7 @@ try {
   await mutateFixture({long_history: true});
   const recordsBeforeExport = (await fixture()).records.length;
   const downloadEvent = page.waitForEvent("download");
-  await page.click("#export-session-button");
+  await clickAction("#export-session-button");
   const download = await downloadEvent;
   const exportedText = await readFile(await download.path(), "utf8");
   const exported = JSON.parse(exportedText);
@@ -235,16 +298,16 @@ try {
   check(await page.inputValue("#prompt-input") === "Mein Entwurf bleibt bestehen.", "JSON download preserves the unsent draft");
 
   await mutateFixture({failHistoryPage: true});
-  await page.click("#export-session-button");
+  await clickAction("#export-session-button");
   await waitText("#workspace-notice", "History page unavailable");
   await waitText("#export-session-button", "Export JSON");
   check(downloads.length === 1 && await page.locator("#workspace-notice").evaluate(el => el.classList.contains("notice-error")), "a failed second page never downloads a partial conversation");
   await mutateFixture({failHistoryPage: false, holdHistoryPage: true});
   const pendingHistory = page.waitForRequest(request => request.url().startsWith(base + "/api/devices/") && request.postDataJSON()?.path?.includes("cursor=history-50"));
-  await page.click("#export-session-button");
+  await clickAction("#export-session-button");
   await pendingHistory;
   await waitText("#export-session-button", "Cancel export");
-  await page.click("#export-session-button");
+  await clickAction("#export-session-button");
   await mutateFixture({holdHistoryPage: false});
   await waitText("#workspace-notice", "Export cancelled.");
   await waitText("#export-session-button", "Export JSON");
@@ -261,7 +324,7 @@ try {
   const send = await page.locator("#send-button").boundingBox();
   check(send.x >= 0 && send.x + send.width <= 390 && send.y + send.height <= 844, "mobile send button within viewport");
   await page.setViewportSize({width: 1440, height: 1100});
-  await page.click("#delete-session-button");
+  await clickAction("#delete-session-button");
   await page.click("#confirm-accept");
   await waitText("#empty-title", "Conversation deleted");
   state = await fixture();
@@ -446,9 +509,189 @@ try {
   await patch.locator(".tool-diff").scrollIntoViewIfNeeded();
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "expanded supplied diffs remain internally scrollable at 320px");
   await page.screenshot({path: join(screenshotDir, "rich-diff-light-de-mobile-320.png")});
+
+  // Responsive checks use the same source records after exact usage assertions.
+  const responsiveDraft = "Layout draft ✓";
+  const responsiveModel = await page.inputValue("#model-select");
+  const mutationsBeforeResponsive = (await fixture()).records.filter(record => record.method !== "GET").length;
+  await page.click("#model-details-toggle");
+  check(await page.locator("#model-status").isVisible() && await page.inputValue("#model-select") === responsiveModel, "model details can be shown without changing the selected model");
+  await page.click("#model-details-toggle");
+  check(await page.locator("#model-status").isHidden(), "routine model details collapse to release composer space");
+  await page.fill("#prompt-input", responsiveDraft);
+  await page.evaluate(() => {
+    window.fixtureLayoutNodes = Object.fromEntries(["app-navigation", "workspace-sidebar", "device-select", "project-select", "session-list", "model-select", "prompt-input"].map(id => [id, document.getElementById(id)]));
+  });
+  for (const [width, height] of [[1366, 768], [1280, 720], [1366, 600]]) {
+    await resizeViewport(page, width, height);
+    await setPreference("[data-language-select]", width === 1280 ? "de" : "en");
+    await setPreference("[data-theme-select]", width === 1280 ? "light" : "dark");
+    const layout = await measureLayout(page, "laptop-" + width + "x" + height);
+    check(layout.layout === "wide" && !layout.coarse && !layout.overflow, "fine-pointer laptop uses the wide layout without overflow at " + width + "x" + height);
+    check(layout.topbar.height <= 60 && layout.header.height <= 64 && layout.composer.height <= 140 && layout.chat.height >= height * 0.58, "compact laptop chrome leaves most height to chat at " + width + "x" + height);
+    check(layout.send.bottom <= height && layout.send.x >= 0 && layout.send.x + layout.send.width <= width, "laptop send control remains inside the available viewport at " + width + "x" + height);
+    await backgroundSummary.scrollIntoViewIfNeeded();
+    await page.screenshot({path: join(screenshotDir, "layout-laptop-" + width + "x" + height + ".png")});
+  }
+  check(await page.evaluate(() => Object.entries(window.fixtureLayoutNodes).every(([id, node]) => document.getElementById(id) === node && document.querySelectorAll("#" + id).length === 1)), "breakpoints move original controls without replacing or duplicating them");
+  check(await page.inputValue("#prompt-input") === responsiveDraft && await page.inputValue("#model-select") === responsiveModel && await backgroundLog.locator("[data-code-scroll] code").textContent() === cleanOutput && await background.evaluate(el => el.open), "laptop resizes retain draft, model, full log source and disclosure state");
+
+  const touchContext = await browser.newContext({storageState: await context.storageState(), viewport: {width: 390, height: 844}, hasTouch: true, locale: "en-GB", timezoneId: "Europe/Berlin", colorScheme: "light"});
+  touchPage = await touchContext.newPage();
+  touchPage.setDefaultTimeout(7000);
+  touchPage.on("pageerror", error => errors.push("responsive: " + error.message));
+  touchPage.on("request", request => {if (!request.url().startsWith(base) && !request.url().startsWith("blob:" + base)) external.push(request.url());});
+  await touchPage.goto(base + "/");
+  await touchPage.bringToFront();
+  await touchPage.waitForSelector("#device-select option:nth-child(4)", {state: "attached"});
+  await selectDevice("Windows workstation", touchPage);
+  await openSession("Rich activity fixture", touchPage);
+  await setPreference("[data-language-select]", "de", touchPage);
+  await setPreference("[data-theme-select]", "light", touchPage);
+  await touchPage.fill("#prompt-input", responsiveDraft);
+  const touchBackground = touchPage.locator('.chat-background[data-message-id="rich_background"]');
+  await touchBackground.locator(":scope > summary").click();
+  await touchBackground.locator(".chat-background-log > summary").click();
+  await touchBackground.locator(":scope > .chat-background-content > .tool-raw > summary").click();
+  const touchLog = touchBackground.locator(".chat-background-log > .tool-log > [data-code-block]");
+  const touchPatch = touchPage.locator('.chat-detail[data-view-key*="rich_patch"]');
+  await openRichDetail(touchPatch);
+  for (const [width, height] of [[320, 568], [390, 844], [844, 390], [768, 1024], [1024, 768], [1280, 800]]) {
+    await resizeViewport(touchPage, width, height);
+    const layout = await measureLayout(touchPage, "touch-" + width + "x" + height);
+    check(layout.coarse && layout.layout === "compact" && !layout.overflow && layout.chat.width >= width - 2, "touch device gives chat the full width without overflow at " + width + "x" + height);
+    check(layout.topbar.height <= 52 && layout.header.height <= 60 && layout.composer.height <= 140 && layout.chat.height >= height * (height < 450 ? 0.4 : 0.5), "compact bars preserve useful chat height at " + width + "x" + height);
+    check(layout.send.height >= 44 && layout.send.width >= 44 && layout.send.bottom <= height && layout.send.x >= 0 && layout.send.x + layout.send.width <= width, "send remains a reachable touch target at " + width + "x" + height);
+    await touchBackground.locator(":scope > summary").scrollIntoViewIfNeeded();
+    await touchPage.screenshot({path: join(screenshotDir, "layout-touch-" + width + "x" + height + ".png")});
+  }
+  check(await touchPage.inputValue("#prompt-input") === responsiveDraft && await touchPage.inputValue("#model-select") === responsiveModel && await touchLog.locator("[data-code-scroll] code").textContent() === cleanOutput && await touchPatch.locator(".tool-diff [data-code-scroll] code").textContent() === rich.patch, "phone, landscape and tablet changes preserve draft, model and complete log/diff content");
+
+  await resizeViewport(touchPage, 390, 844);
+  await openNavigation(touchPage);
+  check(await touchPage.locator('#app-menu-dialog #app-navigation').count() === 1 && await touchPage.locator("[data-language-select]").isVisible() && await touchPage.locator("[data-theme-select]").isVisible() && await touchPage.locator("#account-button").isVisible() && await touchPage.locator("#logout-button").isVisible(), "compact navigation exposes the same preferences, account and sign-out controls");
+  const focusState = () => touchPage.evaluate(() => ({tag: document.activeElement?.tagName, id: document.activeElement?.id, contained: document.getElementById("app-menu-dialog").contains(document.activeElement), focused: document.hasFocus()}));
+  const focusTrace = [await focusState()];
+  for (let index = 0; index < 12; index++) {
+    await touchPage.keyboard.press("Tab");
+    focusTrace.push(await focusState());
+  }
+  check(focusTrace.every(item => item.contained || (item.tag === "BODY" && !item.focused)), "native tab navigation never focuses an actionable background element: " + JSON.stringify(focusTrace));
+  check(await touchPage.evaluate(() => {const prior = document.activeElement; document.getElementById("send-button").focus(); return document.activeElement === prior && document.getElementById("app-menu-dialog").matches(":modal");}), "native modality blocks direct focus on the background send control");
+  await touchPage.keyboard.press("Escape");
+  check(!await touchPage.locator("#app-menu-dialog").evaluate(el => el.open) && await touchPage.evaluate(() => document.activeElement?.id) === "app-menu-toggle", "Escape closes navigation and returns focus to its visible trigger");
+  await openNavigation(touchPage);
+  await clickBackdrop("#app-menu-dialog", touchPage);
+  check(!await touchPage.locator("#app-menu-dialog").evaluate(el => el.open), "navigation closes when its native backdrop is clicked");
+  await openNavigation(touchPage);
+  await touchPage.click("#account-button");
+  check(await touchPage.locator("#password-dialog").evaluate(el => el.open) && !await touchPage.locator("#app-menu-dialog").evaluate(el => el.open) && await touchPage.locator("dialog:modal").count() === 1, "opening account settings replaces the navigation modal without stacking dialogs");
+  await touchPage.click("#password-cancel");
+  check(await touchPage.evaluate(() => document.activeElement?.id) === "app-menu-toggle", "closing account settings restores a visible compact navigation control");
+
+  await openConversations(touchPage);
+  check(await touchPage.locator('#workspace-drawer #workspace-sidebar').count() === 1 && await touchPage.locator("#device-select").isVisible() && await touchPage.locator("#project-select").isVisible() && await touchPage.locator("#session-search").isVisible(), "conversation drawer contains the actual computer, project and session controls");
+  await touchPage.screenshot({path: join(screenshotDir, "layout-conversation-drawer.png")});
+  await clickBackdrop("#workspace-drawer", touchPage);
+  check(!await touchPage.locator("#workspace-drawer").evaluate(el => el.open) && await touchPage.evaluate(() => document.activeElement?.id) === "sidebar-toggle", "conversation backdrop closes the drawer and restores its trigger");
+  await openConversations(touchPage);
+  await touchPage.locator("#session-list .session-item").filter({hasText: "Zweite Unterhaltung"}).click();
+  await waitText("#conversation-title", "Zweite Unterhaltung", touchPage);
+  check(!await touchPage.locator("#workspace-drawer").evaluate(el => el.open) && await touchPage.inputValue("#prompt-input") === "", "choosing another conversation closes the drawer and restores that conversation's draft");
+  await openSession("Rich activity fixture", touchPage);
+  check(!await touchPage.locator("#workspace-drawer").evaluate(el => el.open) && await touchPage.inputValue("#prompt-input") === responsiveDraft, "returning through the drawer preserves the original conversation draft");
+
+  await clickAction("#rename-session-button", touchPage);
+  check(await touchPage.locator("#rename-dialog").evaluate(el => el.open) && !await touchPage.locator("#conversation-actions-menu").evaluate(el => el.open), "compact conversation actions open the existing rename dialog and close their popover");
+  await touchPage.click("#rename-cancel");
+  check(await touchPage.evaluate(() => document.activeElement?.id) === "conversation-actions-toggle", "cancelling a conversation action restores the visible actions trigger");
+  await touchPage.click("#conversation-actions-toggle");
+  check(await touchPage.locator("#export-session-button").isVisible() && await touchPage.locator("#rename-session-button").isVisible() && await touchPage.locator("#delete-session-button").isVisible(), "export, rename and delete remain reachable in the compact actions menu");
+  await touchPage.keyboard.press("Escape");
+  check(!await touchPage.locator("#conversation-actions-menu").evaluate(el => el.open), "Escape closes the conversation actions menu");
+
+  await openNavigation(touchPage);
+  await resizeViewport(touchPage, 1440, 900);
+  check(!await touchPage.locator("#app-menu-dialog").evaluate(el => el.open) && await touchPage.locator(".topbar #app-navigation").count() === 1 && await touchPage.locator("dialog:modal").count() === 0, "resizing an open navigation drawer to wide restores controls and clears modal state");
+  await resizeViewport(touchPage, 390, 844);
+  await openConversations(touchPage);
+  await resizeViewport(touchPage, 1440, 900);
+  check(!await touchPage.locator("#workspace-drawer").evaluate(el => el.open) && await touchPage.locator("#view-workspace #workspace-sidebar").count() === 1 && await touchPage.locator("dialog:modal").count() === 0, "resizing an open conversation drawer restores the sidebar without leaving the page inert");
+  await resizeViewport(touchPage, 390, 844);
+  const shortPromptHeight = (await touchPage.locator("#prompt-input").boundingBox()).height;
+  await touchPage.fill("#prompt-input", Array.from({length: 20}, (_, index) => "Fixture draft line " + index).join("\n"));
+  await touchPage.waitForFunction(height => document.getElementById("prompt-input").getBoundingClientRect().height > height + 20, shortPromptHeight);
+  const longLayout = await measureLayout(touchPage, "touch-long-draft-390x844");
+  check(longLayout.chat.height > 200 && longLayout.send.bottom <= 844 && await touchPage.locator("#prompt-input").evaluate(el => el.scrollHeight > el.clientHeight), "multiline drafts grow to a bounded editor with internal scrolling and a visible send button");
+  await openConversations(touchPage);
+  await touchPage.locator("#session-list .session-item").filter({hasText: "Zweite Unterhaltung"}).click();
+  await waitText("#conversation-title", "Zweite Unterhaltung", touchPage);
+  check(await touchPage.inputValue("#prompt-input") === "" && (await touchPage.locator("#prompt-input").boundingBox()).height <= shortPromptHeight + 2, "switching to an empty conversation resets the previous draft's enlarged editor");
+  await openSession("Rich activity fixture", touchPage);
+  await touchPage.waitForFunction(height => document.getElementById("prompt-input").getBoundingClientRect().height > height + 20, shortPromptHeight);
+  check((await touchPage.inputValue("#prompt-input")).split("\n").length === 20, "restoring a multiline conversation draft also restores its bounded editor height");
+  await touchPage.fill("#prompt-input", responsiveDraft);
+  await touchPage.waitForFunction(height => document.getElementById("prompt-input").getBoundingClientRect().height <= height + 2, shortPromptHeight);
+  check((await touchPage.locator("#prompt-input").boundingBox()).height <= shortPromptHeight + 2, "shortening a draft releases the textarea's extra height");
+  await touchPage.locator("#prompt-input").focus();
+  await resizeViewport(touchPage, 390, 420);
+  const reducedLayout = await measureLayout(touchPage, "touch-reduced-height-390x420");
+  check(reducedLayout.chat.height >= 100 && reducedLayout.send.bottom <= 420 && await touchPage.inputValue("#prompt-input") === responsiveDraft, "reducing the available viewport keeps focused input, draft and send control usable");
+  check(await touchPage.locator("#prompt-input").evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16) && !/user-scalable\s*=\s*(?:no|0)|maximum-scale\s*=\s*1(?:\D|$)/i.test(await touchPage.locator('meta[name="viewport"]').getAttribute("content")), "touch input uses readable type and the viewport does not disable browser zoom");
+  check(await touchPage.locator("#send-button").evaluate(el => {const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));}), "the send target is not covered at a reduced available height");
+  await touchPage.screenshot({path: join(screenshotDir, "layout-reduced-height-390x420.png")});
+
+  // Isolated CSS measurement: these invented display strings are not API/source
+  // records and are restored immediately after checking bounded error regions.
+  const noticeStyle = await touchPage.evaluate(() => {
+    const model = document.getElementById("model-status"), notice = document.getElementById("workspace-notice");
+    const save = element => ({text: element.textContent, hidden: element.hidden, className: element.className, important: element.getAttribute("data-status-important")});
+    const previous = {model: save(model), notice: save(notice)};
+    const longModel = "Model fixture diagnostic: the selected provider could not be reached. ".repeat(80);
+    const longNotice = "Bridge fixture diagnostic: retry only after reviewing the recorded outcome. ".repeat(80);
+    model.textContent = longModel;
+    model.classList.add("model-error");
+    model.dataset.statusImportant = "true";
+    model.hidden = false;
+    notice.textContent = longNotice;
+    notice.classList.add("notice-error");
+    notice.hidden = false;
+    const inspect = element => {element.focus(); element.scrollTop = 90; return {height: element.getBoundingClientRect().height, scrolls: element.scrollHeight > element.clientHeight && element.scrollTop > 0, focusable: document.activeElement === element, overflowY: getComputedStyle(element).overflowY};};
+    return {previous, model: inspect(model), notice: inspect(notice), fullModel: model.textContent === longModel, fullNotice: notice.textContent === longNotice, sendBottom: document.getElementById("send-button").getBoundingClientRect().bottom, chatHeight: document.getElementById("conversation-scroll").getBoundingClientRect().height};
+  });
+  check(noticeStyle.fullModel && noticeStyle.fullNotice && noticeStyle.model.scrolls && noticeStyle.notice.scrolls && noticeStyle.model.focusable && noticeStyle.notice.focusable && noticeStyle.model.overflowY === "auto" && noticeStyle.notice.overflowY === "auto", "long model and workspace diagnostics retain all text in independently scrollable, focusable regions");
+  check(noticeStyle.sendBottom <= 420 && noticeStyle.chatHeight > 0 && await touchPage.inputValue("#prompt-input") === responsiveDraft && await touchPage.inputValue("#model-select") === responsiveModel && await touchLog.locator("[data-code-scroll] code").textContent() === cleanOutput, "long diagnostic display leaves chat and send usable without changing draft, model or source content");
+  await touchPage.screenshot({path: join(screenshotDir, "layout-long-notices-390x420.png")});
+  await touchPage.evaluate(previous => {
+    for (const [id, saved] of [["model-status", previous.model], ["workspace-notice", previous.notice]]) {
+      const element = document.getElementById(id);
+      element.textContent = saved.text;
+      element.hidden = saved.hidden;
+      element.className = saved.className;
+      if (saved.important === null) element.removeAttribute("data-status-important"); else element.setAttribute("data-status-important", saved.important);
+      element.scrollTop = 0;
+    }
+    document.getElementById("prompt-input").focus();
+  }, noticeStyle.previous);
+
+  await adminPage.bringToFront();
+  await resizeViewport(adminPage, 320, 568);
+  await openNavigation(adminPage);
+  check(await adminPage.locator("#statistics-nav").isVisible() && await adminPage.locator("#admin-nav").isVisible() && await adminPage.locator("[data-theme-select]").isVisible(), "administrator statistics, user management and preferences are reachable in the phone menu");
+  await adminPage.screenshot({path: join(screenshotDir, "layout-admin-menu-320x568.png")});
+  await adminPage.click("#admin-nav");
+  await adminPage.waitForSelector("#view-admin:not([hidden])");
+  check(!await adminPage.locator("#app-menu-dialog").evaluate(el => el.open), "selecting user management closes the navigation drawer");
+  await openNavigation(adminPage);
+  await adminPage.click("#statistics-nav");
+  await adminPage.waitForSelector("#view-statistics:not([hidden])");
+  check(!await adminPage.locator("#app-menu-dialog").evaluate(el => el.open) && await adminPage.locator("dialog:modal").count() === 0, "statistics remain directly accessible after returning from another management view");
+  check((await fixture()).records.filter(record => record.method !== "GET").length === mutationsBeforeResponsive, "responsive navigation and layout checks do not send prompts or mutate source conversations");
+
+  await writeFile(join(screenshotDir, "workspace-layout-measurements.json"), JSON.stringify(layoutMeasurements, null, 2));
   check(errors.length === 0, "no browser JavaScript errors: " + errors.join("; "));
   check(external.length === 0, "no external runtime resources");
-  console.log(JSON.stringify({browser: browser.version(), checks, screenshotDirectory: screenshotDir, errors}));
+  console.log(JSON.stringify({browser: browser.version(), checks, screenshotDirectory: screenshotDir, layoutMeasurements: layoutMeasurements.length, errors}));
 } catch (error) {
   console.error(error);
   console.error("Visible notices", await page.locator("#global-notice, #workspace-notice, #model-status").allTextContents());
@@ -458,6 +701,11 @@ try {
     console.error("Statistics notices", await adminPage.locator("#statistics-notice").allTextContents());
     await adminPage.screenshot({path: join(screenshotDir, "statistics-failure.png")});
   }
+  if (touchPage) {
+    console.error("Responsive layout", await measureLayout(touchPage, "failure"));
+    await touchPage.screenshot({path: join(screenshotDir, "layout-failure.png")});
+  }
+  await writeFile(join(screenshotDir, "workspace-layout-measurements.json"), JSON.stringify(layoutMeasurements, null, 2));
   process.exitCode = 1;
 } finally {
   await browser.close();

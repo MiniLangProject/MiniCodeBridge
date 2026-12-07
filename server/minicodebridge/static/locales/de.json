@@ -532,5 +532,13 @@
   "Succeeded": "Erfolgreich",
   "Canceled": "Abgebrochen",
   "Aborted": "Abgebrochen",
-  "Interrupted": "Unterbrochen"
+  "Interrupted": "Unterbrochen",
+  "Menu": "Menü",
+  "Open navigation": "Navigation öffnen",
+  "Close navigation": "Navigation schließen",
+  "Show conversations": "Unterhaltungen anzeigen",
+  "Hide conversations": "Unterhaltungen ausblenden",
+  "Close conversations": "Unterhaltungen schließen",
+  "More conversation actions": "Weitere Aktionen für die Unterhaltung",
+  "Model details": "Modelldetails"
 }

@@ -1,0 +1,13 @@
+{% macro icon(name) -%}
+<svg class="layout-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+  {%- if name == 'sidebar' -%}<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/>
+  {%- elif name == 'menu' -%}<path d="M4 6h16M4 12h16M4 18h16"/>
+  {%- elif name == 'close' -%}<path d="m6 6 12 12M18 6 6 18"/>
+  {%- elif name == 'refresh' -%}<path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5M20 7l-3-3"/>
+  {%- elif name == 'more' -%}<circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/>
+  {%- elif name == 'info' -%}<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>
+  {%- elif name == 'stop' -%}<rect x="6" y="6" width="12" height="12" rx="2"/>
+  {%- elif name == 'send' -%}<path d="m6 10 6-6 6 6M12 4v16"/>
+  {%- endif -%}
+</svg>
+{%- endmacro %}

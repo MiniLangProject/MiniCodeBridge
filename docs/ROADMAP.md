@@ -16,6 +16,10 @@
 - Self-hosted, bounded/deferred source highlighting, including a classic
   MiniLang lexical subset, with wrapping and exact-source copying.
 - Compact native context and explicit automation-task presentation.
+- Compact laptop workspace, a remembered desktop sidebar preference and
+  automatic phone/tablet navigation and conversation drawers.
+- Touch-sized controls, a bounded growing composer, safe-area/available-height
+  handling and preserved drafts/selections through responsive layout changes.
 - System/light/dark appearance and English/German browser preferences.
 - Complete selected-session JSON export with original records and explicit
   snapshot scope/consistency metadata.

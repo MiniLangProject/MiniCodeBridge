@@ -80,13 +80,37 @@ The flow checks:
   dark/English and light/German views, plus response measurement details. Rich
   activity screenshots also cover the expanded background summary, full raw
   record, code output and supplied diffs at 320 pixels without page overflow.
+- Compact laptop layouts at 1366×768, 1280×720 and 1366×600, including a
+  collapsible sidebar whose preference survives reload. The same original
+  controls, selected model, unsent draft and full source output survive changes
+  between wide and compact layouts.
+- Touch/coarse-pointer layouts at 320×568, 390×844, 844×390, 768×1024, 1024×768
+  and 1280×800. The flow measures the top bar, conversation header, chat viewport,
+  composer, textarea and send target, checks useful chat space and writes
+  `workspace-layout-measurements.json` beside the screenshots.
+- Native navigation and conversation dialogs: keyboard focus containment,
+  Escape and backdrop dismissal, visible focus restoration, closing after a
+  session/navigation choice, and restoring the same controls when resizing to a
+  wide layout. Preferences, account settings, administrator views and conversation
+  actions remain reachable from their compact menus.
+- Multiline textarea growth is bounded and shrinks for a short draft. A focused
+  editor retains its draft and reachable send target when the available viewport
+  is reduced to 390×420. Touch input uses readable type and browser zoom remains
+  permitted. An isolated CSS check displays invented long model/workspace
+  diagnostics, verifies that their complete text remains scrollable and keyboard
+  accessible without consuming all chat space, then restores the display state.
 
 The rich activity fixture contains invented messages, commands, filenames and
 logs. It is enabled after the export/statistics assertions so that its records do
-not alter their expected counts. The current flow contains 143 assertions; the
-27 rich activity assertions extend the previous 116 checks.
+not alter their expected counts. Responsive checks run afterwards and verify that
+navigation introduces no additional prompts or source mutations. They retain the
+143 existing feature and rich-activity assertions and add 65 responsive checks,
+for 208 assertions in total. Native dialog tests allow focus to move temporarily
+to browser chrome, while checking that background app controls remain inert.
 
 This is a browser test with fixture OpenCode responses. The separate native TLS
 integration in `tests/test_native_integration.py` verifies the compiled connector.
 The fixture attaches controlled connectors directly to the bridge, so its HTTP
 and relay measurements are real but it does not exercise WebSocket wire traffic.
+Touch pointer behavior and reduced available heights are emulated in Chromium;
+this does not replace checking a native iOS/Android soft keyboard on a real device.

@@ -12,7 +12,7 @@ by the OpenCode team.
 
 ## Development status
 
-The current server development version is `0.1.0.dev6`, with native connector
+The current server development version is `0.1.0.dev7`, with native connector
 `0.1.1`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
@@ -24,6 +24,9 @@ Administrators can view persistent server usage and transfer statistics.
 Native background results, structured tool output, supplied file patches and
 highlighted source blocks have dedicated reading views with original data
 available for inspection.
+The compact workspace adapts to laptop, tablet and phone screens, with a
+collapsible conversation list, touch navigation and an automatically growing
+message field.
 See [validation](docs/VALIDATION.md) for what has actually been executed and
 [the roadmap](docs/ROADMAP.md) for remaining work.
 
@@ -82,8 +85,23 @@ text when a language or input is unsupported. Formatting changes neither the
 OpenCode records nor their JSON export. See
 [the rendering boundaries](docs/OPENCODE_COMPATIBILITY.md#rendering-and-current-boundaries).
 
+The workspace gives more of the screen to the conversation. On a laptop, use
+the sidebar button beside the conversation title to hide or restore the list;
+that desktop preference is remembered. On phones and tablets, the same button
+opens a conversation drawer. The top-right menu contains navigation, account,
+language and appearance controls. Both drawers close with their close button,
+Escape or a tap outside, and choosing a conversation closes its drawer.
+
+Refresh remains beside the title; **Export JSON**, **Rename** and **Delete**
+are in the three-dot conversation menu. The message field grows as you type,
+with a height limit that leaves room for the chat. The selected model, model
+refresh, Stop and Send remain directly available. The model information button
+opens further details; model errors and unconfirmed selections remain visible
+automatically. Resizing or rotating the screen retains drafts, selections and
+expanded source views.
+
 Use the **Language** and **Appearance** controls on the sign-in page or in the
-application header. English and German translate the interface, dialogs and
+application header/menu. English and German translate the interface, dialogs and
 portal notices; conversation text, model names and tool output stay in their
 original language. Appearance offers **System**, **Light** and **Dark**. Choices
 are saved in the browser, and System follows its operating-system appearance.
@@ -166,10 +184,11 @@ administrator-only and does not grant access to another user's chats. See
 
 ### Upgrade an existing installation
 
-For `0.1.0.dev6`, update the server and reload the browser. The rich activity
-views use existing history responses, so an installed **`0.1.1` connector needs
-no rebuild or re-pairing**. This update adds no connector operations or database
-schema changes. Earlier installations also receive the appearance, language,
+For `0.1.0.dev7`, update the server and reload the browser. The responsive
+workspace and rich activity views use existing history responses, so an
+installed **`0.1.1` connector needs no rebuild or re-pairing**. This update adds
+no connector operations or database schema changes. Earlier installations also
+receive the appearance, language,
 export, usage and statistics features; their additive statistics tables are
 created automatically at startup, with no manual migration and with existing
 accounts and paired devices preserved.

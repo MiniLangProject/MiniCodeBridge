@@ -6,12 +6,12 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev6` with native connector `0.1.1`.
+This document describes server `0.1.0.dev7` with native connector `0.1.1`.
 The newer connector is required for model catalogs, model selection, renaming
 and deletion. Upgrading keeps the existing pairing and database; the wire
 protocol remains version 1. Rich activity rendering and the preceding
 appearance, language, JSON export, measurement and administrator statistics
-features require no additional connector build or routes. Version `0.1.0.dev6`
+features require no additional connector build or routes. Version `0.1.0.dev7`
 adds no schema change; earlier additive statistics tables are created
 automatically on server startup. No manual database migration is needed.
 
@@ -133,6 +133,30 @@ date/number formatting. It does not translate or rewrite original conversation
 text, model/provider identifiers, tool names, tool output or messages supplied
 by OpenCode. Switching language or appearance in the application retains the
 selected conversation and its draft.
+
+## Responsive workspace
+
+The compact desktop layout reduces fixed header/composer space and exposes more
+transcript width. A desktop sidebar preference is stored locally. The UI selects
+the drawer layout automatically at `(max-width: 1024px)` or
+`(max-width: 1366px) and (pointer: coarse)`. This is based on available CSS space
+and input capability, including tablet landscape; no device-name sniffing is
+used. Coarse-pointer controls have touch-sized targets.
+
+The existing navigation and conversation sidebar move into native modal dialogs
+in compact mode, with no duplicate IDs, forms or handlers. Closing and breakpoint
+changes restore usable focus, and the original nodes return to the desktop
+layout. Selecting a conversation closes its drawer. Model choice, drafts,
+messages and disclosure state remain in their existing application state.
+
+The composer starts small and grows to a bounded height. Resizing it does not
+rewrite its value or selection. The model picker stays in the toolbar; its
+ordinary repeated status is available through the information button, while
+errors and uncertain model outcomes remain visible. Export, rename and deletion
+move to the three-dot conversation menu, retaining their previous confirmation
+and no-replay behavior. Mobile available-height changes and safe-area insets are
+handled without restricting browser zoom. Browser emulation and actual mobile
+hardware validation are distinguished in the validation record.
 
 ## JSON conversation export
 

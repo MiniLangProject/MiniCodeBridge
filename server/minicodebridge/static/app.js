@@ -3,11 +3,14 @@ import { DeviceRequestQueue } from "./request-queue.mjs";
 import { renderConversation } from "./chat-view.mjs";
 import { collectConversationExport, downloadConversationExport } from "./export.mjs";
 import { createStatisticsView } from "./statistics-view.mjs";
+import { initializeWorkspaceLayout } from "./workspace-layout.mjs";
 import { t, getLocale, getLanguage, bindText, message } from "./i18n.mjs";
 
 const $ = (id) => document.getElementById(id);
 const requestQueue = new DeviceRequestQueue();
 let statisticsView;
+let workspaceLayout;
+let pairingFocusTarget;
 const state = {
   me: null, csrf: "", view: "workspace", devices: [], device: null, projects: [], project: null,
   sessions: [], session: null, version: 0, sessionCursor: null, messageCursor: null,
@@ -214,6 +217,7 @@ function showView(view) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
+  workspaceLayout?.onViewChange(view);
   if (view === "devices") refreshDevices().catch(handleError);
   if (view === "admin") loadUsers().catch(handleError);
   if (view === "workspace" && state.session) loadMessages().catch((e) => handleError(e, "workspace-notice"));
@@ -539,8 +543,7 @@ async function selectSession(session) {
   $("prompt-input").value = state.drafts.get(draftKey()) || "";
   $("refresh-chat-button").disabled = false;
   bindText($("sync-status"), "Loading messages…");
-  $("workspace-sidebar").classList.remove("open");
-  $("sidebar-toggle").setAttribute("aria-expanded", "false");
+  workspaceLayout?.onSessionChange();
   updateComposer();
   renderSessions();
   await loadMessages();
@@ -626,11 +629,14 @@ async function refreshConversation() {
 
 function updateComposer() {
   const enabled = Boolean(state.session && state.device?.online && !state.device.revoked && state.version);
+  $("composer-form").setAttribute("aria-busy", String(state.promptBusy));
   $("prompt-input").disabled = !enabled || state.sessionAction?.kind === "delete";
   $("send-button").disabled = !enabled || state.promptBusy || Boolean(state.modelBusy || state.sessionAction || state.exportBusy) || state.uncertainModels.has(draftKey()) || !$("prompt-input").value.trim();
   $("abort-button").disabled = !enabled || Boolean(state.exportBusy);
   $("new-chat-button").disabled = !state.project || !state.device?.online || state.creating || Boolean(state.exportBusy);
   bindText($("composer-hint"), state.promptBusy ? "Waiting for OpenCode to accept the message…" : enabled ? "Ctrl / ⌘ + Enter to send" : "Connect this computer to send a message.");
+  $("composer-hint").dataset.important = String(state.promptBusy || !enabled);
+  $("conversation-actions-menu").hidden = !state.session;
   for (const id of ["rename-session-button", "delete-session-button"]) {
     $(id).hidden = !state.session;
     $(id).disabled = !enabled || !conversationControlsAvailable() || Boolean(state.sessionAction || state.modelBusy || state.promptBusy || state.exportBusy);
@@ -641,6 +647,7 @@ function updateComposer() {
   $("export-session-button").disabled = !state.exportBusy && (!enabled || Boolean(state.sessionAction || state.modelBusy || state.promptBusy || state.creating));
   bindText($("export-session-button"), state.exportBusy ? "Cancel export" : "Export JSON");
   renderModelPicker();
+  workspaceLayout?.refreshComposer();
 }
 
 function exportProgress(pending) {
@@ -779,6 +786,7 @@ function renderModelPicker() {
   $("model-refresh").disabled = !usable || Boolean(state.modelsBusy || state.modelBusy || state.sessionAction);
   const status = $("model-status");
   status.classList.toggle("model-error", Boolean(state.modelError || uncertain));
+  status.dataset.statusImportant = String(Boolean(state.modelError || uncertain || state.modelsBusy || state.modelBusy || (state.session && !conversationControlsAvailable())));
   let text;
   if (!state.session) text = "Choose a conversation to see its model.";
   else if (!conversationControlsAvailable()) text = "Update this computer's MiniCodeBridge connector to enable model and conversation controls.";
@@ -792,6 +800,7 @@ function renderModelPicker() {
     text = last ? message("OpenCode default · Last used: {model}", { model: modelLabel(last) }) : "OpenCode will choose its configured default model.";
   }
   bindText(status, text);
+  workspaceLayout?.refreshModelStatus();
 }
 
 async function loadModels(force = false) {
@@ -1083,11 +1092,18 @@ async function abortConversation() {
 function confirmAction(title, description, acceptLabel) {
   return new Promise((resolve) => {
     const dialog = $("confirm-dialog");
+    const returnFocus = document.activeElement;
     bindText($("confirm-title"), title);
     bindText($("confirm-description"), description);
     bindText($("confirm-accept"), acceptLabel);
-    const accept = () => { cleanup(); dialog.close(); resolve(true); };
-    const cancel = () => { cleanup(); dialog.close(); resolve(false); };
+    const finish = approved => {
+      cleanup();
+      dialog.close();
+      workspaceLayout?.focusControl(returnFocus);
+      resolve(approved);
+    };
+    const accept = () => finish(true);
+    const cancel = event => { event?.preventDefault(); finish(false); };
     const cleanup = () => {
       $("confirm-accept").removeEventListener("click", accept);
       $("confirm-cancel").removeEventListener("click", cancel);
@@ -1141,7 +1157,8 @@ async function generatePairingCode() {
   }
 }
 
-function openPairing() {
+function openPairing(event) {
+  pairingFocusTarget = event?.currentTarget || document.activeElement;
   $("pairing-server").value = window.location.origin;
   $("pairing-dialog").showModal();
   generatePairingCode().catch((e) => handleError(e, "pairing-notice"));
@@ -1328,7 +1345,7 @@ function bindEvents() {
   $("rename-form").addEventListener("submit", renameConversation);
   $("rename-cancel").addEventListener("click", () => { if (!state.sessionAction) $("rename-dialog").close(); });
   $("rename-dialog").addEventListener("cancel", (event) => { if (state.sessionAction?.kind === "rename") event.preventDefault(); });
-  $("rename-dialog").addEventListener("close", () => { state.renameTarget = null; $("rename-session-button").focus(); });
+  $("rename-dialog").addEventListener("close", () => { state.renameTarget = null; workspaceLayout?.focusControl("rename-session-button"); });
   $("model-select").addEventListener("change", changeModel);
   $("model-select").addEventListener("blur", renderModelPicker);
   $("model-refresh").addEventListener("click", () => refreshModels().catch((error) => handleError(error, "workspace-notice")));
@@ -1338,16 +1355,10 @@ function bindEvents() {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); $("composer-form").requestSubmit(); }
   });
   $("abort-button").addEventListener("click", abortConversation);
-  $("sidebar-toggle").addEventListener("click", () => {
-    const open = $("workspace-sidebar").classList.toggle("open");
-    $("sidebar-toggle").setAttribute("aria-expanded", String(open));
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") { $("workspace-sidebar").classList.remove("open"); $("sidebar-toggle").setAttribute("aria-expanded", "false"); }
-  });
   $("close-pairing").addEventListener("click", () => $("pairing-dialog").close());
   $("pairing-dialog").addEventListener("close", () => {
     clearInterval(state.pairingTimer);
+    workspaceLayout?.focusControl(pairingFocusTarget);
     state.pairingExpiry = 0;
     $("pairing-code").value = "";
     refreshDevices().catch(handleError);
@@ -1371,7 +1382,7 @@ function bindEvents() {
     if (!state.passwordBusy) $("password-dialog").close();
   });
   $("password-dialog").addEventListener("cancel", (event) => { if (state.passwordBusy) event.preventDefault(); });
-  $("password-dialog").addEventListener("close", () => { clearPasswordForm(); $("account-button").focus(); });
+  $("password-dialog").addEventListener("close", () => { clearPasswordForm(); workspaceLayout?.focusControl("account-button"); });
   for (const input of $("password-form").querySelectorAll('input[type="password"]')) {
     input.addEventListener("input", () => input.removeAttribute("aria-invalid"));
   }
@@ -1396,6 +1407,7 @@ function bindEvents() {
 }
 
 async function start() {
+  workspaceLayout = initializeWorkspaceLayout({ document });
   bindEvents();
   statisticsView = createStatisticsView({ api });
   try {
