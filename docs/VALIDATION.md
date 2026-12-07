@@ -4,6 +4,89 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Renewed security review and corrections — 2026-12-07
+
+Reviewed baseline: `b0c4a750584abfb154e4a38181c37cd35f02133c`, including the
+appearance/export/usage/statistics, rich rendering, responsive-layout and
+session-identity additions. Corrected versions are server/package
+**`0.1.0.dev9`** and native connector **`0.1.2`**, wire protocol 1. Findings,
+conditions, dispositions and code references are in the
+[security review](SECURITY_REVIEW_2026-12-07.md).
+
+| Area | Result |
+| --- | --- |
+| Complete final Python suite | **280 passed**, zero skipped, including actual Linux connector TLS/pairing/relay/revocation integration; 74.53 seconds |
+| Complete JavaScript suite | **155 passed**, including the Markdown workload limits and existing rendering/export/identity tests |
+| Native WebSocket/security suite | **8 passed**, **1 explicitly skipped** syscall-tracing test; 17.68 seconds |
+| Native protocol executable | Built and executed successfully, including 16,384-key objects, 16,384-provider catalogs, mutation schemas, projected-output bounds and variant-error propagation |
+| Native builds | Linux ELF executed; Windows x64 PE cross-compiled; both report connector `0.1.2` in their build metadata |
+| Deployment regressions | **21 passed**, included in the Python total; recovery identity/content checks, partial appends, file modes, prevalidation, secret output and exact proxy addresses |
+| Actual Caddy CLI | Official **v2.11.9** executed: **10 real adapt/validate calls** covering stdin, relative imports, runtime TLS paths and failure cases; no server started |
+| Production wheel | `0.1.0.dev9` built without downloading build dependencies; **44 packaged application files** byte-matched source, **31 static responses** matched packaged bytes; isolated authentication/statistics/pairing/schema smoke passed |
+| Source checks | `git diff --check` passed; Python modules exercised by the suites and JavaScript modules parsed/executed by Node |
+
+Baseline negative controls established the defects before correction. Five
+admin/audit cases reproduced stale-authority creation, non-atomic audit failure
+and mutually disabling administrators. Four server-validator probes accepted
+permission/runtime/file/stop options outside the intended contract. A native
+`0.1.1` rebuild matched its recorded hash and forwarded the permission override
+when a controlled portal bypassed Flask validation; corrected `0.1.2` rejects
+the same request before local HTTP. These tests use synthetic credentials and
+controlled services, not a user's live OpenCode installation.
+
+The final server suite also covers persisted account/IP login windows, active
+bucket retention, four concurrent blocked password checks, hash-slot cleanup,
+stream/RPC admission, slow WSGI body reads, API CSRF checks without form parsing,
+owner-session revocation races, idempotent revocation audit, final-dispatch
+authorization, malformed/ambiguous JSON, queue byte overflow, bounded mutation
+audit with unknown outcomes, proxy-source/host restrictions, and SQLite
+database/journal ownership, permissions and hardlinks. Existing password-choice,
+ownership, exports, statistics and no-replay regressions remain green.
+
+Native tests run an actual connector against controlled HTTP/WebSocket peers,
+including a portal that deliberately sends disallowed operations. They cover
+fragment floods, absolute trickle deadlines, UTF-8, masking, interleaved Ping/Pong,
+invalid close reasons and declared frame sizes. The optional `strace` check of
+file-fsync/rename/directory-fsync ordering is skipped because the host does not
+permit syscall tracing. Ordinary native pairing and credential storage execute
+successfully in the TLS integration; no tracing-policy workaround was attempted.
+
+The pinned compiler is **MiniLang 1.3.20**, commit
+`bf7dec4c9ef2993b37e02e3de82b21d42928d2e2`; actual artifact sizes and hashes are
+recorded in [build-info-0.1.2.json](build-info-0.1.2.json). The Windows binary was
+**not executed on Windows**. Cross-compilation does not establish Schannel,
+DPAPI or installation acceptance there.
+
+The standalone Caddy check uses the unmodified installer validation function
+with local equivalents of the container's two working directories. Relative
+imports, including a nested import, produce identical stdin/file adaptations;
+JSON validation retains relative runtime certificate paths. Wrong working
+directories, invalid additions and differing original adaptation are rejected
+without changing the original fixture file. It is reproducible with:
+
+```sh
+python tests/caddy_cli_probe.py --caddy /absolute/path/to/caddy
+```
+
+Docker engine execution, an actual container bind mount, live Caddy reload and
+public certificate provisioning were **not** exercised. The source-level and
+filesystem recovery tests plus real CLI validation do not establish deployment
+acceptance on a particular host.
+
+The Chromium workspace run was attempted but could not start: the executable
+was absent, and Playwright's browser download returned HTTP 403 from the
+environment. Thus this review does **not** claim a new pass of the 233 browser
+assertions documented in the historical record below. The 155 JavaScript/DOM
+tests and isolated wheel/Flask smoke ran successfully. The Python suite emitted
+only the existing AnyIO/pytest deprecation warning; npm emitted its environment
+configuration warning. Neither caused a test failure.
+
+Upgrade both components and configure explicit proxy addresses/hosts before
+recreating an existing proxy deployment. Accounts, signing secret, original
+OpenCode identities and pairing credentials are retained. The server adds login
+attempt and mutation-audit tables automatically. See
+[upgrade instructions](../README.md#upgrade-an-existing-installation).
+
 ## Rename refresh ordering and original session identity — 2026-12-07
 
 Server/package `0.1.0.dev8` prevents session snapshots collected before a

@@ -6,12 +6,17 @@ import bridge.transport as http
 import bridge.websocket as ws
 import std.test as test
 import std.string as strings
+import std.ds.list as lists
 
 function main(args)
   value = json.parse("{\"text\":\"Gr\\u00fc\\u00dfe \\ud83c\\udf0d\",\"n\":1}")
   test.assertEqual(json.get(value, "text"), "Grüße 🌍", "Unicode escape pairs")
   test.assertEqual(json.parse(json.quote("quoted \" \\ \n Grüße 🌍")), "quoted \" \\ \n Grüße 🌍", "JSON byte-safe roundtrip")
   test.assertEqual(typeof(try(json.parse("{\"x\":1,\"x\":2}"))), "error", "duplicate keys rejected")
+  test.assertEqual(typeof(try(json.parse("{\"z\":0,\"x\":1,\"a\":2,\"\\u0078\":3}"))), "error", "nonadjacent decoded duplicate keys rejected")
+  ordered = json.parse("{\"z\":0,\"a\":1,\"m\":2}")
+  test.assertEqual(ordered.keys, ["z", "a", "m"], "duplicate-key validation preserves source order")
+  test.assertEqual(ordered.values, [0, 1, 2], "duplicate-key validation preserves key/value association")
   test.assertEqual(typeof(try(json.parse("\"\\ud800\""))), "error", "unpaired surrogate rejected")
   test.assertEqual(typeof(try(json.parse("[1,]"))), "error", "trailing comma rejected")
   test.assertEqual(typeof(try(json.parse("{} trailing"))), "error", "trailing content rejected")
@@ -61,6 +66,26 @@ function main(args)
   test.assertEqual(policy.allowedBody("POST", "/api/session/s_1/model", "{\"model\":{\"providerID\":\"openrouter\",\"id\":\"vendor/model-alias\",\"variant\":\"high\"}}"), true, "catalog alias and variant preserved")
   test.assertEqual(policy.allowedBody("POST", "/api/session/s_1/model", "{\"model\":{\"providerID\":\"test\",\"modelID\":\"wrong\"}}"), false, "v2 model ref requires id")
   test.assertEqual(policy.allowedBody("POST", "/api/session/s_1/model", "{\"model\":{\"providerID\":\"test\",\"id\":\"x\",\"headers\":{}}}"), false, "model cannot inject runtime options")
+  test.assertEqual(policy.allowedBody("POST", "/api/session", "{\"title\":\"New chat\",\"location\":{\"directory\":\"C:\\\\Work\"}}"), true, "v2 creation preserves explicit local directory")
+  test.assertEqual(policy.allowedBody("POST", "/session?directory=%2Fwork", "{}"), true, "v1 empty create object")
+  test.assertEqual(policy.allowedBody("POST", "/api/session", void), false, "create requires an object")
+  test.assertEqual(policy.allowedBody("POST", "/api/session", "{\"permissions\":[{\"permission\":\"*\",\"action\":\"allow\"}]}"), false, "create cannot override local permissions")
+  test.assertEqual(policy.allowedBody("POST", "/api/session", "{\"location\":{\"directory\":\"/work\",\"type\":\"remote\"}}"), false, "create location cannot inject runtime fields")
+  test.assertEqual(policy.allowedBody("POST", "/api/session", "{\"agent\":\"privileged\"}"), false, "create cannot choose an unexposed agent")
+  test.assertEqual(policy.allowedBody("POST", "/api/session/s_1/prompt", "{\"text\":\"First line\\nGrüße 🌍\",\"id\":\"msg_original\"}"), true, "v2 multiline prompt and original message identity")
+  test.assertEqual(policy.allowedBody("POST", "/api/session/s_1/prompt", "{\"text\":\"Hello\",\"system\":\"override\"}"), false, "prompt cannot supply system overrides")
+  test.assertEqual(policy.allowedBody("POST", "/api/session/s_1/prompt", "{\"text\":\"Hello\",\"id\":\"session_id\"}"), false, "prompt ID must be a message ID")
+  test.assertEqual(policy.allowedBody("POST", "/api/session/s_1/prompt", "{\"text\":\"Hello\",\"id\":null}"), false, "explicit null ID is not an omitted ID")
+  test.assertEqual(policy.allowedBody("POST", "/session/s_1/prompt_async?directory=%2Fwork", "{\"parts\":[{\"type\":\"text\",\"text\":\"Hello\"}],\"model\":{\"providerID\":\"test\",\"modelID\":\"alias\"},\"variant\":\"fast\",\"messageID\":\"msg_original\"}"), true, "v1 prompt, model and message identity")
+  test.assertEqual(policy.allowedBody("POST", "/session/s_1/prompt_async", "{\"parts\":[{\"type\":\"file\",\"url\":\"file:///secret\"}]}"), false, "prompt cannot attach a local file")
+  test.assertEqual(policy.allowedBody("POST", "/session/s_1/prompt_async", "{\"parts\":[{\"type\":\"text\",\"text\":\"Hello\",\"synthetic\":true}]}"), false, "prompt cannot forge native part metadata")
+  test.assertEqual(policy.allowedBody("POST", "/session/s_1/prompt_async", "{\"parts\":[]}"), false, "prompt requires text parts")
+  test.assertEqual(policy.allowedBody("POST", "/api/session/s_1/interrupt?resume=false", void), true, "interrupt accepts null")
+  test.assertEqual(policy.allowedBody("POST", "/api/session/s_1/interrupt?resume=false", "{}"), true, "interrupt accepts empty object")
+  test.assertEqual(policy.allowedBody("POST", "/session/s_1/abort", "{\"resume\":true}"), false, "stop cannot carry unexposed controls")
+  test.assertEqual(policy.allowed("POST", "/api/session/s_1/interrupt?resume=true"), false, "stop cannot resume execution")
+  test.assertEqual(policy.allowed("POST", "/api/session/s_1/prompt?resume=false"), false, "prompt query is operation-specific")
+  test.assertEqual(policy.allowed("POST", "/session?project=other"), false, "v1 creation query only selects directory")
 
   projected = catalog.project(2, "{\"location\":{\"directory\":\"/work\"},\"data\":[{\"id\":\"alias\",\"modelID\":\"upstream\",\"providerID\":\"local\",\"name\":\"Local model\",\"enabled\":true,\"cost\":[0.001,1e-3],\"headers\":{\"Authorization\":\"SECRET\"},\"settings\":{\"apiKey\":\"SECRET\"},\"body\":{\"secret\":\"SECRET\"},\"variants\":[{\"id\":\"high\",\"headers\":{\"key\":\"SECRET\"}}]}]}")
   test.assertEqual(strings.contains(projected, "SECRET"), false, "model credentials stay on the computer")
@@ -82,6 +107,37 @@ function main(args)
   test.assertEqual(typeof(try(json.parse(many))), "error", "wire collection limit remains bounded")
   safeMany = catalog.project(2, "{\"data\":" + many + "}")
   test.assertEqual(len(json.get(json.parse(safeMany, 16384), "data")), 300, "larger local catalog is projected")
+  wideParts = lists.List.new(); index = 16383
+  while index >= 0
+    wideParts.add(json.quote("key-" + index) + ":0")
+    index = index - 1
+  end while
+  wide = "{" + strings.join(wideParts.toArray(), ",") + "}"
+  test.assertEqual(len(json.parse(wide, 16384).keys), 16384, "largest allowed object has bounded duplicate-key work")
+  repeated = "{" + strings.join(wideParts.toArray(), ",") + ",\"key-16383\":1}"
+  test.assertEqual(typeof(try(json.parse(repeated, 16384))), "error", "oversized object remains rejected")
+  providers = lists.List.new(); connected = lists.List.new(); index = 16383
+  while index >= 0
+    providerId = "provider-" + index
+    providers.add("{\"id\":" + json.quote(providerId) + ",\"models\":{}}")
+    connected.add(json.quote(providerId)); index = index - 1
+  end while
+  largeLegacy = "{\"all\":[" + strings.join(providers.toArray(), ",") + "],\"connected\":[" + strings.join(connected.toArray(), ",") + "]}"
+  test.assertEqual(catalog.project(1, largeLegacy), "{\"data\":[]}", "large legacy provider membership lookup remains bounded")
+  entries = lists.List.new(); index = 0
+  while index < 4096
+    entries.add(json.quote("m" + index) + ":{}")
+    index = index + 1
+  end while
+  longProvider = decode(bytes(1024, 97))
+  expanding = "{\"all\":[{\"id\":" + json.quote(longProvider) + ",\"models\":{" + strings.join(entries.toArray(), ",") + "}}],\"connected\":[" + json.quote(longProvider) + "]}"
+  test.assertEqual(typeof(try(catalog.project(1, expanding))), "error", "small raw catalog cannot amplify beyond projection limit")
+  variantRecords = lists.List.new(); index = 0
+  while index < 4096
+    variantRecords.add(json.quote(longProvider)); index = index + 1
+  end while
+  excessiveVariants = "{\"data\":[{\"id\":\"m\",\"providerID\":\"p\",\"variants\":[" + strings.join(variantRecords.toArray(), ",") + "]}]}"
+  test.assertEqual(typeof(try(catalog.project(2, excessiveVariants))), "error", "model-level projection failure propagates instead of skipping the model")
 
   endpoint = http.parseUrl("https://bridge.example:8443/")
   test.assertEqual(endpoint.host, "bridge.example", "URL host")
@@ -90,6 +146,8 @@ function main(args)
   test.assertEqual(typeof(try(http.parseUrl("https://example.com/path"))), "error", "base paths rejected")
   stream = http.Stream(-1, void, bytes("123456\r\n"), 0)
   test.assertEqual(typeof(try(http.line(stream, 5))), "error", "buffered HTTP line limit")
+  duplicateHeaders = http.Stream(-1, void, bytes("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nX-Test: value\r\ncOnTeNt-LeNgTh: 2\r\n\r\n"), 0)
+  test.assertEqual(typeof(try(http.head(duplicateHeaders))), "error", "HTTP duplicate framing headers rejected across intervening fields")
   test.assertEqual(ws.expectedAccept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "RFC 6455 handshake example")
   print "MiniCodeBridge protocol checks passed."
   return 0

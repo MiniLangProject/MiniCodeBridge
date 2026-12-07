@@ -12,7 +12,7 @@ import std.string as strings
 import std.fs as fs
 import std.time as clock
 
-const VERSION = "0.1.1"
+const VERSION = "0.1.2"
 
 struct Arguments
   command

@@ -24,15 +24,16 @@ from flask import (
 )
 from flask_sock import Sock
 from werkzeug.exceptions import HTTPException
-from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import db, i18n
-from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, validate_request
+from . import db, i18n, relay_audit
+from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, strict_json, validate_request
+from .capacity import CapacityPool
+from .proxy import TrustedProxyFix
 from .statistics import CountingInput, CountingIterable, MeteredSocket, StatisticsStore, validate_export_report
 
 
-__version__ = "0.1.0.dev8"
+__version__ = "0.1.0.dev9"
 
 
 class RateLimiter:
@@ -41,19 +42,28 @@ class RateLimiter:
     def __init__(self):
         self.lock = threading.Lock()
         self.buckets = OrderedDict()
+        self.periods = {}
 
     def allow(self, key: tuple, limit: int, period: int) -> bool:
         timestamp = time.monotonic()
         with self.lock:
+            if key not in self.buckets and len(self.buckets) >= 4096:
+                # Never evict active authentication limits to admit new,
+                # attacker-controlled IPs or identifiers.
+                for existing, items in list(self.buckets.items()):
+                    if not items or items[-1] <= timestamp - self.periods[existing]:
+                        del self.buckets[existing]
+                        del self.periods[existing]
+                if len(self.buckets) >= 4096:
+                    return False
             timestamps = self.buckets.setdefault(key, deque())
+            self.periods[key] = period
             self.buckets.move_to_end(key)
             while timestamps and timestamps[0] <= timestamp - period:
                 timestamps.popleft()
             if len(timestamps) >= limit:
                 return False
             timestamps.append(timestamp)
-            while len(self.buckets) > 4096:
-                self.buckets.popitem(last=False)
             return True
 
 
@@ -65,6 +75,8 @@ def create_app(config: dict | None = None) -> Flask:
         DATABASE=os.environ.get("MCB_DATABASE", str(Path(app.instance_path) / "bridge.sqlite3")),
         ALLOW_HTTP=os.environ.get("MCB_ALLOW_HTTP") == "1",
         TRUST_PROXY=os.environ.get("MCB_TRUST_PROXY") == "1",
+        TRUSTED_PROXIES=os.environ.get("MCB_TRUSTED_PROXIES", "127.0.0.1/32,::1/128"),
+        TRUSTED_HOSTS=os.environ.get("MCB_TRUSTED_HOSTS", "").replace(",", " ").split() or None,
         SESSION_COOKIE_NAME="mcb_session",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -73,6 +85,11 @@ def create_app(config: dict | None = None) -> Flask:
         PAIRING_LIFETIME=10 * 60,
         RPC_TIMEOUT=30.0,
         SSE_HEARTBEAT=15.0,
+        MAX_STREAMS=int(os.environ.get("MCB_MAX_STREAMS", "16")),
+        MAX_STREAMS_PER_USER=int(os.environ.get("MCB_MAX_STREAMS_PER_USER", "8")),
+        MAX_RPCS=int(os.environ.get("MCB_MAX_RPCS", "8")),
+        MAX_RPCS_PER_USER=int(os.environ.get("MCB_MAX_RPCS_PER_USER", "4")),
+        HASH_CONCURRENCY=4,
         MAX_CONTENT_LENGTH=2 * 1024 * 1024,
         SOCK_SERVER_OPTIONS={"ping_interval": 25, "max_message_size": 8 * 1024 * 1024},
     )
@@ -83,15 +100,26 @@ def create_app(config: dict | None = None) -> Flask:
         raise RuntimeError("Set MCB_SECRET_KEY to a persistent random secret of at least 32 characters.")
     app.config["SESSION_COOKIE_SECURE"] = not app.config["ALLOW_HTTP"]
     if app.config["TRUST_PROXY"]:
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+        app.wsgi_app = TrustedProxyFix(app.wsgi_app, app.config["TRUSTED_PROXIES"])
     app.teardown_appcontext(db.close_db)
     with app.app_context():
         db.initialize()
+        relay_audit.initialize()
 
     bridge = Bridge()
     limiter = RateLimiter()
     app.extensions["bridge"] = bridge
     app.extensions["rate_limiter"] = limiter
+    # The supported deployment has 32 threads; preserve at least eight for
+    # ordinary HTTP, authentication and revocation even under sustained load.
+    if app.config["MAX_STREAMS"] + app.config["MAX_RPCS"] > 24:
+        raise RuntimeError("The single-worker stream and RPC budgets must total at most 24.")
+    streams = CapacityPool(app.config["MAX_STREAMS"], app.config["MAX_STREAMS_PER_USER"])
+    rpc_slots = CapacityPool(app.config["MAX_RPCS"], app.config["MAX_RPCS_PER_USER"])
+    hash_slots = threading.BoundedSemaphore(app.config["HASH_CONCURRENCY"])
+    app.extensions["stream_capacity"] = streams
+    app.extensions["rpc_capacity"] = rpc_slots
+    app.extensions["password_capacity"] = hash_slots
     statistics = StatisticsStore(app.config["DATABASE"])
     app.extensions["statistics"] = statistics
     dummy_password = generate_password_hash(secrets.token_urlsafe(32))
@@ -99,11 +127,44 @@ def create_app(config: dict | None = None) -> Flask:
     def error(message: str, status: int = 400):
         return jsonify(error=message), status
 
+    def body_owner():
+        return g.user["id"] if g.user is not None else ("address", request.remote_addr)
+
+    def form_data():
+        if "bounded_form" not in g:
+            release = rpc_slots.acquire(body_owner())
+            try:
+                g.bounded_form = request.form
+            finally:
+                release()
+        return g.bounded_form
+
     def json_object():
-        value = request.get_json(silent=True)
+        if not request.is_json:
+            raise ValueError("A JSON object is required.")
+        release = rpc_slots.acquire(body_owner())
+        try:
+            value = strict_json(request.get_data())
+        except (ValueError, RecursionError) as exc:
+            raise ValueError("A valid JSON object without duplicate keys is required.") from exc
+        finally:
+            release()
         if not isinstance(value, dict):
             raise ValueError("A JSON object is required.")
         return value
+
+    def bounded_password_work(function):
+        @wraps(function)
+        def guarded(*args, **kwargs):
+            if request.method == "GET":
+                return function(*args, **kwargs)
+            if not hash_slots.acquire(blocking=False):
+                return error("Password verification is busy. Please try again later.", 429)
+            try:
+                return function(*args, **kwargs)
+            finally:
+                hash_slots.release()
+        return guarded
 
     def require_user(function):
         @wraps(function)
@@ -129,7 +190,9 @@ def create_app(config: dict | None = None) -> Flask:
         ).fetchone()
 
     def good_csrf(expected: str | None) -> bool:
-        supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
+        supplied = request.headers.get("X-CSRF-Token")
+        if not supplied and request.path in {"/login", "/logout"}:
+            supplied = form_data().get("csrf_token")
         return isinstance(supplied, str) and isinstance(expected, str) and hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
 
     @app.before_request
@@ -176,8 +239,14 @@ def create_app(config: dict | None = None) -> Flask:
             if origin:
                 parsed = urlsplit(origin)
                 expected_scheme = "https" if request.is_secure else "http"
-                if parsed.scheme != expected_scheme or parsed.netloc != request.host:
+                if parsed.scheme != expected_scheme or parsed.netloc != request.host or parsed.path or parsed.query or parsed.fragment:
                     return error("Invalid WebSocket origin.", 403)
+            if not limiter.allow(("agent-connect", g.agent["user_id"]), 60, 60):
+                return error("Too many connection attempts. Please try again later.", 429)
+            # Admission precedes the upgrade and the ten-second hello wait.
+            # Two slots per device allow a replacement while its predecessor
+            # closes, but not unlimited authenticated half-open handshakes.
+            g.agent_lease = streams.acquire(g.agent["user_id"], ("agent", g.agent["id"]), 2)
         if request.path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             if request.path == "/api/agent/register":
                 return None
@@ -186,6 +255,12 @@ def create_app(config: dict | None = None) -> Flask:
             if not good_csrf(g.user["csrf_token"]):
                 return error("Invalid or missing CSRF token.", 403)
         return None
+
+    @app.teardown_request
+    def release_agent_capacity(_error=None):
+        release = g.pop("agent_lease", None)
+        if release is not None:
+            release()
 
     @app.after_request
     def response_headers(response):
@@ -211,6 +286,12 @@ def create_app(config: dict | None = None) -> Flask:
     def bridge_error(exc):
         return error(str(exc), exc.status)
 
+    @app.errorhandler(db.AuthorizationError)
+    def authorization_error(exc):
+        if exc.status == 401:
+            session.clear()
+        return error(str(exc), exc.status)
+
     @app.errorhandler(HTTPException)
     def http_error(exc):
         if request.path.startswith("/api/"):
@@ -222,6 +303,7 @@ def create_app(config: dict | None = None) -> Flask:
         return jsonify(status="ok", version=__version__)
 
     @app.route("/login", methods=["GET", "POST"])
+    @bounded_password_work
     def login():
         if g.user is not None:
             return redirect("/")
@@ -232,11 +314,11 @@ def create_app(config: dict | None = None) -> Flask:
         if request.method == "POST":
             if not good_csrf(session.get("login_csrf")):
                 message, status = "Your sign-in form expired. Please try again.", 403
-            elif not limiter.allow(("login", request.remote_addr), 10, 600):
+            elif not db.allow_login_attempt(form_data().get("username", ""), request.remote_addr):
                 message, status = "Too many sign-in attempts. Please try again later.", 429
             else:
-                username = request.form.get("username", "")
-                password = request.form.get("password", "")
+                username = form_data().get("username", "")
+                password = form_data().get("password", "")
                 user = None
                 if len(username) <= 64:
                     user = db.get_db().execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
@@ -298,6 +380,7 @@ def create_app(config: dict | None = None) -> Flask:
 
     @app.post("/api/me/password")
     @require_user
+    @bounded_password_work
     def change_password():
         if not limiter.allow(("password", g.user["id"]), 5, 600):
             return error("Too many password change attempts. Please try again in ten minutes.", 429)
@@ -422,28 +505,38 @@ def create_app(config: dict | None = None) -> Flask:
     @app.post("/api/devices/<device_id>/revoke")
     @require_user
     def revoke(device_id):
-        if owned_device(device_id) is None:
-            return error("Device not found.", 404)
-        db.get_db().execute(
-            "UPDATE devices SET revoked_at=COALESCE(revoked_at,?) WHERE id=? AND user_id=?",
-            (db.now(), device_id, g.user["id"]),
-        )
+        connection = db.get_db()
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = db.session_user(session.get("sid"))
+            if current is None or current["id"] != g.user["id"]:
+                raise db.AuthorizationError("Your session changed. Please sign in again.", 401)
+            if owned_device(device_id) is None:
+                return error("Device not found.", 404)
+            updated = connection.execute(
+                "UPDATE devices SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL",
+                (db.now(), device_id, current["id"]),
+            )
+            if updated.rowcount:
+                db.audit("device.revoked", current["id"], device_id)
         bridge.disconnect(device_id)
-        db.audit("device.revoked", g.user["id"], device_id)
         return jsonify(revoked=True)
 
     @app.route("/api/admin/users", methods=["GET", "POST"])
     @require_admin
+    @bounded_password_work
     def users():
         if request.method == "GET":
             rows = db.get_db().execute("SELECT * FROM users ORDER BY username COLLATE NOCASE").fetchall()
             return jsonify(users=[db.public_user(row) for row in rows])
         value = json_object()
         try:
-            user = db.create_user(value.get("username"), value.get("password"), value.get("is_admin", False))
+            user = db.create_user(
+                value.get("username"), value.get("password"), value.get("is_admin", False),
+                actor_id=g.user["id"], actor_sid=session.get("sid"),
+            )
         except sqlite3.IntegrityError:
             return error("This username is already in use.", 409)
-        db.audit("user.created", g.user["id"], user["id"])
         return jsonify(user=user), 201
 
     @app.get("/api/admin/statistics")
@@ -483,6 +576,7 @@ def create_app(config: dict | None = None) -> Flask:
         connection = db.get_db()
         connection.execute("BEGIN IMMEDIATE")
         try:
+            db.require_admin_session(g.user["id"], session.get("sid"))
             target = connection.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
             if target is None:
                 connection.rollback()
@@ -510,14 +604,25 @@ def create_app(config: dict | None = None) -> Flask:
             return error("Device not found.", 404)
         statistics.record(relay_requests=1)
         value, result, succeeded = None, None, False
+        audit_id, outcome = None, "rejected"
         try:
             if device["revoked_at"] is not None:
                 return error("Device access was revoked.", 410)
             value = validate_request(json_object())
-            result = bridge.request(
-                device_id, value, app.config["RPC_TIMEOUT"],
-                lambda: db.device_authorized(device_id, g.user["id"]) and db.session_user(session.get("sid")) is not None,
-            )
+            release = rpc_slots.acquire(g.user["id"])
+            try:
+                audit_id = relay_audit.begin(g.user["id"], device_id, value)
+                outcome = "unknown"
+                result = bridge.request(
+                    device_id, value, app.config["RPC_TIMEOUT"],
+                    lambda: db.device_authorized(device_id, g.user["id"]) and db.session_user(session.get("sid")) is not None,
+                )
+                outcome = "accepted" if 200 <= result["status"] < 300 else "upstream_error"
+            except BridgeError as exc:
+                outcome = "unknown" if exc.delivery_unknown else "rejected"
+                raise
+            finally:
+                release()
             # Recheck after the local response. A disabled account must not receive
             # a response that was pending when an administrator removed access.
             if not db.device_authorized(device_id, g.user["id"]) or db.session_user(session.get("sid")) is None:
@@ -525,6 +630,7 @@ def create_app(config: dict | None = None) -> Flask:
             succeeded = 200 <= result["status"] < 300
             return jsonify(result)
         finally:
+            relay_audit.finish(audit_id, outcome, result["status"] if result is not None else None)
             statistics.relay_finished(device_id, value, result, succeeded)
 
     @app.get("/api/devices/<device_id>/events")
@@ -537,7 +643,16 @@ def create_app(config: dict | None = None) -> Flask:
             return error("Device access was revoked.", 410)
         owner_id = g.user["id"]
         sid = session.get("sid")
-        channel = bridge.subscribe(device_id)
+        release = streams.acquire(owner_id, ("events", device_id), 8)
+        try:
+            channel = bridge.subscribe(device_id)
+        except Exception:
+            release()
+            raise
+
+        def cleanup():
+            bridge.unsubscribe(device_id, channel)
+            release()
 
         @stream_with_context
         def generate():
@@ -559,10 +674,11 @@ def create_app(config: dict | None = None) -> Flask:
                         # agent cannot smuggle an additional SSE event header.
                         yield f"event: {kind}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
             finally:
-                bridge.unsubscribe(device_id, channel)
+                cleanup()
 
         response = Response(generate(), mimetype="text/event-stream")
         response.headers["X-Accel-Buffering"] = "no"
+        response.call_on_close(cleanup)
         return response
 
     sock = Sock(app)
@@ -575,8 +691,8 @@ def create_app(config: dict | None = None) -> Flask:
         try:
             ws.send(json.dumps({"type": "welcome", "protocol": 1}))
             raw = ws.receive(timeout=10)
-            hello = json.loads(raw) if isinstance(raw, str) else None
-            if not isinstance(hello, dict) or hello.get("type") != "hello" or type(hello.get("protocol")) is not int or hello["protocol"] != 1:
+            hello = strict_json(raw) if isinstance(raw, str) else None
+            if not isinstance(hello, dict) or set(hello) != {"type", "protocol", "version", "platform"} or hello.get("type") != "hello" or type(hello.get("protocol")) is not int or hello["protocol"] != 1:
                 ws.close(reason=1008, message="Protocol 1 hello is required.")
                 return
             for field, maximum in [("version", 64), ("platform", 32)]:
@@ -607,21 +723,27 @@ def create_app(config: dict | None = None) -> Flask:
                     continue
                 if not isinstance(raw, str):
                     raise ValueError("Only text protocol messages are accepted.")
-                message = json.loads(raw)
+                message = strict_json(raw)
                 if not isinstance(message, dict):
                     raise ValueError("An object protocol message is required.")
                 kind = message.get("type")
                 if kind == "response":
+                    if set(message) - {"type", "id", "status", "body"}:
+                        raise ValueError("Unexpected response fields.")
                     connection.resolve(message)
                 elif kind == "event":
+                    if set(message) != {"type", "payload"}:
+                        raise ValueError("Unexpected event fields.")
                     payload = message.get("payload")
                     if not isinstance(payload, str) or len(payload.encode("utf-8")) > MAX_EVENT:
                         raise ValueError("Event payload is invalid or too large.")
-                    document = json.loads(payload)
+                    document = strict_json(payload)
                     if not isinstance(document, dict):
                         raise ValueError("OpenCode events must be JSON objects.")
                     bridge.publish(device_id, "opencode", document)
                 elif kind == "heartbeat":
+                    if set(message) != {"type"}:
+                        raise ValueError("Unexpected heartbeat fields.")
                     continue
                 else:
                     raise ValueError("Unsupported protocol message.")

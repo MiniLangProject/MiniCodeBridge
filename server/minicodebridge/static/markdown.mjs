@@ -8,6 +8,28 @@ import createDOMPurify from "./vendor/dompurify-3.5.1.mjs";
 import { renderCodeBlock } from "./code-view.mjs";
 import { t } from "./i18n.mjs";
 
+// Conversation/tool text is untrusted. Keep parsing and DOM expansion bounded
+// independently of the considerably larger transport/history limits. Oversized
+// input stays complete, selectable literal text rather than freezing the page.
+export const MAX_MARKDOWN_CHARACTERS = 128 * 1024;
+export const MAX_MARKDOWN_LINES = 2048;
+export const MAX_MARKDOWN_LINE_CHARACTERS = 8192;
+const MAX_MARKDOWN_MARKERS = 4096;
+const MAX_MARKDOWN_HTML_CHARACTERS = 1024 * 1024;
+const MAX_MARKDOWN_TAGS = 8192;
+
+function withinMarkdownBudget(source) {
+  if (source.length > MAX_MARKDOWN_CHARACTERS) return false;
+  let lines = 1, lineLength = 0, markers = 0;
+  for (const character of source) {
+    if (character === "\n") { lines += 1; lineLength = 0; }
+    else lineLength += 1;
+    if (lines > MAX_MARKDOWN_LINES || lineLength > MAX_MARKDOWN_LINE_CHARACTERS) return false;
+    if ("`*_[]<>|!\\".includes(character) && ++markers > MAX_MARKDOWN_MARKERS) return false;
+  }
+  return true;
+}
+
 const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[character]);
@@ -131,7 +153,12 @@ export function renderMarkdown(text, { document = globalThis.document, key } = {
   root.className = "markdown-body";
   const source = String(text ?? "");
   try {
-    root.append(sanitizer(document).sanitize(parser.parse(source), SANITIZE));
+    if (!withinMarkdownBudget(source)) throw new RangeError("Markdown input limit");
+    const html = parser.parse(source);
+    if (html.length > MAX_MARKDOWN_HTML_CHARACTERS || (html.match(/</g)?.length || 0) > MAX_MARKDOWN_TAGS) {
+      throw new RangeError("Markdown expansion limit");
+    }
+    root.append(sanitizer(document).sanitize(html, SANITIZE));
     prepareLinks(root);
     prepareCode(root, key);
     prepareTablesAndTasks(root);

@@ -2,6 +2,7 @@
 // Bounded JSON used for the bridge envelope. No evaluation or native deserialization.
 package bridge.json
 import std.ds.list as lists
+import std.sort as sorting
 
 const MAX_JSON = 8388608
 struct Object
@@ -23,6 +24,10 @@ end struct
 
 function fail(message)
   return error(710, "JSON: " + message)
+end function
+
+function keyBytesLess(left, right)
+  return bytesCompare(left, right) < 0
 end function
 
 function validUtf8(data)
@@ -232,9 +237,6 @@ function readValue(p)
       whitespace(p)
       key = readString(p)
       if typeof(key) == "error" then return key end if
-      for each old in keys.toArray()
-        if old == key then return fail("duplicate key") end if
-      end for
       keys.add(key); whitespace(p)
       if p.pos >= len(p.data) or p.data[p.pos] != 58 then return fail("missing colon") end if
       p.pos = p.pos + 1
@@ -246,7 +248,23 @@ function readValue(p)
     c = p.data[p.pos]; p.pos = p.pos + 1
     if c == ending then
       p.depth = p.depth - 1
-      if object then return Object(keys.toArray(), values.toArray()) end if
+      if object then
+        original = keys.toArray()
+        // Sort a copy: deterministic O(n log n) comparisons, even for hostile
+        // keys, without changing the order used by catalog projection/get().
+        ordered = array(len(original)); index = 0
+        while index < len(original)
+          ordered[index] = bytes(original[index])
+          index = index + 1
+        end while
+        sorting.sortBy(ordered, keyBytesLess)
+        index = 1
+        while index < len(ordered)
+          if ordered[index - 1] == ordered[index] then return fail("duplicate key") end if
+          index = index + 1
+        end while
+        return Object(original, values.toArray())
+      end if
       return values.toArray()
     end if
     if c != 44 then return fail("missing comma") end if

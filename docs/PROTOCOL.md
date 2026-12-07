@@ -1,15 +1,16 @@
 # Bridge protocol v1
 
 This document defines the connector wire contract used by server
-`0.1.0.dev8` and native connector `0.1.1`. All internet-facing
+`0.1.0.dev9` and native connector `0.1.2`. All internet-facing
 requests use HTTPS and WSS with certificate and hostname verification. Explicit
 loopback HTTP is allowed only for development.
 
-The newly exposed model catalog, V2 model selection, rename and delete
-operations require connector `0.1.1`. The wire format remains protocol 1.
-An existing `0.1.0` connector rejects the new routes under its original
-allowlist; upgrade its executable and restart `connect` with the same saved
-configuration. No re-pairing, token rotation or database migration is required.
+Model catalogs, V2 model selection, rename and delete were introduced in
+connector `0.1.1`. Connector `0.1.2` independently restricts all mutation bodies
+and adds parsing/transport resource protections. Upgrade its executable and
+restart `connect` with the same saved configuration. The wire format remains
+protocol 1; re-pairing and token rotation are not required. The server creates
+additional login-throttle and content-free audit tables automatically.
 
 ## Pairing
 
@@ -25,7 +26,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"code":"<one-time-code>","name":"Workstation","platform":"linux-x64","version":"0.1.1"}
+{"code":"<one-time-code>","name":"Workstation","platform":"linux-x64","version":"0.1.2"}
 ```
 
 The response contains `device_id` and `device_token`. Persist the token in
@@ -38,7 +39,7 @@ Connect to `/api/agent/connect` using WebSocket with
 placed in URLs. A connector identifies the protocol after connecting:
 
 ```json
-{"type":"hello","protocol":1,"version":"0.1.1","platform":"linux-x64"}
+{"type":"hello","protocol":1,"version":"0.1.2","platform":"linux-x64"}
 ```
 
 The authenticated hello refreshes the paired device's version and platform
@@ -103,6 +104,34 @@ requests cannot supply arbitrary authentication headers.
 The protocol does not permit arbitrary TCP proxying or arbitrary shell commands.
 Normal OpenCode prompts may still cause tools to run with OpenCode's local
 permissions; the bridge does not add an OS sandbox.
+
+### Creation, prompts and stopping
+
+Every mutation has a minimal body schema, checked independently on both ends.
+Unknown fields are rejected, including permission/ruleset changes, agent or
+system overrides, file attachments, tool options, synthetic-message metadata
+and alternate delivery controls. Existing conversations retain their local
+OpenCode permissions; the bridge does not rewrite them.
+
+| Operation | Exact supported body fields |
+| --- | --- |
+| V1 create | Object with optional `title` |
+| V2 create | Object with optional `title` and `location: {directory}` |
+| V1 prompt/message | `parts`: 1–256 objects containing exactly `{type: "text", text}`; optional `model: {providerID, modelID}`, `variant` and `messageID` |
+| V2 prompt | Required `text`; optional `id` |
+| V1 abort / V2 interrupt | Null body or exactly `{}` |
+
+Text is nonempty valid Unicode, with newlines/tabs preserved, within the 1 MiB
+encoded request-body limit. Message IDs start with `msg_`, contain at least one
+following ASCII letter/digit/underscore/hyphen, and total at most 128 characters.
+Titles and directory values are nonblank, control-free and at most 4096 UTF-8
+bytes. Model/variant values use the existing 1024-byte limit. Duplicate keys,
+non-JSON numeric values and malformed Unicode are rejected.
+
+V1 POST queries permit only `directory`. V2 POST queries are empty except that
+interrupt optionally permits `resume=false`. `resume=true` is not a stop
+operation and is not exposed. The existing model-change and rename schemas
+below remain unchanged.
 
 ### Model catalogs
 
@@ -218,3 +247,24 @@ payloads retain the actual upstream OpenCode format.
 - A timeout means the outcome may be unknown; it is not permission to resend a
   mutating request.
 - The first protocol does not promise exactly-once execution across crashes.
+
+The supported 32-thread server admits at most 16 combined SSE/WebSocket streams
+and eight outstanding relay HTTP requests, with per-user limits of eight and
+four respectively. Two simultaneous agent handshakes per device allow a
+replacement connection while preventing unlimited hello waits. Admission occurs
+before WebSocket upgrade. Slow SSE consumers have both a 32-event and 4 MiB
+serialized-payload queue budget; overflow requests an authoritative resync.
+
+Body reads share the eight-slot request budget and are admitted before reading,
+including registration and export metadata. API CSRF checks do not parse forms;
+the login/logout forms have bounded reads of their own under the same budget.
+
+Authorization is checked again at final RPC dispatch admission, after waiting
+for a writer. A later revocation cannot undo a mutation already admitted or
+accepted upstream; transport uncertainty still requires reading local state.
+Mutation intent and outcome are audited without request bodies or query values.
+
+Connector `0.1.2` accepts at most 4096 data fragments per WebSocket message,
+subject to the existing 8 MiB complete-message bound. Once a frame begins, an
+absolute 15-second deadline bounds that frame and any continuation sequence;
+interleaved control frames do not extend it. Idle waiting remains separate.

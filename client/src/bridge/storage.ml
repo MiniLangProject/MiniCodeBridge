@@ -112,6 +112,21 @@ function save(path, text)
   if not ok or atomicMove(temporary, path) != 0 then
     fs.delete(temporary); return error(715, "cannot install protected configuration")
   end if
+  // A durable file followed by rename is not enough: persist the directory
+  // entry too, so a crash cannot silently discard the new pairing identity.
+  parent = "."; index = len(path) - 1
+  while index >= 0
+    if path[index] == "/" then
+      if index == 0 then parent = "/" else parent = strings.substr(path, 0, index) end if
+      break
+    end if
+    index = index - 1
+  end while
+  directory = openFile(parent, 589824, 0)
+  if directory < 0 then return error(715, "cannot open configuration directory for synchronization") end if
+  synced = syncFile(directory)
+  closeFile(directory)
+  if synced != 0 then return error(715, "cannot synchronize configuration directory") end if
 #endif
   return true
 end function

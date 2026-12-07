@@ -8,12 +8,16 @@ services:
       MCB_SECRET_KEY: ${MCB_SECRET_KEY:?Set a long random MCB_SECRET_KEY in .env}
       MCB_DATABASE: /data/minicodebridge.sqlite3
       MCB_TRUST_PROXY: "1"
+      MCB_TRUSTED_PROXIES: "127.0.0.1/32,::1/128,${MCB_PROXY_IPV4:-172.31.253.2}/32"
+      MCB_TRUSTED_HOSTS: "${MCB_DOMAIN:?Set MCB_DOMAIN to your public hostname},127.0.0.1"
     volumes:
       - bridge-data:/data
     expose:
       - "8000"
     security_opt:
       - no-new-privileges:true
+    networks:
+      - backend
   proxy:
     image: caddy:2
     restart: unless-stopped
@@ -28,6 +32,18 @@ services:
       - caddy-config:/config
     depends_on:
       - server
+    networks:
+      default:
+      backend:
+        ipv4_address: ${MCB_PROXY_IPV4:-172.31.253.2}
+
+networks:
+  default:
+  backend:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${MCB_PROXY_SUBNET:-172.31.253.0/29}
 
 volumes:
   bridge-data:

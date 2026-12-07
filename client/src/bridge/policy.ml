@@ -59,6 +59,7 @@ function allowedQuery(query, scope = "all")
     end if
     if key == "order" and value != "asc" and value != "desc" then return false end if
     if (key == "archived" or key == "resume") and value != "true" and value != "false" then return false end if
+    if scope == "resume" and value != "false" then return false end if
   end for
   return true
 end function
@@ -92,7 +93,11 @@ function allowed(method, target)
     scope = "directory"
     if strings.startsWith(path, "/api/") then scope = "none" end if
   end if
-  if method == "POST" and strings.startsWith(path, "/api/session/") and strings.endsWith(path, "/model") then scope = "none" end if
+  if method == "POST" then
+    scope = "directory"
+    if strings.startsWith(path, "/api/") then scope = "none" end if
+    if strings.startsWith(path, "/api/session/") and strings.endsWith(path, "/interrupt") then scope = "resume" end if
+  end if
   if not allowedQuery(query, scope) then return false end if
   if method == "GET" and (path == "/global/health" or path == "/api/info") then return true end if
   if method == "GET" and (path == "/api/model" or path == "/provider") then return true end if
@@ -127,24 +132,90 @@ function boundedText(value, maximum)
   return nonspace
 end function
 
-// PATCH is deliberately title-only: upstream also accepts permission changes.
+function allowedFields(object, fields)
+  if not (object is json.Object) then return false end if
+  for each key in object.keys
+    found = false
+    for each field in fields
+      if key == field then found = true; break end if
+    end for
+    if not found then return false end if
+  end for
+  return true
+end function
+
+function hasField(object, field)
+  for each key in object.keys
+    if key == field then return true end if
+  end for
+  return false
+end function
+
+function messageId(value)
+  return identifier(value) and len(value) > 4 and strings.startsWith(value, "msg_")
+end function
+
+function promptText(value)
+  // User text is JSON data, not a header or terminal instruction. Preserve
+  // multiline text and all valid Unicode instead of rewriting its contents.
+  return typeof(value) == "string" and len(value) > 0 and len(value) <= 1048576
+end function
+
+function modelReference(model, modern)
+  modelKey = "modelID"
+  fields = ["providerID", "modelID"]
+  if modern then modelKey = "id"; fields = ["providerID", "id", "variant"] end if
+  if not allowedFields(model, fields) then return false end if
+  if not boundedText(json.get(model, "providerID"), 1024) or not boundedText(json.get(model, modelKey), 1024) then return false end if
+  if hasField(model, "variant") and not boundedText(json.get(model, "variant"), 1024) then return false end if
+  return true
+end function
+
+// Every mutation has an independent minimal schema. Upstream create/prompt
+// objects also accept permission, tool, attachment and runtime overrides.
 function allowedBody(method, target, body)
+  if not allowed(method, target) then return false end if
   if method == "GET" or method == "DELETE" then return typeof(body) == "void" end if
   path = strings.split(target, "?")[0]
-  modelChange = method == "POST" and strings.startsWith(path, "/api/session/") and strings.endsWith(path, "/model")
-  if method != "PATCH" and not modelChange then return true end if
+  modern = strings.startsWith(path, "/api/")
+  stop = method == "POST" and (strings.endsWith(path, "/interrupt") or strings.endsWith(path, "/abort"))
+  if stop and typeof(body) == "void" then return true end if
   if typeof(body) != "string" or len(body) > 1048576 then return false end if
   document = try(json.parse(body))
-  if not (document is json.Object) or len(document.keys) != 1 then return false end if
-  if method == "PATCH" then return document.keys[0] == "title" and boundedText(json.get(document, "title"), 4096) end if
-  if document.keys[0] != "model" then return false end if
-  model = json.get(document, "model")
-  if not (model is json.Object) or len(model.keys) < 2 or len(model.keys) > 3 then return false end if
-  if not boundedText(json.get(model, "id"), 1024) or not boundedText(json.get(model, "providerID"), 1024) then return false end if
-  for each key in model.keys
-    if key != "id" and key != "providerID" and key != "variant" then return false end if
-    if not boundedText(json.get(model, key), 1024) then return false end if
+  if not (document is json.Object) then return false end if
+  if stop then return len(document.keys) == 0 end if
+  if method == "PATCH" then
+    return len(document.keys) == 1 and document.keys[0] == "title" and boundedText(json.get(document, "title"), 4096)
+  end if
+  if path == "/api/session" or path == "/session" then
+    fields = ["title"]
+    if modern then fields = ["title", "location"] end if
+    if not allowedFields(document, fields) then return false end if
+    if hasField(document, "title") and not boundedText(json.get(document, "title"), 4096) then return false end if
+    if hasField(document, "location") then
+      location = json.get(document, "location")
+      if not allowedFields(location, ["directory"]) or not boundedText(json.get(location, "directory"), 4096) then return false end if
+    end if
+    return true
+  end if
+  if modern and strings.endsWith(path, "/model") then
+    return len(document.keys) == 1 and document.keys[0] == "model" and modelReference(json.get(document, "model"), true)
+  end if
+  if modern then
+    if not strings.endsWith(path, "/prompt") or not allowedFields(document, ["text", "id"]) then return false end if
+    if not promptText(json.get(document, "text")) then return false end if
+    return not hasField(document, "id") or messageId(json.get(document, "id"))
+  end if
+  if not strings.endsWith(path, "/prompt_async") and not strings.endsWith(path, "/message") then return false end if
+  if not allowedFields(document, ["parts", "model", "variant", "messageID"]) then return false end if
+  parts = json.get(document, "parts")
+  if typeof(parts) != "array" or len(parts) < 1 or len(parts) > 256 then return false end if
+  for each part in parts
+    if not allowedFields(part, ["type", "text"]) or json.get(part, "type") != "text" or not promptText(json.get(part, "text")) then return false end if
   end for
+  if hasField(document, "model") and not modelReference(json.get(document, "model"), false) then return false end if
+  if hasField(document, "variant") and not boundedText(json.get(document, "variant"), 1024) then return false end if
+  if hasField(document, "messageID") and not messageId(json.get(document, "messageID")) then return false end if
   return true
 end function
 

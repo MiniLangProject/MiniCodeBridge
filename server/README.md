@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev8` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev9` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -13,7 +13,7 @@ highlighting use the same original history responses.
 The workspace has compact laptop spacing and automatic phone/tablet drawers,
 touch controls and a bounded, automatically growing composer.
 The native connector remains version
-`0.1.1` and lives in the same repository.
+`0.1.2` and lives in the same repository.
 
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
@@ -63,10 +63,10 @@ gunicorn --bind 127.0.0.1:8000 --workers 1 --threads 32 \
 ```
 
 The deployment must use **one worker process**. The live connector registry,
-pending RPCs, rate-limit buckets, and event queues are process-local. Multiple
+pending RPCs, non-login rate-limit buckets, and event queues are process-local. Multiple
 workers or multiple replicas need shared routing and a broker before they can
 be supported correctly. Persistent browser sessions, accounts, and device
-credential hashes live in SQLite.
+credential hashes, login-throttle windows and mutation audits live in SQLite.
 
 This version allows one in-flight RPC per device because the native connector
 processes local HTTP requests synchronously. The browser serializes its own
@@ -79,7 +79,11 @@ execution to the lifetime of an HTTP request.
 | `MCB_SECRET_KEY` | Required persistent random Flask signing secret, at least 32 characters. |
 | `MCB_DATABASE` | SQLite file path; defaults to Flask's instance directory. |
 | `MCB_ALLOW_HTTP` | `1` enables loopback-only HTTP development; absent by default. |
-| `MCB_TRUST_PROXY` | `1` trusts exactly one proxy's forwarded address, scheme and host. Enable only when direct access to the backend is blocked. |
+| `MCB_TRUST_PROXY` | `1` enables one-hop forwarded address/scheme/host processing only for peers listed in `MCB_TRUSTED_PROXIES`. |
+| `MCB_TRUSTED_PROXIES` | Comma- or whitespace-separated proxy IPs/CIDRs. Defaults to `127.0.0.1/32,::1/128`; Docker proxies require their actual source addresses. |
+| `MCB_TRUSTED_HOSTS` | Comma- or whitespace-separated accepted public/health hostnames, using Flask host matching. Supplied Compose deployments set this explicitly. |
+| `MCB_MAX_STREAMS` / `MCB_MAX_STREAMS_PER_USER` | Combined SSE/WebSocket admission limits; defaults `16` / `8`. |
+| `MCB_MAX_RPCS` / `MCB_MAX_RPCS_PER_USER` | Shared body-read and relay-wait limits; defaults `8` / `4`. Global stream and request budgets must total at most `24` for the supported 32-thread worker. |
 | `MCB_PORT` | Port for `python -m minicodebridge`; defaults to `5000`. |
 
 There is currently no `MCB_PUBLIC_URL` setting: browser calls use same-origin
@@ -91,9 +95,12 @@ response buffering for `/api/devices/*/events`. `/healthz` is an unauthenticated
 non-sensitive readiness endpoint; it also works over backend HTTP for container
 health checks.
 
-With `MCB_TRUST_PROXY=1`, **only the configured proxy may reach Gunicorn**.
-Do not expose its internal port to the internet: an untrusted caller could
-otherwise supply its own forwarded headers.
+With `MCB_TRUST_PROXY=1`, only explicitly trusted network peers can supply
+forwarded headers. The original socket peer is checked before any address
+rewrite; headers from other sources are ignored. Keep Gunicorn private as well.
+The standalone deployment uses a dedicated internal backend network and exact
+Caddy address. Existing-proxy deployments require explicit addresses and hosts
+before container startup. See [proxy upgrade instructions](../installers/server/README.md).
 
 Production browser cookies are `Secure`, `HttpOnly`, and `SameSite=Lax`.
 Browser sessions are also tracked in the database with a 12-hour absolute
@@ -108,6 +115,25 @@ successful change replaces the password hash and invalidates all of that user's
 browser sessions and unused pairing codes in one transaction. The browser
 returns to sign-in. Existing paired computers and other users are unaffected.
 
+Login attempts are limited in persistent SQLite windows: ten attempts per IP
+and twenty per case-insensitive account name in ten minutes. Rejected attempts
+do not extend a window, and active entries are never evicted to admit new keys.
+Only hashed bucket identifiers and timestamps are stored; expired rows are
+removed. A shared four-slot budget bounds simultaneous password hashing across
+login, password changes and administrator account creation. Busy requests
+receive HTTP 429 without holding another hash slot. Free password choice is
+unchanged.
+
+Administrative mutations recheck the active account, current session and admin
+role inside the writing transaction. Account creation and its audit event are
+atomic. Device revocation also rechecks the owner session inside its transaction;
+repeating an already completed revocation does not append another audit row.
+On POSIX, the SQLite database and existing journal/WAL/SHM files must be
+regular files owned by the server user with one hardlink; they receive mode
+0600 before SQLite opens them. Keep their containing directory private and
+trusted. This does not claim Windows ACL protection or safety in an
+attacker-writable directory.
+
 SQLite is the initial deployment database. PostgreSQL, versioned schema
 migration tooling, multi-process routing, password recovery, MFA, and production operational
 hardening are subsequent work; their presence is not implied by this release.
@@ -115,17 +141,40 @@ hardening are subsequent work; their presence is not implied by this release.
 ### Upgrade from an earlier development version
 
 Keep the existing SQLite database, signing secret and device configuration when
-rebuilding the server container. Version `0.1.0.dev8` adds no schema change and
-requires no manual migration. When upgrading an earlier installation, startup
-also creates the additive statistics tables introduced in `0.1.0.dev5`.
-Existing accounts and paired-device credentials remain valid.
+rebuilding the server container. Version `0.1.0.dev9` creates additive
+`login_attempts` and `relay_audit` tables automatically. Existing accounts,
+statistics and paired-device credentials remain valid.
 
-Responsive workspace layout, rich activity rendering, appearance, language,
-export, measurements and statistics need only the server update and a browser
-reload; they need no new connector operations.
-An installed `0.1.1` connector requires no rebuild or re-pairing. Users still on
-`0.1.0` need `0.1.1` for the preceding model catalog, model-change, rename and
-delete additions. The browser explains this restriction for that older version.
+Configure `MCB_TRUSTED_PROXIES` and `MCB_TRUSTED_HOSTS` for the actual deployment
+before upgrading an existing reverse-proxy container. The existing-proxy
+Compose files reject missing values. If an exact Caddy IP later changes, update
+the trusted address instead of broadening trust to a shared network.
+
+Upgrade the connector executable to `0.1.2` for independent mutation validation,
+bounded parsing and transport work, and durable Linux credential installation.
+Restart it with the same configuration; re-pairing is not required. Protocol 1
+and the existing UI routes remain compatible. Reload the browser after the
+server update.
+
+### Content-free mutation audit
+
+The `relay_audit` table records a random operation ID, actor/device/session IDs,
+operation kind, timestamps, outcome and upstream status. It never stores prompt
+text, titles, directories, model configuration, credentials or response bodies.
+Ordinary reads/polling do not create audit entries.
+
+An `unknown` intent is committed before dispatch. If this write fails, the
+mutation is not sent. A returned 2xx acknowledgement records `accepted`, while
+an upstream error response records `upstream_error`; neither means that model
+execution has finished. A proven pre-dispatch failure is `rejected`. Timeouts,
+disconnects or crashes retain uncertainty. Failure to record completion does
+not convert an already accepted mutation into a retryable transport error.
+
+Entries expire after 90 days when another mutation is admitted, with a ceiling
+of 100,000 rows. Older completed rows are pruned first at capacity; unfinished
+intents are retained until expiry. If capacity is entirely occupied by
+unfinished intents, new mutations fail before dispatch. No new public audit API
+or access to another user's chat is introduced.
 
 ## Browser conversation interface
 
@@ -398,7 +447,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"code":"ONE_TIME_CODE","name":"My workstation","platform":"linux","version":"0.1.1"}
+{"code":"ONE_TIME_CODE","name":"My workstation","platform":"linux","version":"0.1.2"}
 ```
 
 The response is `201 {device_id, device_token}`. The pairing code is consumed
@@ -420,7 +469,7 @@ The server sends:
 The connector must send its hello within 10 seconds:
 
 ```json
-{"type":"hello","protocol":1,"version":"0.1.1","platform":"linux"}
+{"type":"hello","protocol":1,"version":"0.1.2","platform":"linux"}
 ```
 
 The authenticated connector is then available for requests:
@@ -452,8 +501,18 @@ WebSocket Ping/Pong; the server sends protocol pings every 25 seconds.
 - Inbound OpenCode response body: at most 4 MiB, also subject to envelope size.
 - Event payload: at most 1 MiB.
 - Pending requests: at most one per connected device.
-- Browser event subscribers: at most 8 per device, with 32 queued events each.
+- Combined live SSE/WebSocket streams: at most 16 globally and 8 per user.
+- Agent handshakes: at most 2 per device, including a replacing connection.
+- Waiting relay HTTP requests: at most 8 globally and 4 per user.
+- Browser event subscribers: at most 8 per device, with 32 queued events and
+  4 MiB serialized payload per subscriber; either bound triggers resync.
 - Default RPC response deadline: 30 seconds.
+
+JSON body reads and login/logout form reads share the relay-wait budget, with
+admission before reading. This prevents a slow upload from bypassing the wait
+limit. API CSRF checks use only the header, so an unauthenticated or invalid-CSRF
+API request cannot force form-body parsing. Login/logout retain their form-token
+support.
 
 A timeout or lost connection can leave delivery **unknown**. An accepted local
 prompt may continue running, and a model change, rename or deletion may already
@@ -462,10 +521,11 @@ mutations. Read the actual OpenCode state before deciding whether to submit an
 operation again. The current server does not persist or replay pending RPCs
 across a restart.
 
-Revocation immediately closes the registered connection and wakes pending
-requests. It prevents further authorized access; it cannot undo a command
-already accepted by OpenCode. Closing a browser likewise does not request
-abortion of local work.
+Revocation closes the registered connection and wakes pending requests.
+Authorization is checked again after a writer wait, at final dispatch admission.
+It prevents new authorized work; it cannot undo a command already admitted or
+accepted by OpenCode. Closing a browser likewise does not request abortion of
+local work. Auditing never adds mutation retries.
 
 SSE subscriptions are live views, not a durable event log. Connecting a
 browser, reconnecting an agent, or overflowing a subscriber queue emits

@@ -11,6 +11,8 @@ services:
       MCB_SECRET_KEY: ${MCB_SECRET_KEY:?Set a persistent random MCB_SECRET_KEY in .env}
       MCB_DATABASE: /data/minicodebridge.sqlite3
       MCB_TRUST_PROXY: "1"
+      MCB_TRUSTED_PROXIES: ${MCB_TRUSTED_PROXIES:?Set exact trusted proxy IPs or explicitly trusted CIDRs in .env}
+      MCB_TRUSTED_HOSTS: ${MCB_TRUSTED_HOSTS:?Set the public hostname and 127.0.0.1 in .env}
     volumes:
       - bridge-data:/data
     expose:

@@ -1,4 +1,6 @@
 # Use only when the existing reverse proxy runs directly on the Docker host.
+# MCB_TRUSTED_PROXIES must include the exact Docker gateway/source address seen
+# by the application, not just 127.0.0.1 (Docker forwards this published port).
 services:
   server:
     ports:

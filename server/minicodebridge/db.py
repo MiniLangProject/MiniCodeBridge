@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import stat
 import time
 import uuid
 from pathlib import Path
@@ -33,6 +34,12 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
     expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS auth_sessions_user ON auth_sessions(user_id);
+CREATE TABLE IF NOT EXISTS login_attempts (
+    bucket_hash TEXT NOT NULL,
+    attempted_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS login_attempts_bucket ON login_attempts(bucket_hash,attempted_at);
+CREATE INDEX IF NOT EXISTS login_attempts_expiry ON login_attempts(attempted_at);
 CREATE TABLE IF NOT EXISTS pairing_codes (
     code_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -83,6 +90,20 @@ CREATE TABLE IF NOT EXISTS statistics_export_reports (
 """
 
 
+LOGIN_PERIOD = 600
+LOGIN_IP_LIMIT = 10
+LOGIN_ACCOUNT_LIMIT = 20
+LOGIN_MAX_ENTRIES = 81920
+
+
+class AuthorizationError(Exception):
+    """The request's previously checked authorization no longer applies."""
+
+    def __init__(self, message: str, status: int = 403):
+        super().__init__(message)
+        self.status = status
+
+
 def now() -> int:
     return int(time.time())
 
@@ -115,7 +136,15 @@ def initialize() -> None:
     if str(path) == ":memory:":
         raise ValueError("Use a file database; request connections are independent.")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    current_app.config["DATABASE"] = str(path.resolve())
+    path = path.resolve()
+    current_app.config["DATABASE"] = str(path)
+    if os.name == "posix":
+        # SQLite derives WAL/SHM permissions from the database file when opening
+        # them. Establish private permissions *before* opening SQLite, including
+        # in a pre-existing, traversable directory or after an unclean shutdown.
+        _private_sqlite_file(path, create=True)
+        for suffix in ("-wal", "-shm", "-journal"):
+            _private_sqlite_file(Path(str(path) + suffix), create=False)
     connection = get_db()
     connection.execute("PRAGMA journal_mode = WAL")
     connection.executescript(SCHEMA)
@@ -123,8 +152,27 @@ def initialize() -> None:
         "INSERT OR IGNORE INTO statistics_metadata(id,tracking_started_at) VALUES(1,?)",
         (now(),),
     )
-    if os.name == "posix":
-        path.chmod(0o600)
+
+
+def _private_sqlite_file(path: Path, *, create: bool) -> None:
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    if create:
+        flags |= os.O_CREAT
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except FileNotFoundError:
+        if create:
+            raise
+        return
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValueError("SQLite database and journal paths must be regular files.")
+        if metadata.st_uid != os.geteuid() or metadata.st_nlink != 1:
+            raise ValueError("SQLite files must belong to the server user and have no hard links.")
+        os.fchmod(descriptor, 0o600)
+    finally:
+        os.close(descriptor)
 
 
 def audit(action: str, actor_id: str | None = None, subject_id: str | None = None):
@@ -134,7 +182,17 @@ def audit(action: str, actor_id: str | None = None, subject_id: str | None = Non
     )
 
 
-def create_user(username: str, password: str, is_admin: bool = False) -> dict:
+def create_user(
+    username: str, password: str, is_admin: bool = False, *,
+    actor_id: str | None = None, actor_sid: str | None = None,
+) -> dict:
+    """Create an account; HTTP callers supply the administrator's session.
+
+    Password hashing precedes the writer transaction. The administrator's live
+    session, active state and role are checked again inside that transaction,
+    immediately before the account and its audit event are written. Calls with
+    no actor are reserved for the trusted local bootstrap command and fixtures.
+    """
     if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9._-]{3,64}", username):
         raise ValueError("Username must contain 3–64 letters, digits, dots, underscores or hyphens.")
     if not isinstance(password, str) or not password:
@@ -145,12 +203,20 @@ def create_user(username: str, password: str, is_admin: bool = False) -> dict:
         raise ValueError("Passwords must contain valid Unicode characters.") from exc
     if not isinstance(is_admin, bool):
         raise ValueError("is_admin must be a boolean.")
+    password_hash = generate_password_hash(password)
     user_id = uuid.uuid4().hex
     timestamp = now()
-    get_db().execute(
-        "INSERT INTO users(id,username,password_hash,is_admin,created_at) VALUES(?,?,?,?,?)",
-        (user_id, username, generate_password_hash(password), int(is_admin), timestamp),
-    )
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if actor_id is not None or actor_sid is not None:
+            require_admin_session(actor_id, actor_sid)
+        connection.execute(
+            "INSERT INTO users(id,username,password_hash,is_admin,created_at) VALUES(?,?,?,?,?)",
+            (user_id, username, password_hash, int(is_admin), timestamp),
+        )
+        if actor_id is not None:
+            audit("user.created", actor_id, user_id)
     return {
         "id": user_id,
         "username": username,
@@ -179,6 +245,51 @@ def session_user(sid: str | None):
            WHERE s.token_hash=? AND s.expires_at>? AND u.active=1""",
         (token_hash(sid), now()),
     ).fetchone()
+
+
+def require_admin_session(actor_id: str | None, sid: str | None):
+    """Recheck an administrator while holding the caller's writer transaction."""
+    if not get_db().in_transaction:
+        raise RuntimeError("Administrative writes require an active transaction.")
+    current = session_user(sid)
+    if current is None or current["id"] != actor_id:
+        raise AuthorizationError("Your session changed. Please sign in again.", 401)
+    if not current["is_admin"]:
+        raise AuthorizationError("Administrator access is required.", 403)
+    return current
+
+
+def allow_login_attempt(username: str, remote_addr: str | None) -> bool:
+    """Reserve one attempt in durable IP and case-insensitive account windows.
+
+    Admission is atomic across request threads and process restarts. Rejected
+    attempts do not extend a window, and active limits are never evicted by
+    new attacker-controlled keys. Only hashes and bounded timestamps persist;
+    an exhausted global storage budget rejects new attempts until expiry.
+    """
+    address = remote_addr if isinstance(remote_addr, str) and len(remote_addr) <= 256 else "invalid"
+    buckets = [(token_hash("login-ip:" + address), LOGIN_IP_LIMIT)]
+    if isinstance(username, str) and re.fullmatch(r"[A-Za-z0-9._-]{3,64}", username):
+        buckets.append((token_hash("login-account:" + username.lower()), LOGIN_ACCOUNT_LIMIT))
+    timestamp = now()
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("DELETE FROM login_attempts WHERE attempted_at<=?", (timestamp - LOGIN_PERIOD,))
+        for key, limit in buckets:
+            count = connection.execute(
+                "SELECT COUNT(*) FROM login_attempts WHERE bucket_hash=?", (key,),
+            ).fetchone()[0]
+            if count >= limit:
+                return False
+        total = connection.execute("SELECT COUNT(*) FROM login_attempts").fetchone()[0]
+        if total + len(buckets) > LOGIN_MAX_ENTRIES:
+            return False
+        connection.executemany(
+            "INSERT INTO login_attempts(bucket_hash,attempted_at) VALUES(?,?)",
+            [(key, timestamp) for key, _ in buckets],
+        )
+    return True
 
 
 def agent_device(token: str | None):

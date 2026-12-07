@@ -2,7 +2,10 @@
 """Install one fresh MiniCodeBridge container behind an existing local Caddy 2."""
 
 import argparse
+import base64
+import fcntl
 import fnmatch
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -29,28 +32,126 @@ def run(args, *, data=None, timeout=120, raw=False):
 
 
 def private_file(path, content):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as handle:
         handle.write(content)
         handle.flush()
         os.fsync(handle.fileno())
+    sync_directory(path.parent)
 
 
-def rewrite(path, content, identity, expected=None, before_write=None):
-    """Preserve a file bind mount's inode, and reject concurrent replacement."""
-    with path.open("r+b") as handle:
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def update_caddy(path, original, addition, identity, *, restore=False):
+    """Append a route, or undo only our known append; preserve a file bind mount.
+
+    The original bytes are never rewritten. A durable recovery record is saved
+    before the append, so interruption at any byte can be recovered by truncating
+    that known suffix. Concurrent unrelated edits are never overwritten.
+    """
+    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+    with os.fdopen(fd, "r+b") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         current = os.fstat(handle.fileno())
-        if (current.st_dev, current.st_ino) != identity:
+        if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != identity:
             raise RuntimeError("The Caddyfile was replaced concurrently; refusing to overwrite it.")
-        if expected is not None and handle.read() != expected:
+        content = handle.read()
+        if restore:
+            if not content.startswith(original) or not addition.startswith(content[len(original):]):
+                raise RuntimeError("The Caddyfile contains unrelated changes; manual recovery is required.")
+            handle.truncate(len(original))
+        elif content != original:
             raise RuntimeError("The Caddyfile changed concurrently; refusing to overwrite it.")
-        if before_write:
-            before_write()
-        handle.seek(0)
-        handle.write(content)
-        handle.truncate()
+        else:
+            handle.seek(0, os.SEEK_END)
+            handle.write(addition)
         handle.flush()
         os.fsync(handle.fileno())
+
+
+def save_caddy_recovery(journal, source, original, addition, identity):
+    content = json.dumps({
+        "version": 1, "source": str(source), "device": identity[0], "inode": identity[1],
+        "original": base64.b64encode(original).decode("ascii"),
+        "addition": base64.b64encode(addition).decode("ascii"),
+    }).encode("utf-8")
+    if len(content) > 16 * 1024 * 1024:
+        raise RuntimeError("The Caddy configuration is too large for automatic recovery; use manual integration.")
+    private_file(journal, content)
+
+
+def clear_caddy_recovery(journal):
+    journal.unlink()
+    sync_directory(journal.parent)
+
+
+def recover_caddy(journal):
+    """Recover a known incomplete file append without requiring a running proxy."""
+    fd = os.open(journal, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as handle:
+        metadata = os.fstat(handle.fileno())
+        if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid()
+                or metadata.st_mode & 0o077 or metadata.st_size > 16 * 1024 * 1024):
+            raise RuntimeError("Recovery requires an owner-only journal created by this operating-system user.")
+        record = json.load(handle)
+    fields = {"version", "source", "device", "inode", "original", "addition"}
+    if (not isinstance(record, dict) or set(record) != fields or record["version"] != 1
+            or not isinstance(record["source"], str) or not Path(record["source"]).is_absolute()
+            or type(record["device"]) is not int or type(record["inode"]) is not int
+            or not isinstance(record["original"], str) or not isinstance(record["addition"], str)):
+        raise RuntimeError("Invalid Caddy recovery journal; manual recovery is required.")
+    original = base64.b64decode(record["original"], validate=True)
+    addition = base64.b64decode(record["addition"], validate=True)
+    source = Path(record["source"])
+    update_caddy(source, original, addition, (record["device"], record["inode"]), restore=True)
+    clear_caddy_recovery(journal)
+    print(f"Restored the original Caddyfile: {source}")
+    print("Reload or start the existing Caddy container using its normal operating procedure.")
+    print("Application data, credentials and the backup were preserved; do not rerun fresh installation.")
+
+
+def validate_candidate(proxy_container, candidate, *, original, adapted):
+    # Adapt stdin from the Caddyfile directory so relative imports resolve as
+    # before. First compare the original's result: a module with other cwd-
+    # dependent adaptation must use manual integration. Provision the native
+    # JSON using the container's usual cwd, preserving relative runtime paths.
+    # No temporary config enters an import glob or survives a process crash.
+    adapt = ["docker", "exec", "-i", "--workdir", "/etc/caddy", proxy_container,
+             "caddy", "adapt", "--config", "-", "--adapter", "caddyfile"]
+    if json.loads(run(adapt, data=original, raw=True)) != adapted:
+        raise RuntimeError("Caddy adaptation depends on its working directory; use manual integration.")
+    native = run(adapt, data=candidate, raw=True)
+    run(["docker", "exec", "-i", proxy_container, "caddy", "validate", "--config", "-"],
+        data=native, raw=True)
+
+
+def print_deployment_location(domain, username, credentials, backup):
+    # Passwords are deliberately available only in the private credential file,
+    # never in terminal, automation or deployment logs.
+    print(f"URL: https://{domain}\nUsername: {username}")
+    print(f"Private credentials: {credentials}\nOriginal Caddyfile backup: {backup}")
+
+
+def trusted_proxy_networks(attachment):
+    """Trust only the inspected proxy addresses, never its entire shared subnet."""
+    addresses = []
+    for key in ("IPAddress", "GlobalIPv6Address"):
+        value = attachment.get(key)
+        if not value:
+            continue
+        address = ipaddress.ip_address(value)
+        if address.is_unspecified or address.is_multicast:
+            raise RuntimeError("The proxy network attachment has no usable address.")
+        addresses.append(f"{address.compressed}/{address.max_prefixlen}")
+    if not addresses:
+        raise RuntimeError("Cannot determine the proxy's exact IP address on the selected network.")
+    return ",".join(["127.0.0.1/32", "::1/128", *addresses])
 
 
 def check_response(url, *, timeout=3):
@@ -66,11 +167,20 @@ def check_response(url, *, timeout=3):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--domain", required=True)
-    parser.add_argument("--proxy-container", required=True)
+    parser.add_argument("--domain")
+    parser.add_argument("--proxy-container")
     parser.add_argument("--admin", default="admin")
     parser.add_argument("--network", help="Existing network, required if selection is ambiguous")
+    parser.add_argument("--recover-caddy", action="store_true", help="Restore a known interrupted Caddyfile append")
     args = parser.parse_args()
+    journal = ROOT / "instance" / "caddy-update.json"
+    if args.recover_caddy:
+        recover_caddy(journal)
+        return
+    if not args.domain or not args.proxy_container:
+        parser.error("--domain and --proxy-container are required for a fresh installation.")
+    if journal.exists() or journal.is_symlink():
+        raise RuntimeError("An unfinished Caddy update exists. Run this installer with --recover-caddy first.")
     args.domain = args.domain.lower().rstrip(".")
     labels = args.domain.split(".")
     if len(args.domain) > 253 or len(labels) < 2 or not any(c.isalpha() for c in args.domain) or any(
@@ -168,15 +278,22 @@ def main():
         if container["Name"] == "minicodebridge" or "minicodebridge" in (links[network].get("Aliases") or []):
             raise RuntimeError("The minicodebridge network alias is already in use.")
 
+    addition = ("\n\n" + args.domain + " {\n    reverse_proxy minicodebridge:8000 {\n        flush_interval -1\n    }\n}\n").encode()
+    candidate = original + addition
+    trusted_proxies = trusted_proxy_networks(attached[network])
+    validate_candidate(args.proxy_container, candidate, original=original, adapted=adapted)
     instance.mkdir(mode=0o700, exist_ok=True)
+    sync_directory(instance.parent)
     backup = instance / ("caddyfile-before-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + ".txt")
     private_file(backup, original)
-    private_file(env_file, ("MCB_SECRET_KEY=" + secrets.token_urlsafe(48) + "\nMCB_PROXY_NETWORK=" + network + "\n").encode())
+    private_file(env_file, ("MCB_SECRET_KEY=" + secrets.token_urlsafe(48)
+                           + "\nMCB_PROXY_NETWORK=" + network
+                           + "\nMCB_TRUSTED_PROXIES=" + trusted_proxies
+                           + "\nMCB_TRUSTED_HOSTS=" + args.domain + ",127.0.0.1\n").encode())
     compose = ["docker", "compose", "--project-name", "minicodebridge", "--env-file", str(env_file),
                "-f", str(ROOT / "installers/server/compose.app.yaml"),
                "-f", str(ROOT / "installers/server/compose.docker-proxy.yaml")]
-    candidate = original + ("\n\n" + args.domain + " {\n    reverse_proxy minicodebridge:8000 {\n        flush_interval -1\n    }\n}\n").encode()
-    state = {"app": False, "caddy": False, "complete_write": False}
+    state = {"app": False, "caddy": False}
     try:
         run(compose + ["config", "--quiet"])
         print("Building the additional application container...", flush=True)
@@ -208,17 +325,21 @@ with create_app().app_context():
 """
         run(compose + ["exec", "-T", "server", "python", "-c", bootstrap], data=json.dumps(account))
         private_file(credentials, json.dumps({"url": "https://" + args.domain, **account}, indent=2).encode())
-        rewrite(source, candidate, identity, expected=original, before_write=lambda: state.update(caddy=True))
-        state["complete_write"] = True
+        save_caddy_recovery(journal, source, original, addition, identity)
+        state["caddy"] = True
+        update_caddy(source, original, addition, identity)
         if run(visible_file, raw=True) != candidate:
             raise RuntimeError("The proxy cannot see the updated Caddyfile; its file bind mount needs manual repair.")
         run(caddy + ["validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"])
         run(caddy + ["reload", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"])
+        clear_caddy_recovery(journal)
     except (Exception, KeyboardInterrupt):
         if state["caddy"]:
             try:
-                rewrite(source, original, identity, expected=candidate if state["complete_write"] else None)
+                update_caddy(source, original, addition, identity, restore=True)
                 run(caddy + ["reload", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"])
+                if journal.exists():
+                    clear_caddy_recovery(journal)
                 print("Restored the original Caddyfile.", file=sys.stderr)
             except Exception as rollback:
                 print(f"Caddy rollback needs attention: {rollback}. Backup: {backup}", file=sys.stderr)
@@ -241,8 +362,7 @@ with create_app().app_context():
             time.sleep(min(2, max(0, deadline - time.monotonic())))
     print("Public HTTPS health/login verified." if ready else
           "Container and Caddy route configured; public HTTPS verification is PENDING (DNS/TLS/reachability): " + detail)
-    print(f"URL: https://{args.domain}\nUsername: {account['username']}\nPassword: {account['password']}")
-    print(f"Private credentials: {credentials}\nOriginal Caddyfile backup: {backup}")
+    print_deployment_location(args.domain, account["username"], credentials, backup)
     print("Local OpenCode access still requires pairing the native connector.")
 
 

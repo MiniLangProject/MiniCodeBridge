@@ -12,8 +12,8 @@ by the OpenCode team.
 
 ## Development status
 
-The current server development version is `0.1.0.dev8`, with native connector
-`0.1.1`. It includes account management, self-service password changes, device
+The current server development version is `0.1.0.dev9`, with native connector
+`0.1.2`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
 groups conversation activity, displays and selects models, and can rename or
@@ -29,6 +29,12 @@ collapsible conversation list, touch navigation and an automatically growing
 message field.
 See [validation](docs/VALIDATION.md) for what has actually been executed and
 [the roadmap](docs/ROADMAP.md) for remaining work.
+
+This update independently restricts every relayed mutation on the server and
+connector, closes administrative authorization races, bounds shared connection
+and parsing work, and records content-free mutation outcomes. The
+[renewed security review](docs/SECURITY_REVIEW_2026-12-07.md) distinguishes
+confirmed issues, fixes, remaining trust assumptions and execution coverage.
 
 Native installers and a production release will follow after the connector has
 been exercised on both target operating systems. There are no default accounts,
@@ -184,22 +190,27 @@ administrator-only and does not grant access to another user's chats. See
 
 ### Upgrade an existing installation
 
-For `0.1.0.dev8`, update the server and reload the browser. The session-refresh
-corrections, responsive workspace and rich activity views use existing history
-responses, so an installed **`0.1.1` connector needs no rebuild or re-pairing**.
-This update adds
-no connector operations or database schema changes. Earlier installations also
-receive the appearance, language, export, usage and statistics features; their
-additive statistics tables are created automatically at startup, with no manual
-migration and with existing
-accounts and paired devices preserved.
-Keep the existing database, signing secret and connector configuration.
+Update **both the server to `0.1.0.dev9` and the connector to `0.1.2`** to receive
+all security corrections. Stop the old `connect` process before replacing its
+executable, then reconnect with the same saved configuration and OpenCode
+password environment variable. Existing accounts, paired devices, signing
+secret and database are retained; re-pairing is not required. The wire version
+remains 1. Login-throttle and mutation-audit tables are added automatically.
 
-If the connector is still `0.1.0`, model selection, renaming and deletion from
-the previous update require upgrading it to `0.1.1`. Stop the old `connect`
-process before replacing its executable, then reconnect with the same
-configuration and OpenCode password environment variable. See the
-[connector upgrade instructions](client/README.md#upgrade-from-010).
+Before updating a reverse-proxy deployment, configure **`MCB_TRUSTED_PROXIES`**
+with the actual proxy source addresses/CIDRs and **`MCB_TRUSTED_HOSTS`** with the
+public hostname plus the local health-check host. `MCB_TRUST_PROXY=1` alone now
+trusts only loopback peers. The existing-proxy Compose files require these
+values before startup; the standalone Compose deployment supplies a dedicated
+backend network and exact Caddy address. An existing shared-network Caddy whose
+IP changes needs its trusted address updated. Follow the
+[deployment upgrade instructions](installers/server/README.md) for the actual
+proxy topology before recreating the application container.
+
+Reload the browser after the server update. Free password choice, original
+OpenCode identities, existing UI features and the no-automatic-replay rule are
+preserved. See the [connector instructions](client/README.md#security-upgrade-from-010-or-011)
+and [server limits](server/README.md#limits-and-delivery-semantics).
 
 ## Change your password
 

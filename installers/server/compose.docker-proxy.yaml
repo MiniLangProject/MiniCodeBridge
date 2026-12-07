@@ -1,4 +1,6 @@
 # The named network must already exist and include the trusted reverse proxy.
+# MCB_TRUSTED_PROXIES names that proxy's exact IPs on this network. Update it if
+# the proxy is recreated with different addresses; do not trust a shared subnet.
 services:
   server:
     networks:

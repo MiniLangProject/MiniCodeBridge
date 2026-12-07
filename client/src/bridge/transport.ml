@@ -276,6 +276,7 @@ function head(stream)
   status = try(uint(strings.substr(first, 9, 3), 599))
   if typeof(status) == "error" or status < 100 then return fail("invalid HTTP status") end if
   headers = lists.List.new(); total = len(first)
+  seenLength = false; seenEncoding = false; seenAccept = false
   while true
     value = try(line(stream, MAX_HEADERS))
     if typeof(value) == "error" then return value end if
@@ -287,11 +288,18 @@ function head(stream)
     name = strings.toLowerAscii(strings.substr(value, 0, colon))
     content = strings.trim(strings.substr(value, colon + 1, len(value) - colon - 1))
     if not safeHeader(name) or not safeHeader(content) then return fail("invalid HTTP header characters") end if
-    for each item in headers.toArray()
-      if item[0] == name and (name == "content-length" or name == "transfer-encoding" or name == "sec-websocket-accept") then
-        return fail("duplicate framing header")
-      end if
-    end for
+    // These are the only singleton framing fields consumed below. Tracking
+    // them directly avoids quadratic work for thousands of tiny headers.
+    if name == "content-length" then
+      if seenLength then return fail("duplicate framing header") end if
+      seenLength = true
+    else if name == "transfer-encoding" then
+      if seenEncoding then return fail("duplicate framing header") end if
+      seenEncoding = true
+    else if name == "sec-websocket-accept" then
+      if seenAccept then return fail("duplicate framing header") end if
+      seenAccept = true
+    end if
     headers.add([name, content])
   end while
   return Response(status, headers.toArray(), "")
@@ -382,7 +390,7 @@ function request(url, method, path, data, authorization, caFile)
   // The synchronous relay must return to WebSocket Ping/Pong processing promptly.
   // An absolute I/O deadline prevents a peer from extending it with small reads.
   stream.deadline = clock.ticks() + 10000
-  wire = method + " " + path + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: MiniCodeBridge/0.1.1\r\n"
+  wire = method + " " + path + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: MiniCodeBridge/0.1.2\r\n"
   if len(authorization) > 0 then wire = wire + "Authorization: " + authorization + "\r\n" end if
   wire = wire + "Content-Type: application/json\r\nContent-Length: " + len(bytes(data)) + "\r\n\r\n" + data
   dataBytes = bytes(wire); at = 0

@@ -34,7 +34,7 @@ def relay_reader(app, client, headers, device_id):
 
         socket.on_send = reply
         return client.post(f"/api/devices/{device_id}/request", headers=headers, json={
-            "method": method, "path": path, "body": "{}" if method == "POST" else None,
+            "method": method, "path": path, "body": '{"text":"Statistics fixture"}' if method == "POST" else None,
         }, buffered=True)
 
     return relay, connection, socket
@@ -243,7 +243,7 @@ def test_relay_failures_and_accepted_prompts_are_distinct_and_never_replayed(app
     assert relay("/api/session/ses-a/prompt", method="POST", status=204, raw="").json["status"] == 204
     sent = socket.sent.qsize()
     socket.on_send = None
-    timeout = client.post(endpoint, headers=headers, json={"method": "POST", "path": "/api/session/ses-a/prompt", "body": "{}"}, buffered=True)
+    timeout = client.post(endpoint, headers=headers, json={"method": "POST", "path": "/api/session/ses-a/prompt", "body": '{"text":"Timeout fixture"}'}, buffered=True)
     assert timeout.status_code == 504
     assert socket.sent.qsize() == sent + 1
     assert client.post(endpoint, headers=headers, json={"method": "GET", "path": "/config", "body": None}, buffered=True).status_code == 400

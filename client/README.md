@@ -4,7 +4,7 @@ This component is written in MiniLang and targets **Windows x64** and **Linux x6
 
 ## Current functionality
 
-Current native connector version: **`0.1.1`**, wire protocol **1**.
+Current native connector version: **`0.1.2`**, wire protocol **1**.
 
 - Register with a short-lived portal pairing code over HTTPS.
 - Keep an authenticated, outbound WSS connection to the portal.
@@ -35,11 +35,17 @@ python3 build.py --compiler /path/to/mlc --stdlib /path/to/compiler-package --ta
 
 Linux TLS/crypto uses `libssl.so.3` and `libcrypto.so.3`, along with the system CA store. Windows uses Schannel and BCrypt. TLS 1.2 is the minimum, with stronger versions negotiated where available. CPU architectures other than x64 and musl distributions are outside this first target matrix.
 
-## Upgrade from 0.1.0
+## Security upgrade from 0.1.0 or 0.1.1
 
-Server `0.1.0.dev4` adds model selection and conversation management. These new
-operations require connector `0.1.1`; `0.1.0` deliberately rejects them under
-its earlier allowlist. The browser displays an update hint for that version.
+Server `0.1.0.dev9` and connector `0.1.2` independently enforce minimal schemas
+for every relayed mutation. Upgrade both components to retain the independent
+connector protection if portal validation is bypassed. Connector `0.1.2` also
+bounds fragmented-message work, JSON duplicate-key checking and model-catalog
+projection, and synchronizes the Linux credential directory after replacement.
+These are compatible with the browser's existing text-chat operations.
+
+Model selection and conversation management were introduced with connector
+`0.1.1`; `0.1.0` deliberately rejects those routes under its earlier allowlist.
 
 Stop the existing `connect` process before replacing its executable, especially
 on Windows where a running executable cannot normally be overwritten. Update
@@ -56,7 +62,8 @@ On Windows, run `client\build\minicodebridge-agent.exe version` and
 Use the same `--config` option if you previously selected a custom file, and
 restore the local OpenCode password environment variable in the new process.
 Keep the existing configuration and run as the same operating-system user.
-No re-pairing, `--replace`, token reset or server database migration is needed.
+No re-pairing, `--replace`, token reset or manual database migration is needed.
+The server creates its additive login-throttle and mutation-audit tables at startup.
 
 ## Pair and run
 
@@ -95,7 +102,7 @@ The connector processes one RPC at a time; the matching server must allow only o
 
 An HTTP or WSS failure never replays a mutation. A local failure after sending may mean that OpenCode already accepted a prompt, model change, rename or deletion. The response reports unknown delivery, and the caller must reload the actual session state before deciding to send anything again. Ordinary reconnects re-establish only the transport.
 
-Limits: 64 KiB HTTP headers, 4 MiB local HTTP response bodies, 1 MiB relayed request bodies, 8 MiB complete WebSocket messages, 128-character identifiers, and bounded JSON envelope nesting. The server and connector independently reject credential/configuration routes, arbitrary URLs, encoded path traversal, unsupported methods and unsupported query parameters.
+Limits: 64 KiB HTTP headers, 4 MiB local HTTP response bodies and projected model catalogs, 1 MiB relayed request bodies, 8 MiB complete WebSocket messages, 4096 data fragments per message, 128-character identifiers, and bounded JSON envelope nesting. An incomplete frame has a 15-second absolute deadline from its first byte; fragmented messages share that deadline across all continuations and interleaved controls. Ordinary idle Ping/Pong behavior remains supported. The server and connector independently reject credential/configuration routes, arbitrary URLs, encoded path traversal, unsupported methods and unsupported query parameters.
 
 Session updates accept only a nonempty `title` of at most 4096 UTF-8 bytes,
 without control characters. They cannot modify upstream permission or other
@@ -105,12 +112,23 @@ removes the real local session and its descendants; the browser asks for
 confirmation before dispatch. The exact routes and limits are in
 [the bridge protocol](../docs/PROTOCOL.md).
 
+Creation accepts an optional title and, for V2 only, an optional
+`location: {directory}`. Prompts accept plain text only: V2 uses `{text, id?}`;
+V1 uses text `parts` with optional `model: {providerID, modelID}`, `variant` and
+`messageID`. Message IDs must start with `msg_`. Unknown top-level or nested
+fields, permission/tool/agent overrides and file attachments are rejected.
+Stop accepts null or an empty object, with an optional V2 `resume=false` query;
+`resume=true` is not exposed. The independent policy also rejects malformed
+JSON and duplicate keys before any local HTTP request is sent.
+
 Both model catalog routes are projected into a common list of selectable model
 IDs, provider IDs, names and variant IDs. Disabled/non-chat models and legacy
 providers that are not connected are omitted. Raw provider options, API headers,
 credentials, model request bodies and pricing metadata are never forwarded by
-these catalog operations. The 4 MiB local response limit still applies. An
-invalid catalog fails with `model_catalog_invalid`; upstream catalog errors keep
+these catalog operations. The 4 MiB local response limit still applies, and the
+projected catalog is also bounded to 4 MiB to prevent repeated provider fields
+from amplifying its size. An invalid or excessive catalog fails with
+`model_catalog_invalid`; upstream catalog errors keep
 their HTTP status but use a generic body.
 
 ## Development checks

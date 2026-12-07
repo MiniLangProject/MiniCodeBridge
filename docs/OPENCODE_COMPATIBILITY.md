@@ -6,14 +6,14 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev8` with native connector `0.1.1`.
-The newer connector is required for model catalogs, model selection, renaming
-and deletion. Upgrading keeps the existing pairing and database; the wire
-protocol remains version 1. Rich activity rendering and the preceding
-appearance, language, JSON export, measurement and administrator statistics
-features require no additional connector build or routes. Version `0.1.0.dev8`
-adds no schema change; earlier additive statistics tables are created
-automatically on server startup. No manual database migration is needed.
+This document describes server `0.1.0.dev9` with native connector `0.1.2`.
+Upgrade both components for the complete mutation-schema and resource-limit
+security changes. Existing pairing and database records are retained; the wire
+protocol remains version 1. Login-throttle and mutation-audit tables are added
+automatically. Rich activity, appearance, language, JSON export, measurement and
+administrator statistics keep their existing routes and original data.
+Reverse-proxy deployments need explicit trusted proxy addresses/hosts before
+upgrading; see [deployment instructions](../installers/server/README.md).
 
 The browser probes `GET /api/info` for OpenCode 2. If the route is absent, it
 checks the legacy `GET /global/health` endpoint and uses the OpenCode 1 adapter.
@@ -42,6 +42,13 @@ and explains that delivery is unconfirmed.
 
 V2 create and prompt responses are acknowledgements. A successful response
 does not mean that OpenCode has finished working.
+
+The bridge intentionally exposes only a subset of upstream create/prompt
+options: titles/directories, text, original message IDs and the documented
+model selections. Permission changes, file/agent attachments, tool/system
+overrides and arbitrary delivery controls are rejected on both server and
+connector. Interrupt supports only optional `resume=false`. See the exact
+[mutation schemas](PROTOCOL.md#creation-prompts-and-stopping).
 
 ## Model display and selection
 
@@ -378,6 +385,11 @@ link schemes are clickable; images are shown as explicit links and are not
 fetched automatically. Syntax tokens become text nodes and spans; log content,
 paths, commands, patches and native wrapper attributes never become executable
 HTML. See [the vendored dependencies](../server/minicodebridge/static/vendor/README.md).
+
+Markdown formatting now also has a work budget for input length, lines, line
+length, syntax markers and generated HTML expansion. Inputs exceeding it remain
+complete literal text rather than creating an excessive DOM. This changes only
+presentation; original records, copying and JSON export remain intact.
 
 ### Remaining UI boundaries
 

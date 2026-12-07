@@ -7,6 +7,7 @@ the local OpenCode process may already have accepted it.
 from __future__ import annotations
 
 import json
+import math
 import queue
 import re
 import threading
@@ -22,12 +23,14 @@ MAX_EVENT = 1024 * 1024
 # Bound the in-flight window so queued RPC frames cannot starve WS Ping/Pong.
 MAX_PENDING = 1
 MAX_SUBSCRIBERS = 8
+MAX_QUEUED_EVENT_BYTES = 4 * 1024 * 1024
 
 
 class BridgeError(Exception):
-    def __init__(self, message: str, status: int = 503):
+    def __init__(self, message: str, status: int = 503, *, delivery_unknown: bool = False):
         super().__init__(message)
         self.status = status
+        self.delivery_unknown = delivery_unknown
 
 
 def _unique_json_object(pairs):
@@ -47,6 +50,96 @@ def _bounded_text(value, maximum):
     )
 
 
+def _prompt_text(value):
+    # Prompt contents are data, not HTTP headers: retain newlines and tabs.
+    return isinstance(value, str) and bool(value) and len(value.encode("utf-8")) <= MAX_REQUEST_BODY
+
+
+def _message_id(value):
+    return isinstance(value, str) and re.fullmatch(r"msg_[A-Za-z0-9_-]{1,124}", value) is not None
+
+
+def _model_reference(value, legacy=False):
+    required = {"modelID" if legacy else "id", "providerID"}
+    allowed = required if legacy else required | {"variant"}
+    return (
+        isinstance(value, dict) and required <= set(value) <= allowed
+        and all(_bounded_text(item, 1024) for item in value.values())
+    )
+
+
+def _reject_json_constant(value):
+    raise ValueError("Non-finite numbers are not valid JSON.")
+
+
+def strict_json(value):
+    """Reject ambiguous keys and non-JSON numeric extensions at trust boundaries."""
+    document = json.loads(value, object_pairs_hook=_unique_json_object, parse_constant=_reject_json_constant)
+    pending = [(document, 0)]
+    visited = 0
+    while pending:
+        item, depth = pending.pop()
+        visited += 1
+        if depth > 16 or visited > 65536:
+            raise ValueError("JSON structure exceeds the protocol limits.")
+        if isinstance(item, float) and not math.isfinite(item):
+            raise ValueError("Non-finite numbers are not valid JSON.")
+        if isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise ValueError("JSON strings must contain valid Unicode.") from exc
+        elif isinstance(item, (dict, list)):
+            if len(item) > 16384:
+                raise ValueError("JSON collection exceeds the protocol limit.")
+            if isinstance(item, dict):
+                pending.extend((key, depth + 1) for key in item)
+                pending.extend((child, depth + 1) for child in item.values())
+            else:
+                pending.extend((child, depth + 1) for child in item)
+    return document
+
+
+def _validate_mutation_body(path, document):
+    modern = path.startswith("/api/")
+    if path in {"/api/session", "/session"}:
+        allowed = {"title", "location"} if modern else {"title"}
+        if not isinstance(document, dict) or set(document) - allowed:
+            raise ValueError("Session creation only accepts title and, for OpenCode 2, location.directory.")
+        if "title" in document and not _bounded_text(document["title"], 4096):
+            raise ValueError("Invalid session title.")
+        if "location" in document:
+            location = document["location"]
+            if not isinstance(location, dict) or set(location) != {"directory"} or not _bounded_text(location["directory"], 4096):
+                raise ValueError("Session location must contain only a bounded directory.")
+    elif path.endswith(("/abort", "/interrupt")):
+        if document is not None and document != {}:
+            raise ValueError("Stopping a session accepts no options in its body.")
+    elif path.endswith("/model"):
+        if not isinstance(document, dict) or set(document) != {"model"} or not _model_reference(document["model"]):
+            raise ValueError("A model reference with id, providerID and optional variant is required.")
+    elif modern:
+        if (
+            not isinstance(document, dict) or set(document) - {"text", "id"}
+            or not _prompt_text(document.get("text"))
+            or ("id" in document and not _message_id(document["id"]))
+        ):
+            raise ValueError("Prompts require text and an optional original message ID.")
+    else:
+        if not isinstance(document, dict) or set(document) - {"parts", "model", "variant", "messageID"}:
+            raise ValueError("Legacy prompts only accept text parts, a model, variant and message ID.")
+        parts = document.get("parts")
+        if (
+            not isinstance(parts, list) or not 1 <= len(parts) <= 256
+            or any(not isinstance(part, dict) or set(part) != {"type", "text"}
+                   or part["type"] != "text" or not _prompt_text(part["text"]) for part in parts)
+            or ("model" in document and not _model_reference(document["model"], legacy=True))
+            or ("variant" in document and not _bounded_text(document["variant"], 1024))
+            or ("messageID" in document and not _message_id(document["messageID"]))
+        ):
+            raise ValueError("Invalid legacy text prompt or model reference.")
+
+
 def validate_request(value: object) -> dict:
     if not isinstance(value, dict):
         raise ValueError("A JSON request object is required.")
@@ -55,12 +148,13 @@ def validate_request(value: object) -> dict:
     method = value.get("method")
     path = value.get("path")
     body = value.get("body")
-    if method not in {"GET", "POST", "PATCH", "DELETE"}:
+    if not isinstance(method, str) or method not in {"GET", "POST", "PATCH", "DELETE"}:
         raise ValueError("This HTTP method is not allowed.")
     if not isinstance(path, str) or not 1 <= len(path) <= 8192:
         raise ValueError("A bounded relative OpenCode path is required.")
     if any(ord(c) <= 32 or ord(c) == 127 for c in path):
         raise ValueError("Raw spaces and control characters are not allowed in paths.")
+    path.encode("utf-8")
     parsed = urlsplit(path)
     if (
         parsed.scheme or parsed.netloc or parsed.fragment
@@ -95,17 +189,20 @@ def validate_request(value: object) -> dict:
         "directory", "location[directory]", "project", "cursor", "limit",
         "order", "search", "parentID", "archived", "resume",
     }
-    model_change = method == "POST" and bool(re.fullmatch(rf"/api/session/{session_id}/model", parsed.path))
     if parsed.path == "/api/model":
         allowed_query = {"location[directory]"}
     elif parsed.path == "/provider":
         allowed_query = {"directory"}
     elif method in {"PATCH", "DELETE"}:
         allowed_query = set() if parsed.path.startswith("/api/") else {"directory"}
-    elif model_change:
-        allowed_query = set()
+    elif method == "POST":
+        allowed_query = set() if parsed.path.startswith("/api/") else {"directory"}
+        if parsed.path.endswith("/interrupt"):
+            allowed_query = {"resume"}
     try:
-        pairs = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True)
+        if re.search(r"%(?![0-9A-Fa-f]{2})", parsed.query):
+            raise ValueError("Invalid percent encoding.")
+        pairs = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=12)
     except ValueError as exc:
         raise ValueError("Invalid query string.") from exc
     if len(pairs) > 12 or len({key for key, _ in pairs}) != len(pairs):
@@ -121,12 +218,14 @@ def validate_request(value: object) -> dict:
             raise ValueError("Invalid session order.")
         if key in {"archived", "resume"} and item not in {"true", "false"}:
             raise ValueError("Invalid boolean query value.")
+        if key == "resume" and method == "POST" and item != "false":
+            raise ValueError("The bridge exposes stopping, not resuming a session.")
     document = None
     if body is not None:
         if not isinstance(body, str) or len(body.encode("utf-8")) > MAX_REQUEST_BODY:
             raise ValueError("Request body must be a JSON string of at most 1 MiB.")
         try:
-            document = json.loads(body, object_pairs_hook=_unique_json_object)
+            document = strict_json(body)
         except (ValueError, RecursionError) as exc:
             raise ValueError("Request body is not valid JSON.") from exc
         if not isinstance(document, dict):
@@ -136,15 +235,8 @@ def validate_request(value: object) -> dict:
     if method == "PATCH":
         if not isinstance(document, dict) or set(document) != {"title"} or not _bounded_text(document["title"], 4096):
             raise ValueError("Session updates may only contain a nonempty title of at most 4096 UTF-8 bytes.")
-    if model_change:
-        model = document.get("model") if isinstance(document, dict) else None
-        if (
-            not isinstance(document, dict) or set(document) != {"model"}
-            or not isinstance(model, dict) or not {"id", "providerID"} <= set(model)
-            or set(model) - {"id", "providerID", "variant"}
-            or not all(_bounded_text(value, 1024) for value in model.values())
-        ):
-            raise ValueError("A model reference with id, providerID and optional variant is required.")
+    if method == "POST":
+        _validate_mutation_body(parsed.path, document)
     return {"method": method, "path": path, "body": body}
 
 
@@ -164,7 +256,7 @@ class AgentConnection:
         self.pending: dict[str, Pending] = {}
         self.closed = False
 
-    def submit(self, request: dict, timeout: float) -> dict:
+    def submit(self, request: dict, timeout: float, before_send=None) -> dict:
         request_id = uuid.uuid4().hex
         item = Pending()
         with self.lock:
@@ -175,6 +267,10 @@ class AgentConnection:
             self.pending[request_id] = item
         try:
             with self.send_lock:
+                # Authorization can change while a writer is queued. Admit at
+                # the final dispatch boundary, not only when choosing a link.
+                if before_send is not None:
+                    before_send()
                 with self.lock:
                     if self.closed:
                         raise BridgeError("Device disconnected before delivery.")
@@ -185,7 +281,7 @@ class AgentConnection:
             if isinstance(exc, BridgeError):
                 raise
             self.close("Device connection failed; delivery may be unknown.")
-            raise BridgeError("Device connection failed; delivery may be unknown.") from exc
+            raise BridgeError("Device connection failed; delivery may be unknown.", delivery_unknown=True) from exc
         completed = item.ready.wait(timeout)
         with self.lock:
             self.pending.pop(request_id, None)
@@ -193,9 +289,10 @@ class AgentConnection:
             raise BridgeError(
                 "Device response timed out. Delivery is unknown; inspect the chat before retrying.",
                 504,
+                delivery_unknown=True,
             )
         if item.error:
-            raise BridgeError(item.error)
+            raise BridgeError(item.error, delivery_unknown=True)
         return item.response
 
     def resolve(self, message: dict) -> None:
@@ -226,6 +323,28 @@ class AgentConnection:
             self.socket.close(reason=1008, message=reason[:100])
         except Exception:
             pass
+
+
+class EventQueue(queue.Queue):
+    """Bound both item count and serialized event bytes for slow consumers."""
+
+    def __init__(self):
+        super().__init__(maxsize=32)
+        self.payload_bytes = 0
+
+    def offer(self, kind, payload, size):
+        with self.not_full:
+            if self._qsize() >= self.maxsize or self.payload_bytes + size > MAX_QUEUED_EVENT_BYTES:
+                raise queue.Full
+            self._put((kind, payload, size))
+            self.payload_bytes += size
+            self.unfinished_tasks += 1
+            self.not_empty.notify()
+
+    def _get(self):
+        kind, payload, size = super()._get()
+        self.payload_bytes -= size
+        return kind, payload
 
 
 class Bridge:
@@ -274,14 +393,22 @@ class Bridge:
             connection = self.connections.get(device_id)
             if connection is None or connection.closed:
                 raise BridgeError("Device is offline.")
-        return connection.submit(request, timeout)
+
+        def admit():
+            with self.lock:
+                if self.connections.get(device_id) is not connection or connection.closed:
+                    raise BridgeError("Device connection changed before delivery.")
+                if not authorize():
+                    raise BridgeError("Device authorization was revoked.", 403)
+
+        return connection.submit(request, timeout, before_send=admit)
 
     def subscribe(self, device_id: str) -> queue.Queue:
         with self.lock:
             channels = self.subscribers.setdefault(device_id, [])
             if len(channels) >= MAX_SUBSCRIBERS:
                 raise BridgeError("Too many live views for this device.", 429)
-            channel = queue.Queue(maxsize=32)
+            channel = EventQueue()
             channels.append(channel)
             return channel
 
@@ -294,14 +421,15 @@ class Bridge:
                 self.subscribers.pop(device_id, None)
 
     def publish(self, device_id: str, kind: str, payload: object) -> None:
+        size = len(json.dumps(payload, separators=(",", ":")).encode("utf-8")) + len(kind)
         with self.lock:
             for channel in self.subscribers.get(device_id, []):
                 try:
-                    channel.put_nowait((kind, payload))
+                    channel.offer(kind, payload, size)
                 except queue.Full:
                     while True:
                         try:
                             channel.get_nowait()
                         except queue.Empty:
                             break
-                    channel.put_nowait(("resync", {"reason": "subscriber_overflow"}))
+                    channel.offer("resync", {"reason": "subscriber_overflow"}, 64)

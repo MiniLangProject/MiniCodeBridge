@@ -42,6 +42,16 @@ An outbound TLS connection is sufficient; no incoming port is opened on the
 user's computer. The connector only connects to its configured local OpenCode
 endpoint. It validates relayed operations independently of the server.
 
+Both endpoints enforce minimal mutation-body schemas as well as route/query
+allowlists. A remote create or prompt cannot carry local permission changes,
+file attachments, system/tool overrides or additional runtime configuration.
+The model, title and text operations exposed by the UI remain supported.
+
+Login throttling persists across restarts and covers both account and source IP.
+Administrator writes recheck the acting session and role inside the write
+transaction. Forwarded headers are processed only from configured proxy
+addresses, with explicit hostname restrictions in supplied deployments.
+
 TLS authenticates the server and encrypts the two transport legs. The Flask
 server can see the data it relays. This design does not claim end-to-end
 encryption that conceals content from the server operator.
@@ -67,6 +77,20 @@ uses bounded synchronous local HTTP requests; the single-request window ensures
 it can handle WebSocket Ping/Pong between them. Browser requests are serialized,
 and simultaneous requests from another browser may receive a retryable busy
 response. Mutations are never retried automatically.
+
+Separate global/per-user budgets bound live streams and outstanding HTTP relay
+waits in the supported 32-thread worker. The default 16 stream plus eight RPC
+slots leave eight threads for ordinary HTTP. Password work has a separate
+four-operation concurrency ceiling. SSE queues also have a byte budget.
+JSON and login/logout form reads share the request budget, so a slow request
+body cannot bypass admission by blocking before a relay slot is acquired.
+
+Dispatch admission rechecks current device/session authorization after any
+writer wait. The recorded boundary is admission to an in-flight operation:
+subsequent revocation cannot retroactively cancel bytes or work already
+accepted. Content-free mutation intents are persisted before dispatch with an
+initial unknown outcome, then updated on completion. Audit failure after an
+upstream result never induces replay.
 
 ## Events and resynchronization
 
