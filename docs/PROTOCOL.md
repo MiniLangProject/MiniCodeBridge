@@ -1,7 +1,7 @@
 # Bridge protocol v1
 
 This document defines the connector wire contract used by server
-`0.1.0.dev12` and native connector `0.1.4`. All internet-facing
+`0.1.0.dev13` and native connector `0.1.5`. All internet-facing
 requests use HTTPS and WSS with certificate and hostname verification. Explicit
 loopback HTTP is allowed only for development.
 
@@ -339,6 +339,16 @@ counts and volume capacity. Individual session IDs, session names, prompts and
 message contents are excluded. Aggregate series identifiers are hashed and
 labels are bounded. SQLite capture failure affects monitoring freshness and
 coverage, without replaying or failing an already accepted chat mutation.
+
+Server 0.1.0.dev13 additionally exposes `agent_observed` in history and computer
+summaries: the number of validated agent rows, or null when collection is
+unavailable. This is a lower bound when `agent_total` is null, not an inferred
+global total. Older history without this additive field uses the sum of its
+validated project counts as the observed lower bound. Computer summaries also
+include `agent_projects` (the same bounded project/state aggregates as history)
+and the sample's fixed diagnostic `errors`. They contain no session IDs,
+session titles or full project paths. The original telemetry schema stays 1;
+no database migration or extra connector command is required.
 
 ## Event envelope
 

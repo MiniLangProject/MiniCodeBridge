@@ -68,6 +68,76 @@ test("device summaries treat offline data as stale even if its embedded summary 
   } finally { f.close(); }
 });
 
+test("scoped agent observations stay useful as lower bounds with compact project/state details", () => {
+  const f = fixture();
+  try {
+    const projects = [
+      { id: "one", label: '<img src=x onerror="bad()">', total: 2, busy: 1, retry: 1, running: 0, partial: true },
+      { id: "two", label: "Other project", total: 1, busy: 0, retry: 0, running: 1, partial: true },
+    ];
+    const metrics = { supported: true, online: true, stale: false, received_at: NOW, cpu_percent: 37,
+      memory_available_bytes: 12 * 1024 ** 3, agents_available: true, agents_complete: false,
+      agent_total: null, agent_observed: 3, agent_projects: projects, errors: ["v1_scope_incomplete"] };
+    const before = structuredClone(metrics);
+    const root = renderMonitoringSummary(device("computer_a", { monitoring: metrics }), { document: f.document });
+    assert.deepEqual([...root.querySelectorAll(".monitor-summary-metrics dd")].map(value => value.textContent), ["37 %", "12 GiB", "≥ 3"]);
+    assert.equal(root.querySelector("details").open, false);
+    assert.equal(root.querySelectorAll(".monitor-agent-projects > li").length, 2);
+    assert.match(root.textContent, /Working: 1/); assert.match(root.textContent, /Retrying: 1/); assert.match(root.textContent, /Running: 1/);
+    assert.match(root.textContent, /cannot provide a complete computer-wide agent total/);
+    assert.match(root.textContent, /observed minimums/);
+    assert.equal(root.querySelectorAll("img,script").length, 0);
+    assert.equal(root.querySelector(".monitor-agent-project-heading strong").textContent, projects[0].label);
+    assert.deepEqual(metrics, before, "displaying a lower bound never changes the unknown source total");
+    const known = renderMonitoringSummary(device("computer_a", { monitoring: { ...metrics, agent_total: 7 } }), { document: f.document });
+    assert.equal(known.querySelector(".monitor-summary-metrics div:last-child dd").textContent, "7");
+    const empty = renderMonitoringSummary(device("computer_a", { monitoring: { ...metrics, agent_observed: 0, agent_projects: [] } }), { document: f.document });
+    assert.equal(empty.querySelector(".monitor-summary-metrics div:last-child dd").textContent, "≥ 0");
+    assert.match(empty.textContent, /No active agents were observed in the checked projects/);
+    f.document.body.append(root);
+    setLanguage("de", { document: f.document, persist: false });
+    assert.equal(root.querySelector("summary").textContent, "Aktive Agenten nach Projekt");
+    assert.match(root.textContent, /Arbeitet: 1/); assert.match(root.textContent, /Erneuter Versuch: 1/);
+    assert.match(root.textContent, /beobachtete Mindestwerte/);
+    assert.equal(root.querySelector(".monitor-agent-project-heading strong").textContent, projects[0].label);
+  } finally { f.close(); }
+});
+
+test("agent collection diagnostics distinguish unsupported, unreachable and invalid responses without exposing raw errors", () => {
+  const f = fixture();
+  try {
+    const messages = new Set();
+    for (const code of ["opencode_unsupported", "opencode_unavailable", "agents_invalid"]) {
+      const root = renderMonitoringSummary(device("computer_a", { monitoring: { supported: true, online: true, stale: false, received_at: NOW,
+        cpu_percent: 37, memory_available_bytes: 12 * 1024 ** 3, agents_available: false, agents_complete: false,
+        agent_total: null, agent_observed: null, agent_projects: [], errors: [code, "private upstream credential"] } }), { document: f.document });
+      assert.equal(root.querySelector(".monitor-summary-metrics div:last-child dd").textContent, "Unavailable");
+      assert.doesNotMatch(root.textContent, /private upstream credential/);
+      assert.equal(root.querySelector("details"), null);
+      if (code === "opencode_unsupported") assert.match(root.textContent, /API could not be recognized\. Update the connector and check the local OpenCode address/);
+      messages.add(root.querySelector(".monitor-agent-diagnostic").textContent);
+    }
+    assert.equal(messages.size, 3);
+  } finally { f.close(); }
+});
+
+test("history retains scoped lower bounds, legacy project counts and unknown samples without inventing exact zero", async () => {
+  const partial = { agent_total: null, agents_complete: false, project_counts: [{ id: "hash_project", label: "project", total: 2, busy: 1, retry: 1, running: 0, partial: true }] };
+  const legacy = point(NOW - 600, partial);
+  assert.equal(monitoringAgentValue(legacy), 2);
+  const values = [legacy, point(NOW - 300, { ...partial, agent_observed: 0, project_counts: [] }),
+    point(NOW, { ...partial, agents_available: false, agent_observed: null, project_counts: [] })];
+  const f = fixture(async url => reply(url, { history: values }));
+  try {
+    f.view.setDevices([device()]); await f.view.setActive("statistics");
+    assert.equal(f.$("monitoring-agents-chart").querySelectorAll("circle").length, 2);
+    assert.deepEqual([...f.$("monitoring-agents-chart").querySelectorAll("circle title")].map(value => value.textContent.split(" · ").at(-1)), ["≥ 2", "≥ 0"]);
+    assert.deepEqual([...f.$("monitoring-history-rows").children].map(row => row.children[3].textContent), ["Unavailable", "≥ 0", "≥ 2"]);
+    assert.equal(values[0].agent_total, null);
+    assert.throws(() => monitoringReport(reply("/api/devices/computer_a/monitoring?hours=24", { history: [point(NOW, { agent_observed: 2 })] }), "computer_a", 24), /unsupported monitoring/);
+  } finally { f.close(); }
+});
+
 test("computer overview uses card summaries without a detail panel, selector or detail request", async () => {
   const f = fixture();
   try {

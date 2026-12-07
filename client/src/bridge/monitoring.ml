@@ -187,6 +187,23 @@ function projects(state, document)
   return true
 end function
 
+function modernInfo(document)
+  if not (document is json.Object) then return false end if
+  // Retain the earlier connector's id-based recognition. OpenCode 2's current
+  // ServerInfo contract instead identifies the process with version/pid and
+  // includes urls and paths.tmp; it does not require an id field.
+  if typeof(json.get(document, "id")) == "string" then return true end if
+  if typeof(json.get(document, "version")) != "string" then return false end if
+  pid = json.get(document, "pid")
+  if typeof(pid) != "int" or pid < 0 then return false end if
+  urls = json.get(document, "urls")
+  if typeof(urls) != "array" then return false end if
+  for each url in urls
+    if typeof(url) != "string" then return false end if
+  end for
+  return typeof(json.get(json.get(document, "paths"), "tmp")) == "string"
+end function
+
 // Ordinary successful metadata reads warm the bounded cache. History/message,
 // model and arbitrary response bodies are never parsed by this observer.
 function observe(state, method, target, response)
@@ -200,7 +217,7 @@ function observe(state, method, target, response)
   if not info and not project and not sessions and not detail then return end if
   document = try(json.parse(response.body, 4096, true))
   if typeof(document) == "error" then return end if
-  if path == "/api/info" and typeof(json.get(document, "id")) == "string" then state.version = 2; return end if
+  if path == "/api/info" and modernInfo(document) then state.version = 2; return end if
   if path == "/global/health" and json.get(document, "healthy") == true then state.version = 1; return end if
   if project then projects(state, document); return end if
   if sessions then
@@ -243,12 +260,17 @@ function version(state, cycle, endpoint, auth)
   if typeof(response) == "error" then issue(cycle, "opencode_unavailable"); return 0 end if
   if response.status == 200 then
     data = document(response)
-    if typeof(json.get(data, "id")) == "string" then state.version = 2; return 2 end if
-    issue(cycle, "opencode_unsupported"); return 0
+    if modernInfo(data) then state.version = 2; return 2 end if
+  else if response.status != 404 then
+    issue(cycle, "opencode_unavailable"); return 0
   end if
-  // Only an absent V2 route selects V1; auth/transport failures never do.
-  if response.status != 404 then issue(cycle, "opencode_unavailable"); return 0 end if
+  // V1 may serve its HTML app with HTTP 200 for an unknown /api/info path.
+  // A missing route or unrecognized successful body still needs a positive
+  // legacy health response. Auth, transport and server failures never select
+  // another adapter, and both probes share the existing request/time budget.
   response = try(request(cycle, endpoint, auth, "/global/health"))
+  if typeof(response) == "error" then issue(cycle, "opencode_unavailable"); return 0 end if
+  if response.status != 200 and response.status != 404 then issue(cycle, "opencode_unavailable"); return 0 end if
   data = document(response)
   if json.get(data, "healthy") == true then state.version = 1; return 1 end if
   issue(cycle, "opencode_unsupported"); return 0

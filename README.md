@@ -12,8 +12,8 @@ by the OpenCode team.
 
 ## Development status
 
-The current server development version is `0.1.0.dev12`, with native connector
-`0.1.4`. It includes account management, self-service password changes, device
+The current server development version is `0.1.0.dev13`, with native connector
+`0.1.5`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
 groups conversation activity, displays and selects models, and can rename or
@@ -233,6 +233,13 @@ only. Removed computers disappear from the cards and computer selectors,
 including registrations removed before this update; their old tokens remain
 revoked. Valid offline computers stay in the inventory.
 
+Expand **Active agents by project** inside a computer card to see observed
+project and execution-state counts. A known global count is shown exactly;
+`≥ N` identifies a measured lower bound when OpenCode only exposes part of
+the computer's activity. The same distinction applies to history, including
+previously recorded samples. Collection failures have a specific explanation
+instead of being confused with partial but valid observations.
+
 The computer section of **Statistics** charts CPU, RAM, project/state counts
 and active-volume free space for the last hour, 24 hours or seven days. It
 follows the existing server statistics and uses the same centered width with
@@ -245,7 +252,7 @@ the connector to `0.1.4` to enable collection. See
 
 ### Upgrade an existing installation
 
-Update **the server to `0.1.0.dev12` and the connector to `0.1.4`** for
+Update **the server to `0.1.0.dev13` and the connector to `0.1.5`** for
 computer monitoring and automation controls, alongside the earlier security
 corrections and workstation integration. Stop the old `connect` process before replacing its
 executable, then reconnect with the same saved configuration and OpenCode
@@ -256,6 +263,11 @@ remains 1. The additive monitoring tables are created automatically.
 The compact computer/statistics layout and removal of revoked registrations
 from normal lists need only this server update. They do not require re-pairing,
 another connector upgrade or a data migration.
+
+The agent-overview correction requires connector **0.1.5** together with server
+**0.1.0.dev13**: the connector recognizes current OpenCode 2 server information
+and OpenCode 1 HTML fallbacks, while the portal retains partial observations
+and project/state counts. Keep the existing saved configuration and pairing.
 
 The main-conversation list and its activity indicators need only the server
 update; an existing `0.1.3` connector remains compatible. Computer monitoring

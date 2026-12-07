@@ -4,7 +4,7 @@ This component is written in MiniLang and targets **Windows x64** and **Linux x6
 
 ## Current functionality
 
-Current native connector version: **`0.1.4`**, wire protocol **1**.
+Current native connector version: **`0.1.5`**, wire protocol **1**.
 
 - Register with a short-lived portal pairing code over HTTPS.
 - Keep an authenticated, outbound WSS connection to the portal.
@@ -111,7 +111,8 @@ separate acceptance step from the Linux-hosted cross-compilation checks.
 
 ### Repairing a revoked pairing and empty-field errors
 
-A revoked portal entry remains visible and cannot connect again. A fresh
+A revoked device credential cannot connect again. Current portals hide the
+removed registration from the ordinary computer list. A fresh
 one-use code creates a new device identity; the new device may use the same
 name. The old entry does not prevent registration and does not need to be
 removed from the database.
@@ -161,9 +162,10 @@ on the user's behalf.
 
 ## Upgrade to the desktop/service connector
 
-Connector **0.1.4** keeps the existing protocol 1 and saved configuration.
-Use server **0.1.0.dev11** for monitoring and automation controls. Older servers
-remain usable; they do not send the optional monitoring command.
+Connector **0.1.5** keeps the existing protocol 1 and saved configuration.
+Use server **0.1.0.dev13** for the corrected agent overview and automation
+controls. Servers predating monitoring remain usable; they do not send the
+optional monitoring command.
 Stop the old connector, replace the binaries, and use the same OS account and
 configuration. On Windows start `minicodebridge.exe`; on Linux install the user
 service or continue using the CLI. Existing 0.1.0–0.1.2 configurations load
@@ -187,6 +189,16 @@ so incomplete discovery is explicitly marked and never presented as a known
 zero. Metadata lookup and local HTTP work are bounded; incomplete samples
 keep their coverage warning. No prompts, message contents or credentials are
 collected for monitoring.
+
+Connector 0.1.5 fixes API detection for the current OpenCode 2 `ServerInfo`
+response (which has no required `id`) and OpenCode 1 installations that return
+their HTML application with HTTP 200 for an unknown `/api/info` route. The
+legacy adapter is selected only after a successful `/global/health` check;
+authentication, transport and server failures do not select another adapter.
+Server 0.1.0.dev13 displays observed counts as lower bounds when the global
+total is unknown, and offers compact project/state details in each computer
+card. Update both components for these corrections; the saved pairing remains
+valid and no new pairing code is required.
 
 The server keeps the latest sample and up to seven days of numeric history.
 History stores project/state counts and volume measurements without per-agent

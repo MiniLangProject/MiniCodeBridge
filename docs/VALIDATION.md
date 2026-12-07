@@ -4,6 +4,60 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Agent discovery and partial computer overview — 2026-12-08
+
+Server **0.1.0.dev13** and connector **0.1.5** correct two reproduced discovery
+failures and the loss of valid partial observations in the computer cards.
+Current OpenCode 2 server information has no required `id`; OpenCode 1 may
+serve HTML with status 200 for an absent `/api/info` route. Both cases produced
+`opencode_unsupported` and unavailable agent data with the original 0.1.4
+Linux binary, despite valid host memory readings. A baseline run of three
+regressions had two expected failures; the authentication/server-error guard
+already passed.
+
+The corrected collector recognizes the current ServerInfo shape and positively
+checks legacy health when needed. It retains existing HTTP/time limits and does
+not fall back after 401/403/500 or transport errors. V1 observations remain a
+partial lower bound: their exact global total stays null, including after an
+active-to-empty directory snapshot. Server cards and history retain the
+observed count, bounded project/state aggregates and fixed diagnostics without
+adding session IDs/titles to the summaries or changing telemetry schema 1.
+
+Executed checks for this correction:
+
+- **235 JavaScript/DOM tests passed**, including partial and empty observed
+  scopes, German labels, fixed diagnostics, history lower bounds and legacy
+  samples, and preservation of disclosure state, keyboard focus and list
+  scroll position across reordered device refreshes without extra requests.
+  Both changed production JavaScript modules also passed syntax checks.
+- **67 backend monitoring tests passed**, including partial counts reaching
+  owner cards/history, scoped project states, unavailable versus zero, summary
+  privacy, existing access controls and storage bounds.
+- **22 native integration/worker tests and 29 subtests passed** on the freshly
+  built Linux 0.1.5 connector. They include all ten monitoring cases, both new
+  successful discovery paths, no-fallback error guards, desktop worker behavior,
+  TLS/relay monitoring, configuration and revoked-device re-pairing.
+- Native protocol tests, **55 desktop protocol checks**, and the monitoring
+  protocol/actual-host-metric checks were freshly compiled and executed.
+- Windows x64 console and tray executables were cross-compiled with
+  MiniLang 1.3.20; the package version and HTTP/WebSocket client identifiers
+  are 0.1.5. Windows GUI, DPAPI, Schannel and installer execution was not
+  performed in this environment.
+- The Windows ZIP passed all CRC and nine payload-manifest hash checks.
+  Both binaries match the build manifest and use AMD64 PE32+ with the expected
+  GUI (2) and console (3) subsystems. Source setup scripts and documentation
+  match the package; the SHA-256 sidecar matches the ZIP.
+- All **51 wheel package files** match frozen source: ten Python files, four
+  templates and 37 static resources. Every static response from the extracted
+  wheel matched its packaged bytes. Isolated health/version, login, English
+  and German rendering, partial owner overview/history (unknown exact total,
+  observed count and partial project states), owner isolation and non-admin
+  statistics denial passed against the packaged server.
+
+These are controlled local fixtures and Linux execution, not a claim that the
+user's live OpenCode installation or Windows desktop was accessed. Full visual
+browser acceptance remains unexecuted in this environment.
+
 ## Compact computer views and directory cleanup — 2026-12-07
 
 Server/package **0.1.0.dev12** presents current resource summaries inside the

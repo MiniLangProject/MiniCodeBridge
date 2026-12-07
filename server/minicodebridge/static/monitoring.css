@@ -16,6 +16,16 @@
 .monitor-summary-metrics dt { font-size: .64rem; color: var(--muted); }
 .monitor-summary-metrics dd { margin: 5px 0 0; font-size: .86rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .monitor-freshness { color: var(--muted); font-size: .67rem; margin-top: 9px; }
+.monitor-agent-details { margin-top: 9px; border-top: 1px solid var(--line-soft); padding-top: 9px; min-width: 0; }
+.monitor-agent-details > summary { cursor: pointer; color: var(--muted); font-size: .72rem; overflow-wrap: anywhere; }
+.monitor-agent-details > summary:focus-visible, .monitor-agent-projects:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.monitor-agent-projects { list-style: none; margin: 8px 0 0; padding: 0; max-height: 14rem; overflow: auto; }
+.monitor-agent-projects > li { padding: 7px 0; border-top: 1px solid var(--line-soft); }
+.monitor-agent-project-heading { display: flex; justify-content: space-between; gap: 8px; font-size: .73rem; }
+.monitor-agent-project-heading strong { min-width: 0; overflow-wrap: anywhere; }
+.monitor-agent-project-heading > span { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.monitor-agent-project-states { display: flex; flex-wrap: wrap; gap: 3px 9px; margin-top: 4px; color: var(--muted); font-size: .65rem; font-variant-numeric: tabular-nums; }
+.monitor-agent-project-states > span { overflow-wrap: anywhere; }
 .monitor-stale .monitor-summary-metrics dd, .monitor-stale .monitor-metric-card dd { color: var(--muted); }
 .monitor-metric-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 22px 0; }
 .monitor-metric-card { padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }

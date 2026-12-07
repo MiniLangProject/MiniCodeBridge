@@ -25,9 +25,10 @@ def local_opencode(answer):
         def do_GET(self):
             observed.append((self.path, self.headers.get("Authorization")))
             status, document = answer(self.path)
-            payload = json.dumps(document, ensure_ascii=False).encode()
+            payload = document if isinstance(document, bytes) else json.dumps(document, ensure_ascii=False).encode()
             try:
                 self.send_response(status)
+                self.send_header("Content-Type", "text/html; charset=utf-8" if isinstance(document, bytes) else "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
@@ -119,6 +120,104 @@ class NativeMonitoring(unittest.TestCase):
                 self.run_peer(exchange, opencode_port=port)
                 self.assertTrue(all(auth and auth.startswith("Basic ") for _path, auth in observed))
 
+    def test_v2_server_info_without_id_detects_active_map(self):
+        with tempfile.TemporaryDirectory(prefix="mcb current API ") as directory:
+            def answer(target):
+                path = urlsplit(target).path
+                if path == "/api/info":
+                    # Current OpenCode ServerInfo has no required `id` field.
+                    return 200, {"version": "2.4.1", "pid": 123,
+                                 "urls": [f"http://127.0.0.1:{port}"], "paths": {"tmp": directory}}
+                if path == "/api/session/active":
+                    return 200, {"data": {"ses_current": {"type": "running"}}}
+                if path == "/api/session/ses_current":
+                    return 200, {"data": {"id": "ses_current", "projectID": "prj_current",
+                                          "title": "Current agent", "location": {"directory": directory}}}
+                return 404, {}
+
+            with local_opencode(answer) as (port, observed):
+                def exchange(peer):
+                    sample = self.monitor(peer)
+                    self.assert_host(sample)
+                    self.assertTrue(sample["agents_available"], sample)
+                    self.assertTrue(sample["agents_complete"])
+                    self.assertEqual(sample["agent_total"], 1)
+                    self.assertEqual([(row["id"], row["state"], row["project_id"]) for row in sample["agents"]],
+                                     [("ses_current", "running", "prj_current")])
+                    self.assertNotIn("opencode_unsupported", sample["errors"])
+
+                self.run_peer(exchange, opencode_port=port)
+                self.assertEqual([path for path, _auth in observed],
+                                 ["/api/info", "/api/session/active", "/api/session/ses_current"])
+
+    def test_v1_spa_html_probe_falls_back_to_available_scoped_agents(self):
+        active = True
+        with tempfile.TemporaryDirectory(prefix="mcb legacy SPA ") as directory:
+            def answer(target):
+                parsed = urlsplit(target)
+                if parsed.path == "/api/info":
+                    return 200, b'<!doctype html><html><body><div id="root"></div>PRIVATE-SPA-document</body></html>'
+                if parsed.path == "/global/health":
+                    return 200, {"healthy": True, "version": "1.fixture"}
+                if parsed.path == "/project":
+                    return 200, [{"id": "prj_legacy", "worktree": directory, "sandboxes": []}]
+                if parsed.path == "/session/status":
+                    return 200, {"ses_legacy": {"type": "busy"}, "ses_idle": {"type": "idle"}} if active else {}
+                if parsed.path == "/session/ses_legacy":
+                    return 200, {"id": "ses_legacy", "projectID": "prj_legacy", "directory": directory,
+                                 "title": "Legacy agent"}
+                return 404, {}
+
+            with local_opencode(answer) as (port, observed):
+                def exchange(peer):
+                    nonlocal active
+                    sample = self.monitor(peer)
+                    self.assert_host(sample)
+                    self.assertTrue(sample["agents_available"], sample)
+                    self.assertFalse(sample["agents_complete"])
+                    self.assertIsNone(sample["agent_total"], "A scoped V1 count is not a complete host total")
+                    self.assertEqual([(row["id"], row["state"], row["project_id"]) for row in sample["agents"]],
+                                     [("ses_legacy", "busy", "prj_legacy")])
+                    self.assertIn("v1_scope_incomplete", sample["errors"])
+                    self.assertNotIn("opencode_unsupported", sample["errors"])
+                    self.assertNotIn("PRIVATE", json.dumps(sample))
+                    active = False
+                    time.sleep(1.05)
+                    empty = self.monitor(peer, "monitor_2")
+                    self.assertTrue(empty["agents_available"])
+                    self.assertFalse(empty["agents_complete"])
+                    self.assertIsNone(empty["agent_total"], "Zero observed V1 agents does not prove a global zero")
+                    self.assertEqual((empty["agents"], empty["volumes"]), ([], []))
+                    self.assertIn("v1_scope_incomplete", empty["errors"])
+
+                self.run_peer(exchange, opencode_port=port)
+                self.assertEqual([urlsplit(path).path for path, _auth in observed],
+                                 ["/api/info", "/global/health", "/project", "/session/status", "/session/ses_legacy", "/session/status"])
+                status_target = next(path for path, _auth in observed if urlsplit(path).path == "/session/status")
+                self.assertEqual(parse_qs(urlsplit(status_target).query), {"directory": [directory]})
+
+    def test_version_probe_authentication_and_server_failures_do_not_select_v1(self):
+        for status in (401, 403, 500):
+            with self.subTest(status=status):
+                def answer(target):
+                    if urlsplit(target).path == "/api/info":
+                        return status, b"<!doctype html><html>PRIVATE-failure-body</html>"
+                    return 200, {"healthy": True, "version": "1.fixture"}
+
+                with local_opencode(answer) as (port, observed):
+                    def exchange(peer):
+                        sample = self.monitor(peer)
+                        self.assert_host(sample)
+                        self.assertFalse(sample["agents_available"])
+                        self.assertFalse(sample["agents_complete"])
+                        self.assertIsNone(sample["agent_total"])
+                        self.assertEqual(sample["agents"], [])
+                        self.assertIn("opencode_unavailable", sample["errors"])
+                        self.assertNotIn("PRIVATE", json.dumps(sample))
+
+                    self.run_peer(exchange, opencode_port=port)
+                    self.assertEqual([path for path, _auth in observed], ["/api/info"])
+
     def test_v1_samples_project_and_worktree_without_claiming_global_total(self):
         with tempfile.TemporaryDirectory(prefix="mcb legacy ") as temporary:
             root = str(Path(temporary) / "root")
@@ -147,10 +246,13 @@ class NativeMonitoring(unittest.TestCase):
                 def exchange(peer):
                     first = self.monitor(peer)
                     self.assert_host(first)
+                    self.assertTrue(first["agents_available"])
                     self.assertIsNone(first["agent_total"])
                     self.assertFalse(first["agents_complete"])
                     time.sleep(1.05)
                     second = self.monitor(peer, "monitor_2")
+                    self.assertTrue(second["agents_available"])
+                    self.assertFalse(second["agents_complete"])
                     self.assertIsNone(second["agent_total"])
                     self.assertIn("v1_scope_incomplete", second["errors"])
                     self.assertEqual({(row["id"], row["state"], row["directory"]) for row in second["agents"]},

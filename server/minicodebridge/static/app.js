@@ -429,6 +429,14 @@ function renderDevices() {
   select.value = devices.some(device => device.id === state.device?.id) ? state.device.id : "";
   updateDeviceStatus();
   const grid = $("devices-grid");
+  const disclosures = new Map([...grid.querySelectorAll(".device-card")].map(card => [card.dataset.deviceId, {
+    open: Boolean(card.querySelector(".monitor-agent-details")?.open),
+    scroll: card.querySelector(".monitor-agent-projects")?.scrollTop || 0,
+  }]));
+  const focused = document.activeElement;
+  const focusedDevice = focused?.closest(".device-card")?.dataset.deviceId;
+  const focusedPart = focused?.matches(".monitor-agent-details > summary") ? ".monitor-agent-details > summary"
+    : focused?.matches(".monitor-agent-projects") ? ".monitor-agent-projects" : null;
   grid.replaceChildren();
   if (!devices.length) {
     const card = node("div", "device-empty");
@@ -473,7 +481,14 @@ function renderDevices() {
     actions.append(revoke);
     card.append(heading, details, renderMonitoringSummary(device, { document }), actions);
     grid.append(card);
+    const saved = disclosures.get(device.id), disclosure = card.querySelector(".monitor-agent-details");
+    if (saved && disclosure) {
+      disclosure.open = saved.open;
+      const projects = disclosure.querySelector(".monitor-agent-projects");
+      if (projects) projects.scrollTop = saved.scroll;
+    }
   }
+  if (focusedDevice && focusedPart) [...grid.children].find(card => card.dataset.deviceId === focusedDevice)?.querySelector(focusedPart)?.focus({ preventScroll: true });
 }
 
 async function refreshDevices() {

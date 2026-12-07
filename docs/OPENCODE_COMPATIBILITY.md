@@ -6,7 +6,7 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev12` with native connector `0.1.4`.
+This document describes server `0.1.0.dev13` with native connector `0.1.5`.
 Upgrade both components for the complete mutation-schema and resource-limit
 security changes. Existing pairing and database records are retained; the wire
 protocol remains version 1. Login-throttle and mutation-audit tables are added
@@ -129,6 +129,22 @@ OpenCode 1 exposes per-directory status. Discovery cannot prove that no
 external worktree is active; incomplete scope is marked and its total remains
 unknown when enumeration is not complete. Every sample identifies coverage
 and partial results. Source credentials and transcript text remain local.
+
+Connector 0.1.5 recognizes the actual OpenCode 2 `ServerInfo` fields
+`version`, `pid`, `urls` and `paths.tmp`, while retaining earlier id-bearing
+responses. OpenCode 1 can return its HTML UI with status 200 for an unknown
+`/api/info` path. An unrecognized successful response therefore triggers a
+bounded `/global/health` check; only a positive health response selects V1.
+401/403, transport errors and server errors do not trigger this fallback.
+References checked on 2026-12-08: [OpenCode API](https://opencode.ai/docs/build/api),
+[V2 ServerInfo](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/protocol/src/groups/server.ts)
+and [V1 UI fallback](https://github.com/anomalyco/opencode/blob/v1/packages/opencode/src/server/shared/ui.ts).
+
+The portal shows incomplete observations as `≥ N`, including in historical
+series, without replacing an unknown exact total. Expand the compact project
+disclosure in a computer card for state counts. Collection failures retain
+their fixed diagnostic explanation. Old V1 samples with project counts remain
+usable without rewriting the retained history.
 
 The server requests samples about every 15 seconds even without an open
 browser. Latest values older than 45 seconds, offline values and collection

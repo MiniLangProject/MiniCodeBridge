@@ -5,13 +5,14 @@ const STATES = { busy: "Working", retry: "Retrying", running: "Running" };
 const ERRORS = {
   cpu_warming_up: "CPU measurement is warming up.", cpu_unavailable: "Host CPU usage is unavailable.",
   cpu_scope_unsupported: "Host CPU measurement is not supported in this environment.", memory_unavailable: "Available RAM could not be measured.",
-  opencode_unavailable: "OpenCode could not be reached for agent status.", opencode_unsupported: "This OpenCode version cannot provide monitoring data.",
+  opencode_unavailable: "OpenCode could not be reached for agent status.", opencode_unsupported: "The OpenCode API could not be recognized. Update the connector and check the local OpenCode address.",
   agents_invalid: "OpenCode returned an unsupported agent status response.", agents_partial: "Some agent details are unavailable.",
   agents_limit: "The active-agent list reached its display limit.", metadata_unavailable: "Some agent project information is unavailable.",
   v1_scope_incomplete: "OpenCode 1 cannot provide a complete computer-wide agent total.", volumes_unavailable: "Some active-agent volumes could not be measured.",
   volumes_limit: "The volume list reached its display limit.", volume_scope_unsupported: "Volume measurement is not supported in this environment.",
   monitor_rate_limited: "Monitoring is temporarily rate limited.",
 };
+const AGENT_ERRORS = ["opencode_unavailable", "opencode_unsupported", "agents_invalid", "v1_scope_incomplete", "agents_partial", "agents_limit", "metadata_unavailable", "monitor_rate_limited"];
 const record = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const optionalCount = value => value === null || count(value);
@@ -39,6 +40,10 @@ function measures(value) {
   requireShape(value.memory_total_bytes === null || value.memory_available_bytes === null || value.memory_available_bytes <= value.memory_total_bytes);
   requireShape(bool(value.agents_available) && bool(value.agents_complete));
   requireShape(value.agents_available || (value.agent_total === null && !value.agents_complete));
+  // Persisted history from older servers has no observed-count field.
+  requireShape(value.agent_observed === undefined || optionalCount(value.agent_observed));
+  requireShape(value.agents_available || value.agent_observed == null);
+  requireShape(!count(value.agent_observed) || value.agent_total === null || value.agent_observed <= value.agent_total);
 }
 function volumes(values, historical = false) {
   requireShape(Array.isArray(values) && values.length <= 8);
@@ -95,9 +100,36 @@ export function monitoringProjectValue(point, projectID, state = "") {
 }
 export const monitoringVolumeValue = (point, id) => point.volumes.find(value => value.id === id)?.available_bytes ?? null;
 
+function projectCounts(values) {
+  if (!Array.isArray(values) || values.length > 32) return null;
+  const seen = new Set();
+  for (const value of values) {
+    if (!record(value) || !text(value.id) || !value.id || seen.has(value.id) || !optionalText(value.label) || !bool(value.partial)
+      || !["total", "busy", "retry", "running"].every(key => count(value[key])) || value.total !== value.busy + value.retry + value.running) return null;
+    seen.add(value.id);
+  }
+  return values;
+}
+
+function observedAgents(value, projects) {
+  if (value.agents_available !== true) return null;
+  if (count(value.agent_observed)) return value.agent_observed;
+  const groups = projectCounts(projects);
+  if (!groups) return null;
+  const total = groups.reduce((sum, group) => sum + group.total, 0);
+  return count(total) ? total : null;
+}
+
+function agentCountLabel(value, projects) {
+  if (value.agents_available !== true) return t("Unavailable");
+  if (count(value.agent_total)) return number(value.agent_total);
+  const observed = observedAgents(value, projects);
+  return count(observed) ? "≥ " + number(observed) : t("Unavailable");
+}
+
 export function monitoringAgentValue(point, projectID = "", state = "") {
   if (projectID) return monitoringProjectValue(point, projectID, state);
-  if (!state) return point.agent_total;
+  if (!state) return point.agents_available && count(point.agent_total) ? point.agent_total : observedAgents(point, point.project_counts);
   if (!point.agents_available || (!point.agents_complete && !point.project_counts.length)) return null;
   return point.project_counts.reduce((total, project) => total + project[state], 0);
 }
@@ -118,12 +150,37 @@ export function renderMonitoringSummary(device, { document = globalThis.document
   const old = stale(summary, device);
   root.classList.toggle("monitor-stale", old);
   const fields = node(document, "dl", "monitor-summary-metrics");
-  for (const [key, value] of [["Host CPU", percent(summary.cpu_percent)], ["Available RAM", monitoringBytes(summary.memory_available_bytes)], ["Active agents", summary.agents_available === true ? number(summary.agent_total) : t("Unavailable")]]) {
+  for (const [key, value] of [["Host CPU", percent(summary.cpu_percent)], ["Available RAM", monitoringBytes(summary.memory_available_bytes)], ["Active agents", agentCountLabel(summary, summary.agent_projects)]]) {
     const item = node(document, "div"); item.append(label(document, "dt", key), node(document, "dd", "", value)); fields.append(item);
   }
   root.append(fields);
   if (old) root.append(label(document, "p", "Last known values · not live", {}, "monitor-freshness"));
+  const diagnostics = AGENT_ERRORS.filter(code => Array.isArray(summary.errors) && summary.errors.includes(code));
+  if (diagnostics.length) root.append(label(document, "p", ERRORS[diagnostics[0]], {}, "monitor-freshness monitor-agent-diagnostic"));
+  else if (summary.agents_available !== true) root.append(label(document, "p", "Agent status is unavailable.", {}, "monitor-freshness"));
   else if (summary.agents_complete !== true) root.append(label(document, "p", "Agent details are incomplete.", {}, "monitor-freshness"));
+  const projects = projectCounts(summary.agent_projects);
+  if (summary.agents_available === true && projects) {
+    const details = node(document, "details", "monitor-agent-details");
+    details.append(label(document, "summary", "Active agents by project"));
+    if (summary.agent_total === null || projects.some(project => project.partial)) {
+      details.append(label(document, "p", "Counts marked ≥ are observed minimums; additional active agents may exist.", {}, "monitor-freshness"));
+    }
+    const list = node(document, "ul", "monitor-agent-projects");
+    list.tabIndex = 0;
+    for (const project of projects) {
+      const item = node(document, "li");
+      const heading = node(document, "div", "monitor-agent-project-heading");
+      heading.append(node(document, "strong", "", project.label || t(project.id === "other" ? "Other projects" : "Unknown project")), node(document, "span", "", (project.partial ? "≥ " : "") + number(project.total)));
+      const states = node(document, "div", "monitor-agent-project-states");
+      for (const [key, title] of Object.entries(STATES)) states.append(label(document, "span", "{state}: {count}", { state: message(title), count: number(project[key]) }));
+      item.append(heading, states); list.append(item);
+    }
+    if (projects.length) details.append(list);
+    else details.append(label(document, "p", summary.agents_complete === true ? "No active agents were reported." : "No active agents were observed in the checked projects.", {}, "monitor-freshness"));
+    for (const code of diagnostics.slice(1)) details.append(label(document, "p", ERRORS[code], {}, "monitor-freshness monitor-agent-diagnostic"));
+    root.append(details);
+  }
   if (summary.capture_degraded === true) root.append(label(document, "p", "Monitoring history has recording gaps.", {}, "monitor-freshness"));
   return root;
 }
@@ -245,14 +302,14 @@ export function createMonitoringView({ api, document = globalThis.document }) {
     chart($("monitoring-memory-chart"), points, point => point.memory_available_bytes, { title: "Available RAM", format: monitoringBytes, hours });
     const state = Object.hasOwn(STATES, stateSelect.value) ? stateSelect.value : "";
     const agentTitle = t(selectedProject ? "Observed active agents in project" : "Active agents") + (state ? " · " + t(STATES[state]) : "");
-    chart($("monitoring-agents-chart"), points, point => monitoringAgentValue(point, selectedProject, state), { title: agentTitle, format: number, hours, partial: point => selectedProject ? point.project_counts.find(value => value.id === selectedProject)?.partial : Boolean(state && !point.agents_complete) });
+    chart($("monitoring-agents-chart"), points, point => monitoringAgentValue(point, selectedProject, state), { title: agentTitle, format: number, hours, partial: point => selectedProject ? point.project_counts.find(value => value.id === selectedProject)?.partial : state ? !point.agents_complete : point.agent_total === null });
     chart($("monitoring-volume-chart"), points, point => monitoringVolumeValue(point, selectedVolume), { title: "Available disk space", format: monitoringBytes, hours });
     const rows = document.createDocumentFragment();
     for (const point of points.slice(-60).reverse()) {
       const row = node(document, "tr"); const when = node(document, "th", "", dateTime(point.timestamp)); when.scope = "row";
       const projects = point.project_counts.map(value => `${value.label || t(value.id === "other" ? "Other projects" : "Unknown project")}: ${value.partial ? "≥ " : ""}${number(value.total)} (${t("Working")} ${number(value.busy)}, ${t("Retrying")} ${number(value.retry)}, ${t("Running")} ${number(value.running)})`).join("; ") || t("Not reported");
       const disks = point.volumes.map(value => `${value.label}: ${monitoringBytes(value.available_bytes)}`).join("; ") || t("Not reported");
-      row.append(when, ...[percent(point.cpu_percent), monitoringBytes(point.memory_available_bytes), number(point.agent_total), projects, disks].map(value => node(document, "td", "", value))); rows.append(row);
+      row.append(when, ...[percent(point.cpu_percent), monitoringBytes(point.memory_available_bytes), agentCountLabel(point, point.project_counts), projects, disks].map(value => node(document, "td", "", value))); rows.append(row);
     }
     $("monitoring-history-rows").replaceChildren(rows);
     bindText($("monitoring-history-count"), "Showing the latest {count} recorded samples. Missing values remain unavailable.", { count: number(Math.min(60, points.length)) });

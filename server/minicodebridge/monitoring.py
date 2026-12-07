@@ -165,6 +165,9 @@ def history_sample(sample):
             "cpu_percent", "memory_total_bytes", "memory_available_bytes", "agent_total",
             "agents_available", "agents_complete",
         )},
+        # A partial directory survey still has real observations. Keep its
+        # lower bound separate from an unknown whole-computer total.
+        "agent_observed": len(sample["agents"]) if sample["agents_available"] else None,
         "project_counts": ordered,
         "volumes": [{"id": _identity(volume["id"]), "label": _bounded_label(volume["path"]),
                      "total_bytes": volume["total_bytes"], "available_bytes": volume["available_bytes"]}
@@ -293,6 +296,7 @@ class MonitoringStore:
         result = {"supported": supported(version), "online": bool(online), "stale": True,
                   "received_at": None, "cpu_percent": None, "memory_total_bytes": None,
                   "memory_available_bytes": None, "agent_total": None,
+                  "agent_observed": None, "agent_projects": [], "errors": [],
                   "agents_available": False, "agents_complete": False, "capture_degraded": self.degraded}
         connection = None
         try:
@@ -308,6 +312,10 @@ class MonitoringStore:
                 validate_sample(sample)
                 for field in ("cpu_percent", "memory_total_bytes", "memory_available_bytes", "agent_total", "agents_available", "agents_complete"):
                     result[field] = sample[field]
+                aggregate = history_sample(sample)
+                result["agent_observed"] = aggregate["agent_observed"]
+                result["agent_projects"] = aggregate["project_counts"]
+                result["errors"] = sample["errors"]
                 result["received_at"] = row["received_at"]
                 result["stale"] = not result["supported"] or not online or not 0 <= timestamp - row["received_at"] < STALE_SECONDS
         except (sqlite3.Error, OSError, ValueError, TypeError):

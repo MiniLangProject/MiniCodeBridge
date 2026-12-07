@@ -112,6 +112,47 @@ test("management navigation and compact card summaries preserve the original wor
   assert.equal(document.querySelectorAll(".device-card img").length, 0);
 });
 
+test("card refresh keeps project disclosures open and preserves keyboard focus without extra monitoring requests", async t => {
+  const { app, calls, document } = await setup(t);
+  const metrics = total => ({ supported: true, online: true, stale: false, received_at: Math.floor(Date.now() / 1000),
+    cpu_percent: 12, memory_available_bytes: 8 * 1024 ** 3, agent_total: null, agent_observed: total,
+    agents_available: true, agents_complete: false, errors: ["v1_scope_incomplete"],
+    agent_projects: [{ id: "original_project", label: "Original project", total, busy: total, retry: 0, running: 0, partial: true }] });
+  const original = { id: "device_original", name: "Original", online: true, revoked: false, version: "0.1.5", monitoring: metrics(2) };
+  const other = { ...original, id: "device_other", name: "Other" };
+  app.state.devices = [original, other]; app.state.device = original;
+  app.state.project = { id: "project_original" }; app.state.session = { id: "ses_original" };
+  document.getElementById("prompt-input").value = "Unsent draft";
+  const scope = app.state.scope, requests = [];
+  app.setAPI(async path => { requests.push(path); return { devices: [other, { ...original, monitoring: metrics(3) }] }; });
+  app.renderDevices();
+  app.showView("devices");
+  const originalCard = () => document.querySelector('[data-device-id="device_original"]');
+  const disclosure = originalCard().querySelector("details");
+  disclosure.open = true;
+  disclosure.querySelector("summary").focus();
+  assert.equal(document.activeElement, disclosure.querySelector("summary"));
+  disclosure.querySelector(".monitor-agent-projects").scrollTop = 17;
+  await app.refreshDevices();
+  const refreshed = originalCard().querySelector("details");
+  assert.notEqual(refreshed, disclosure);
+  assert.equal(refreshed.open, true);
+  assert.equal(document.activeElement, refreshed.querySelector("summary"));
+  assert.equal(refreshed.querySelector(".monitor-agent-projects").scrollTop, 17);
+  assert.equal(originalCard().querySelector(".monitor-summary-metrics div:last-child dd").textContent, "≥ 3");
+  assert.equal(document.querySelector('[data-device-id="device_other"] details').open, false);
+  refreshed.querySelector(".monitor-agent-projects").focus();
+  await app.refreshDevices();
+  assert.equal(document.activeElement, originalCard().querySelector(".monitor-agent-projects"));
+  assert.deepEqual(requests, ["/api/devices", "/api/devices"]);
+  assert.deepEqual(calls.selections, []);
+  assert.equal(app.state.device.id, "device_original");
+  assert.equal(app.state.project.id, "project_original");
+  assert.equal(app.state.session.id, "ses_original");
+  assert.equal(app.state.scope, scope);
+  assert.equal(document.getElementById("prompt-input").value, "Unsent draft");
+});
+
 test("revoked devices disappear from cards, counters and every management selector input", async t => {
   const { app, calls, document } = await setup(t);
   const revoked = { id: "revoked", name: "Zombie computer", online: false, revoked: true };

@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev12` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev13` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -14,7 +14,7 @@ highlighting use the same original history responses.
 The workspace has compact laptop spacing and automatic phone/tablet drawers,
 touch controls and a bounded, automatically growing composer.
 The native connector remains version
-`0.1.4` and lives in the same repository.
+`0.1.5` and lives in the same repository.
 
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
@@ -215,6 +215,15 @@ active-volume history for one hour, 24 hours or seven days. This compact section
 follows the existing server statistics and shares their centered 1200-pixel
 maximum width. It remains available to ordinary users for their own devices;
 the existing global account/traffic statistics remain administrator-only.
+
+Server 0.1.0.dev13 preserves partial observations: `≥ N` means that N active
+agents were observed while the exact global total is unknown. A compact
+disclosure in each computer card lists bounded project/state counts without
+additional local HTTP requests. Fixed diagnostics distinguish incomplete
+coverage from an unreachable or unrecognized OpenCode API. The same lower-bound
+semantics work with old history records. Use connector 0.1.5 to correct API
+detection for OpenCode 2 server information and OpenCode 1 HTML fallbacks;
+existing pairing credentials remain valid.
 
 Connector `0.1.4` responds to authenticated server monitoring requests about
 every 15 seconds without a browser connection. Latest samples and one sample

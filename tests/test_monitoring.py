@@ -169,6 +169,8 @@ def test_owner_api_persists_latest_and_history_without_transferring_access_to_ad
     assert data["retention_days"] == 7 and data["hours"] == 24
     summary = owner.get("/api/devices").json["devices"][0]["monitoring"]
     assert summary["cpu_percent"] == 23 and summary["agent_total"] == 1
+    assert summary["agent_observed"] == 1 and summary["errors"] == []
+    assert summary["agent_projects"] == data["history"][0]["project_counts"]
     assert "agents" not in summary and "Private session title" not in json.dumps(summary)
     for username in ("bob", "admin"):
         client, _, _ = sign_in(app, username)
@@ -182,6 +184,39 @@ def test_owner_api_persists_latest_and_history_without_transferring_access_to_ad
     restored = restarted.extensions["monitoring"].read(device_id, version="0.1.4", online=False)
     assert restored["sample"] == sample() and restored["stale"]
     assert restored["history"] == data["history"]
+
+
+def test_partial_observations_reach_cards_and_history_without_an_invented_global_total(app):
+    owner, _, _, paired, _, _ = computer(app)
+    store = app.extensions["monitoring"]
+    value = sample()
+    value.update(agent_total=None, agents_complete=False, errors=["v1_scope_incomplete"])
+    value["agents"].append({**value["agents"][0], "id": "ses_child", "parent_id": "ses_active", "state": "retry"})
+    assert store.record(paired["device_id"], value)
+    summary = owner.get("/api/devices").json["devices"][0]["monitoring"]
+    assert summary["agents_available"] and not summary["agents_complete"]
+    assert summary["agent_total"] is None and summary["agent_observed"] == 2
+    assert summary["errors"] == ["v1_scope_incomplete"]
+    assert len(summary["agent_projects"]) == 1
+    group = summary["agent_projects"][0]
+    assert group["label"] == "work" and group["partial"]
+    assert (group["total"], group["busy"], group["retry"], group["running"]) == (2, 0, 1, 1)
+    assert not any(private in json.dumps(summary) for private in ("ses_active", "ses_child", "Private session title", "/projects/"))
+    report = owner.get(f"/api/devices/{paired['device_id']}/monitoring").json
+    assert report["history"][0]["agent_total"] is None
+    assert report["history"][0]["agent_observed"] == 2
+    assert report["history"][0]["project_counts"] == summary["agent_projects"]
+
+
+def test_unavailable_agent_collection_exposes_reason_without_fabricating_zero(app):
+    owner, _, _, paired, _, _ = computer(app)
+    value = sample()
+    value.update(agents_available=False, agents_complete=False, agent_total=None, agents=[], volumes=[], errors=["opencode_unsupported"])
+    assert app.extensions["monitoring"].record(paired["device_id"], value)
+    summary = owner.get("/api/devices").json["devices"][0]["monitoring"]
+    assert summary["cpu_percent"] == 23
+    assert summary["agent_total"] is None and summary["agent_observed"] is None
+    assert summary["agent_projects"] == [] and summary["errors"] == ["opencode_unsupported"]
 
 
 def test_revoked_computer_leaves_directory_without_deleting_monitoring_history(app):
