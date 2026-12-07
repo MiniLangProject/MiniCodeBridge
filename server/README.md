@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev11` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev12` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -129,6 +129,12 @@ Administrative mutations recheck the active account, current session and admin
 role inside the writing transaction. Account creation and its audit event are
 atomic. Device revocation also rechecks the owner session inside its transaction;
 repeating an already completed revocation does not append another audit row.
+The ordinary computer directory (`GET /api/devices`) includes only the owner's
+non-revoked computers, whether online or offline. Revocation removes a computer
+from this directory and the browser's selectors. Previously revoked entries
+are also omitted without a database migration. Their identities, audit records
+and retained monitoring history remain stored, and their tokens remain invalid.
+A fresh pairing may reuse the display name while receiving a new ID and token.
 On POSIX, the SQLite database and existing journal/WAL/SHM files must be
 regular files owned by the server user with one hardlink; they receive mode
 0600 before SQLite opens them. Keep their containing directory private and
@@ -202,11 +208,13 @@ OpenCode services without the automation API show an explicit availability
 message. Definitions are read-only because the upstream API has no update
 operation.
 
-**Computers** shows host CPU, available RAM, active OpenCode sessions grouped
-by project/state, and free space on volumes with active sessions. **Statistics**
-shows the selected owned computer's history for one hour, 24 hours or seven
-days. It is available to ordinary users for their own devices. The existing
-global account/traffic statistics remain administrator-only.
+**Computers** shows compact CPU, available RAM and active-session counts inside
+each computer card. The former full-width current-monitoring panel is removed.
+**Statistics** shows the selected owned computer's resource, project/state and
+active-volume history for one hour, 24 hours or seven days. This compact section
+follows the existing server statistics and shares their centered 1200-pixel
+maximum width. It remains available to ordinary users for their own devices;
+the existing global account/traffic statistics remain administrator-only.
 
 Connector `0.1.4` responds to authenticated server monitoring requests about
 every 15 seconds without a browser connection. Latest samples and one sample
@@ -408,7 +416,7 @@ also accept a hidden `csrf_token` field. A missing or invalid token is rejected.
 | --- | --- | --- |
 | `GET` | `/api/me` | `{id, username, is_admin, csrf_token}` |
 | `POST` | `/api/me/password` | Change the signed-in user's password; revoke their browser sessions and unused pairing codes |
-| `GET` | `/api/devices` | `{devices: [...]}`; only the signed-in user's devices |
+| `GET` | `/api/devices` | `{devices: [...]}`; only the signed-in user's unrevoked devices, including offline computers |
 | `GET` | `/api/devices/:id/monitoring?hours=24` | Owner-only latest host sample and history; `hours` is `1`, `24` or `168` |
 | `POST` | `/api/pairing-codes` | `201 {code, expires_at}`; single-use code, 10-minute lifetime |
 | `POST` | `/api/devices/:id/revoke` | Revoke the device credential and close its live connection |

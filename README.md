@@ -12,7 +12,7 @@ by the OpenCode team.
 
 ## Development status
 
-The current server development version is `0.1.0.dev11`, with native connector
+The current server development version is `0.1.0.dev12`, with native connector
 `0.1.4`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
@@ -21,9 +21,11 @@ delete local sessions. It also provides light/dark appearance, English/German
 controls, complete selected-conversation JSON downloads, and reported token
 counts with measured response rates when OpenCode supplies sufficient data.
 Administrators can view persistent server usage and transfer statistics.
-Every account can also view its own computers' active OpenCode agents, their
-projects and states, host CPU usage, available RAM and free space on volumes
-used by active agents. Computer statistics retain a bounded seven-day history.
+Computer cards show compact host CPU, available RAM and active-agent figures.
+Removed computers disappear from the inventory. Every account can view its
+own computer's resource, project/state and active-volume history in Statistics,
+below the administrator's server statistics when those are available.
+Computer statistics retain a bounded seven-day history.
 The main-conversation sidebar displays live activity independently of the
 selected chat. OpenCode 2 automations can be inspected, paused and resumed;
 their definitions remain read-only.
@@ -223,14 +225,19 @@ aggregates are administrator-only and do not grant access to another user's chat
 
 ### Computer activity and history
 
-Every signed-in user can inspect their own paired computers under **Computers**:
-the number of active OpenCode sessions, their project directories and source
-states, CPU usage, available RAM and available space on the volumes where
-those sessions work. Child agents are included in this inventory while the
-ordinary conversation sidebar continues to show main sessions only.
+Every signed-in user can see compact CPU, available RAM and active OpenCode
+session counts directly on their cards under **Computers**. There is no
+duplicate monitoring panel below the cards. Child agents contribute to the
+counts while the ordinary conversation sidebar continues to show main sessions
+only. Removed computers disappear from the cards and computer selectors,
+including registrations removed before this update; their old tokens remain
+revoked. Valid offline computers stay in the inventory.
 
-The computer section of **Statistics** charts these figures for the last hour,
-24 hours or seven days. Recording continues while the connector is online,
+The computer section of **Statistics** charts CPU, RAM, project/state counts
+and active-volume free space for the last hour, 24 hours or seven days. It
+follows the existing server statistics and uses the same centered width with
+compact charts. Ordinary users still have access to their own history while
+the administrator-only server section remains hidden. Recording continues while the connector is online,
 without an open browser. Unavailable, incomplete and stale samples are labelled;
 a disconnected computer does not produce artificial zero measurements. Upgrade
 the connector to `0.1.4` to enable collection. See
@@ -238,13 +245,17 @@ the connector to `0.1.4` to enable collection. See
 
 ### Upgrade an existing installation
 
-Update **the server to `0.1.0.dev11` and the connector to `0.1.4`** for
+Update **the server to `0.1.0.dev12` and the connector to `0.1.4`** for
 computer monitoring and automation controls, alongside the earlier security
 corrections and workstation integration. Stop the old `connect` process before replacing its
 executable, then reconnect with the same saved configuration and OpenCode
 password environment variable. Existing accounts, paired devices, signing
 secret and database are retained; re-pairing is not required. The wire version
 remains 1. The additive monitoring tables are created automatically.
+
+The compact computer/statistics layout and removal of revoked registrations
+from normal lists need only this server update. They do not require re-pairing,
+another connector upgrade or a data migration.
 
 The main-conversation list and its activity indicators need only the server
 update; an existing `0.1.3` connector remains compatible. Computer monitoring

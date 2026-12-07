@@ -387,6 +387,12 @@ try {
   check(firstStatistics.status() === 200, "an authenticated administrator can read server statistics");
   const statistics = await firstStatistics.json();
   await adminPage.waitForSelector("#view-statistics:not([hidden]) #statistics-content:not([hidden])");
+  check(await adminPage.evaluate(() => {
+    const server = document.getElementById("server-statistics"), history = document.getElementById("monitoring-history");
+    const a = server.getBoundingClientRect(), b = history.getBoundingClientRect();
+    return server.parentElement === history.parentElement && a.bottom <= b.top + 1
+      && Math.abs(a.x - b.x) <= 1 && Math.abs(a.width - b.width) <= 1 && b.width <= 1201;
+  }), "computer history follows administrator statistics at the same bounded content width");
   check(statistics.inventory.users_total === 2 && statistics.inventory.users_admin === 1 && statistics.inventory.devices_total === 3 && statistics.inventory.devices_online === 3, "statistics report the real account and connected-device inventory");
   check(statistics.period.http_requests > 0 && statistics.period.relay_requests > 0 && statistics.period.http_received_bytes > 0 && statistics.period.http_sent_bytes > 0, "statistics contain observed HTTP and relay activity with actual payload volume");
   check(statistics.period.observed_messages >= 60 && statistics.period.observed_assistant_messages >= 2 && statistics.period.prompts_accepted === 1, "statistics include observed source identities and the accepted web prompt");
@@ -883,6 +889,71 @@ try {
   await completedNewList;
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   check(await page.locator("#device-select option:checked").textContent() === "Older connector" && await page.locator("#session-list .session-item").count() === 2 && (await page.locator("#session-list .session-title").allTextContents()).includes("MiniCodeBridge · Überblick"), "finishing a metadata write for the previous computer does not discard the new computer's first main-conversation list");
+
+  // dev12 compact computer cards and removal run after exact inventory and
+  // source-identity assertions, since this deliberately revokes one fixture.
+  await resizeViewport(page, 1440, 1100);
+  await setPreference("[data-language-select]", "en");
+  await mutateFixture({monitoring: true});
+  const monitoredDeviceID = (await fixture()).devices["Windows workstation"].id;
+  let readingComputerCards = true;
+  const cardDetailRequests = [];
+  const recordCardDetail = request => {
+    if (readingComputerCards && new URL(request.url()).pathname.match(/^\/api\/devices\/[^/]+\/monitoring$/)) cardDetailRequests.push(request.url());
+  };
+  page.on("request", recordCardDetail);
+  await openNavigation();
+  await page.click('[data-view="devices"]');
+  await page.waitForSelector("#view-devices:not([hidden]) .device-card");
+  const monitoredCard = page.locator(`.device-card[data-device-id="${monitoredDeviceID}"]`);
+  await waitText(`.device-card[data-device-id="${monitoredDeviceID}"] .monitor-summary`, "12 GiB");
+  check(await page.locator(".device-card").count() === 3 && await monitoredCard.locator(".monitor-summary-metrics > div").count() === 3, "each connected computer keeps its resource summary inside its own card");
+  check((await monitoredCard.textContent()).includes("37 %"), "the compact CPU value comes from the seeded production monitoring summary");
+  check(await page.locator("#monitoring-current, #monitoring-device").count() === 0 && await page.getByRole("button", {name: "Computer details", exact: true}).count() === 0, "Computers has no duplicate lower monitoring panel, selector or details action");
+  for (const width of [1440, 390, 320]) {
+    await resizeViewport(page, width, width === 1440 ? 1100 : 844);
+    await setPreference("[data-language-select]", width === 1440 ? "en" : "de");
+    check(await page.locator(".device-card").evaluateAll(cards => cards.every(card => {
+      const bounds = card.getBoundingClientRect();
+      return bounds.x >= -1 && bounds.right <= innerWidth + 1 && card.scrollWidth <= card.clientWidth + 1
+        && [...card.querySelectorAll(".device-card-actions button")].every(button => {
+          const action = button.getBoundingClientRect();
+          return action.x >= bounds.x && action.right <= bounds.right + 1;
+        });
+    })), "computer cards and their action buttons fit the " + width + "px layout");
+    await page.screenshot({path: join(screenshotDir, "computers-compact-" + width + ".png")});
+  }
+  check(cardDetailRequests.length === 0, "computer cards do not request detailed monitoring history");
+  readingComputerCards = false;
+  await setPreference("[data-language-select]", "en");
+  await openNavigation();
+  await page.click("#statistics-nav");
+  await page.selectOption("#monitoring-history-device", monitoredDeviceID);
+  await page.waitForSelector("#monitoring-cpu-chart svg");
+  check(await page.locator("#monitoring-history").isVisible() && await page.locator("#server-statistics").isHidden(), "ordinary users retain their own computer history outside the hidden administrator section");
+  check(await page.locator(".monitor-chart svg").evaluateAll(charts => charts.every(chart => {
+    const rect = chart.getBoundingClientRect();
+    return rect.height <= 181 && rect.x >= -1 && rect.right <= innerWidth + 1;
+  })), "computer history charts remain compact and fit the phone width");
+  await page.screenshot({path: join(screenshotDir, "computer-history-compact-320.png")});
+  const beforeRemoval = (await fixture()).devices["Older connector"];
+  readingComputerCards = true;
+  await openNavigation();
+  await page.click('[data-view="devices"]');
+  const removedCard = page.locator(`.device-card[data-device-id="${otherDeviceID}"]`);
+  await removedCard.getByRole("button", {name: "Remove", exact: true}).click();
+  check(await page.locator("#confirm-title").textContent() === "Remove computer?" && (await page.locator("#confirm-description").textContent()).includes("removed from this account"), "removal confirmation describes the account connection being removed");
+  const removed = page.waitForResponse(response => response.url().endsWith("/api/devices/" + otherDeviceID + "/revoke") && response.request().method() === "POST");
+  await page.click("#confirm-accept");
+  check((await removed).status() === 200, "Remove uses the existing authenticated revocation endpoint");
+  await removedCard.waitFor({state: "detached"});
+  check(await page.locator("#device-count").textContent() === "2" && await page.locator(`#device-select option[value="${otherDeviceID}"], #automations-device option[value="${otherDeviceID}"], #monitoring-history-device option[value="${otherDeviceID}"]`).count() === 0, "removed computers leave the cards, count and every normal computer selector");
+  const remaining = await (await context.request.get(base + "/api/devices")).json();
+  check(remaining.devices.every(device => device.id !== otherDeviceID), "the production device listing excludes the revoked registration");
+  const afterRemoval = (await fixture()).devices["Older connector"];
+  check(JSON.stringify(afterRemoval.sessions) === JSON.stringify(beforeRemoval.sessions) && JSON.stringify(afterRemoval.histories) === JSON.stringify(beforeRemoval.histories), "removing the bridge registration preserves all fixture OpenCode sessions and history");
+  check(cardDetailRequests.length === 0, "returning to computer cards keeps detailed-history polling suspended");
+  page.off("request", recordCardDetail);
 
   await writeFile(join(screenshotDir, "workspace-layout-measurements.json"), JSON.stringify(layoutMeasurements, null, 2));
   check(errors.length === 0, "no browser JavaScript errors: " + errors.join("; "));

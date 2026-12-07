@@ -10,8 +10,12 @@ administrator-only section. The fixture never uses an existing database, device
 token, user account, or local OpenCode service.
 
 The activity, automation and monitoring fixture changes for server
-`0.1.0.dev11` and connector `0.1.4` have not been executed in Chromium in the
-current environment: no working Chromium installation is available here.
+`0.1.0.dev11`, and the compact computer-card/removal changes for server
+`0.1.0.dev12`, use connector `0.1.4` fixture responses. The complete Chromium
+scenario has **not been executed in the current environment**. The dev12 script
+was syntax-checked with `node --check`; that does not validate rendered layout
+or establish a completed Playwright run. Local preview access was unavailable,
+and browser access restrictions prevented further visual verification.
 The capabilities and assertions described below are implemented test inputs
 and scripted checks, not a claim of a completed browser run. See
 [`docs/VALIDATION.md`](../../docs/VALIDATION.md) for executed validation results.
@@ -73,6 +77,19 @@ The scripted flow includes assertions for:
   contribute. Statistics contain aggregates without original chat records.
 - Administrator charts, exact channel/daily tables, 7/30/90-day filters, manual
   refresh, German/English labels, theme styling and the 320-pixel layout.
+- Compact CPU/RAM/agent summaries inside computer cards, with no second
+  monitoring panel or details button. Cards and action buttons are checked at
+  1440, 390 and 320 pixels, including German labels. The Computers view must
+  not request detailed history; that polling belongs to Statistics.
+- Computer history follows server statistics at the same bounded content
+  width. Ordinary users still see their own history outside the hidden
+  administrator section, and compact history charts fit the phone viewport.
+- **Remove** uses the existing authenticated revocation endpoint. Its
+  confirmation names the account connection being removed. The revoked
+  registration disappears from cards, counters, all normal computer selectors
+  and `/api/devices`, while fixture OpenCode sessions and history remain intact.
+  This destructive fixture step runs after the exact inventory and source
+  identity assertions above; it never touches a real computer registration.
 - Native synthetic background results use their original metadata and a matching
   shell invocation. A quoted multiline command and its later result stay linked;
   process completion with exit code zero remains distinct from five explicitly

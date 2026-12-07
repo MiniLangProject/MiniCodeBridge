@@ -1,7 +1,7 @@
 # Bridge protocol v1
 
 This document defines the connector wire contract used by server
-`0.1.0.dev11` and native connector `0.1.4`. All internet-facing
+`0.1.0.dev12` and native connector `0.1.4`. All internet-facing
 requests use HTTPS and WSS with certificate and hostname verification. Explicit
 loopback HTTP is allowed only for development.
 
@@ -43,6 +43,14 @@ Content-Type: application/json
 
 The response contains `device_id` and `device_token`. Persist the token in
 user-private local storage. Do not log it or copy it to a project directory.
+
+`GET /api/devices` lists only the authenticated owner's non-revoked computers,
+including those currently offline. Revoking a computer removes it from this
+directory immediately, including entries revoked before the server update.
+Its stored identity, audit records and retained monitoring history remain;
+the old token stays invalid and owner access to its relay/events/monitoring
+endpoints returns HTTP 410. Other accounts continue receiving HTTP 404.
+Pairing again can reuse the display name but creates a new ID and token.
 
 ## Connection
 
