@@ -76,7 +76,7 @@ def test_native_desktop_repair_of_revoked_computer_preserves_local_history(tmp_p
             # (or leaves the fresh path absent); retry uses a newly issued code.
             failed, event = save()
             assert failed.returncode != 0 and not event["ok"]
-            assert len(browser.get("/api/devices").json()["devices"]) == 1
+            assert not any(not item["revoked"] for item in browser.get("/api/devices").json()["devices"])
             if renamed_config:
                 assert not config.exists()
                 assert config.with_suffix(".json.bak").read_bytes() == original_config
@@ -90,12 +90,14 @@ def test_native_desktop_repair_of_revoked_computer_preserves_local_history(tmp_p
             assert new["device_token"] != old["device_token"]
             assert new["local_password"] == ("" if renamed_config else "fixture-password")
             assert config.stat().st_mode & 0o077 == 0
-            devices = {item["id"]: item for item in browser.get("/api/devices").json()["devices"]}
-            assert len(devices) == 2
-            assert devices[old["device_id"]]["revoked"] is True
+            devices = {item["id"]: item for item in browser.get("/api/devices").json()["devices"] if not item["revoked"]}
+            assert set(devices) == {new["device_id"]}
             assert devices[new["device_id"]]["revoked"] is False
             assert {item["name"] for item in devices.values()} == {"NILSPC1"}
             with app.app_context():
+                # The revoked credential remains a server-side tombstone even
+                # when the normal computer inventory omits removed devices.
+                assert db.get_db().execute("SELECT revoked_at FROM devices WHERE id=?", (old["device_id"],)).fetchone()["revoked_at"] is not None
                 assert db.agent_device(old["device_token"]) is None
                 assert db.agent_device(new["device_token"])["id"] == new["device_id"]
 
