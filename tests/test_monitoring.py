@@ -184,6 +184,21 @@ def test_owner_api_persists_latest_and_history_without_transferring_access_to_ad
     assert restored["history"] == data["history"]
 
 
+def test_revoked_computer_leaves_directory_without_deleting_monitoring_history(app):
+    owner, headers, _, paired, connection, socket = computer(app)
+    device_id = paired["device_id"]
+    store = app.extensions["monitoring"]
+    assert store.record(device_id, sample())
+    before = store.read(device_id, version="0.1.4", online=True)
+    assert owner.post(f"/api/devices/{device_id}/revoke", headers=headers).status_code == 200
+    assert owner.get("/api/devices").json == {"devices": []}
+    assert owner.get(f"/api/devices/{device_id}/monitoring").status_code == 410
+    assert connection.closed and socket.closed
+    after = store.read(device_id, version="0.1.4", online=False)
+    assert after["sample"] == before["sample"] and after["history"] == before["history"]
+    assert not store.record(device_id, sample())
+
+
 def test_api_accepts_only_bounded_history_ranges_and_rechecks_authorization_after_read(app, monkeypatch):
     client, _, _, paired, _, _ = computer(app)
     endpoint = f"/api/devices/{paired['device_id']}/monitoring"

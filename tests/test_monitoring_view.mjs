@@ -68,27 +68,20 @@ test("device summaries treat offline data as stale even if its embedded summary 
   } finally { f.close(); }
 });
 
-test("current monitoring includes child agents and exact known totals while retaining partial detail and safe source text", async () => {
-  const unsafe = '<img src=x onerror="bad()">';
-  const value = sample({ agents_complete: false, agent_total: 7, agents: [agent(), agent("ses_child", { parent_id: "ses_root", name: unsafe, state: "retry" })], errors: ["agents_partial"] });
-  const f = fixture(async url => reply(url, { sample: value }));
+test("computer overview uses card summaries without a detail panel, selector or detail request", async () => {
+  const f = fixture();
   try {
-    f.$("view-devices").hidden = false;
-    f.view.setDevices([device(), device("revoked", { revoked: true })]); await f.view.setActive("devices");
-    assert.match(f.calls[0].url, /\/api\/devices\/computer_a\/monitoring\?hours=1$/);
-    const body = f.$("monitoring-current-data");
-    assert.match(body.textContent, /Child of ses_root/); assert.match(body.textContent, /Retrying/);
-    assert.match(body.textContent, /exact total: 7/); assert.match(body.textContent, /Some agent details/);
-    assert.equal(body.querySelectorAll("img,script").length, 0); assert.match(body.textContent, /<img/);
-    assert.equal(f.$("monitoring-device").querySelector('[value="revoked"]'), null);
-    const block = body.querySelector("details"); block.open = false;
-    const summary = block.querySelector("summary"); summary.focus();
-    f.view.setDevices([device()], "computer_a");
-    assert.equal(body.querySelector("details"), block, "unchanged device refresh does not rebuild monitoring controls");
-    await f.view.load();
-    assert.equal(body.querySelector("details").open, false);
-    assert.equal(f.document.activeElement.tagName, "SUMMARY");
-    assert.equal(f.document.activeElement.dataset.monitorFocus, "prj_original");
+    f.view.setDevices([device(), device("revoked", { revoked: true })]);
+    await f.view.setActive("devices"); await f.view.load();
+    assert.equal(f.$("monitoring-current"), null);
+    assert.equal(f.$("monitoring-device"), null);
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.$("monitoring-history-device").querySelector('[value="revoked"]'), null);
+    await f.view.setActive("statistics");
+    assert.equal(f.calls.length, 1);
+    assert.match(f.calls[0].url, /computer_a\/monitoring\?hours=24$/);
+    await f.view.setActive("devices"); await f.view.load();
+    assert.equal(f.calls.length, 1, "returning to cards suspends history polling");
   } finally { f.close(); }
 });
 
@@ -123,16 +116,16 @@ test("history has independent project and volume series, exact recent measuremen
   } finally { f.close(); }
 });
 
-test("two monitoring selectors share their own choice without following workspace preference updates", async () => {
+test("history keeps its own computer choice without following workspace preference updates", async () => {
   const f = fixture();
   try {
-    f.view.setDevices([device(), device("computer_b")], "computer_a"); await f.view.setActive("devices");
+    f.view.setDevices([device(), device("computer_b")], "computer_a"); await f.view.setActive("statistics");
     f.view.selectDevice("computer_b"); await f.view.load();
-    assert.equal(f.$("monitoring-device").value, "computer_b"); assert.equal(f.$("monitoring-history-device").value, "computer_b");
+    assert.equal(f.$("monitoring-history-device").value, "computer_b");
     f.view.setDevices([device(), device("computer_b")], "computer_a");
-    assert.equal(f.$("monitoring-device").value, "computer_b");
+    assert.equal(f.$("monitoring-history-device").value, "computer_b");
     await f.view.setActive("statistics"); assert.match(f.calls.at(-1).url, /computer_b\/monitoring\?hours=24$/);
-    f.view.selectDevice("not_owned"); assert.equal(f.$("monitoring-device").value, "computer_b");
+    f.view.selectDevice("not_owned"); assert.equal(f.$("monitoring-history-device").value, "computer_b");
     assert.equal(f.calls.some(call => call.url.includes("not_owned")), false);
   } finally { f.close(); }
 });
@@ -141,13 +134,30 @@ test("late scope responses and suspended-view responses cannot replace the newly
   const a = deferred(), b = deferred();
   const f = fixture(url => url.includes("computer_a") ? a.promise : b.promise);
   try {
-    f.view.setDevices([device(), device("computer_b")]); const first = f.view.setActive("devices");
+    f.view.setDevices([device(), device("computer_b")]); const first = f.view.setActive("statistics");
     f.view.selectDevice("computer_b"); const second = f.view.load();
     assert.equal(f.calls[0].options.signal.aborted, true);
-    b.resolve(report("computer_b", 1, { sample: sample({ cpu_percent: 67 }) })); await second;
-    a.resolve(report("computer_a", 1, { sample: sample({ cpu_percent: 3 }) })); await first;
-    assert.match(f.$("monitoring-current-data").textContent, /67 %/); assert.doesNotMatch(f.$("monitoring-current-data").textContent, /3 %/);
+    b.resolve(report("computer_b", 24, { sample: sample({ cpu_percent: 67 }), history: [point(NOW, { cpu_percent: 67 })] })); await second;
+    a.resolve(report("computer_a", 24, { sample: sample({ cpu_percent: 3 }), history: [point(NOW, { cpu_percent: 3 })] })); await first;
+    assert.match(f.$("monitoring-history-data").textContent, /67 %/); assert.doesNotMatch(f.$("monitoring-history-data").textContent, /3 %/);
     const count = f.calls.length; await f.view.setActive(null); await f.view.load(); assert.equal(f.calls.length, count);
+  } finally { f.close(); }
+});
+
+test("revoked history selection cancels its request and a late response cannot restore its metrics", async () => {
+  const pending = deferred();
+  const f = fixture(() => pending.promise);
+  try {
+    f.view.setDevices([device()]); const loading = f.view.setActive("statistics");
+    f.view.setDevices([device("computer_a", { revoked: true })]);
+    assert.equal(f.calls[0].options.signal.aborted, true);
+    assert.equal(f.$("monitoring-history-device").value, "");
+    assert.equal(f.$("monitoring-history-device").querySelector('[value="computer_a"]'), null);
+    pending.resolve(report("computer_a", 24, { history: [point(NOW, { cpu_percent: 99 })] }));
+    await loading;
+    assert.equal(f.$("monitoring-cpu-chart").querySelector("svg"), null);
+    assert.doesNotMatch(f.$("monitoring-history-data").textContent, /99 %/);
+    assert.equal(f.calls.length, 1);
   } finally { f.close(); }
 });
 
@@ -155,17 +165,17 @@ test("errors and malformed responses retain last-known values as stale instead o
   let mode = "good";
   const f = fixture(async url => { if (mode === "error") throw new Error("temporarily unavailable"); if (mode === "bad") return reply(url, { device_id: "other" }); return reply(url); });
   try {
-    f.view.setDevices([device()]); await f.view.setActive("devices");
+    f.view.setDevices([device()]); await f.view.setActive("statistics");
     for (const next of ["error", "bad"]) {
       mode = next; await f.view.load();
-      assert.match(f.$("monitoring-current-data").textContent, /Build coordinator/);
-      assert.equal(f.$("monitoring-current-data").classList.contains("monitor-stale"), true);
-      assert.equal(f.$("monitoring-notice").hidden, false);
+      assert.match(f.$("monitoring-history-data").textContent, /12 %/);
+      assert.equal(f.$("monitoring-history-data").classList.contains("monitor-stale"), true);
+      assert.equal(f.$("monitoring-history-notice").hidden, false);
     }
-    mode = "good"; await f.view.load(); assert.equal(f.$("monitoring-current-data").classList.contains("monitor-stale"), false);
+    mode = "good"; await f.view.load(); assert.equal(f.$("monitoring-history-data").classList.contains("monitor-stale"), false);
     f.view.setDevices([device("computer_a", { online: false })]); await f.view.load();
-    assert.equal(f.$("monitoring-current-data").classList.contains("monitor-stale"), true);
-    assert.match(f.$("monitoring-notice").textContent, /offline|no longer current/);
+    assert.equal(f.$("monitoring-history-data").classList.contains("monitor-stale"), true);
+    assert.match(f.$("monitoring-history-notice").textContent, /offline|no longer current/);
   } finally { f.close(); }
 });
 
@@ -178,28 +188,28 @@ test("monitoring expiry remains armed during a slow poll and hidden views cancel
   f.dom.window.clearTimeout = id => timers.delete(id);
   try {
     f.view.setDevices([device()]); await f.view.load(); assert.equal(reads, 0);
-    await f.view.setActive("devices");
+    await f.view.setActive("statistics");
     const [pollID, poll] = [...timers].find(([, timer]) => timer.delay === 15000);
     assert.ok(poll); now += 15000; timers.delete(pollID); poll.fn(); await flush();
     const [expiryID, expiry] = [...timers].find(([, timer]) => timer.delay === 45000);
     assert.ok(expiry, "a pending request cannot cancel the last sample's expiry");
     now += 31000; timers.delete(expiryID); expiry.fn();
-    assert.equal(f.$("monitoring-current-data").classList.contains("monitor-stale"), true);
+    assert.equal(f.$("monitoring-history-data").classList.contains("monitor-stale"), true);
     Object.defineProperty(f.document, "hidden", { configurable: true, value: true }); f.document.dispatchEvent(new f.dom.window.Event("visibilitychange"));
     assert.equal(timers.size, 0); assert.equal(f.calls.at(-1).options.signal.aborted, true);
-    pending.resolve(report("computer_a", 1, { sample: sample({ cpu_percent: 99 }) })); await flush();
-    assert.doesNotMatch(f.$("monitoring-current-data").textContent, /99 %/);
+    pending.resolve(report("computer_a", 24, { sample: sample({ cpu_percent: 99 }), history: [point(NOW, { cpu_percent: 99 })] })); await flush();
+    assert.doesNotMatch(f.$("monitoring-history-data").textContent, /99 %/);
   } finally { f.close(); }
 });
 
-test("German monitoring labels and units update without translating agent names or volume paths", async () => {
-  const f = fixture(async url => reply(url, { sample: sample({ agents: [agent("ses_root", { name: "Working" })] }) }));
+test("German history labels update without translating project labels or volume paths", async () => {
+  const f = fixture(async url => reply(url, { history: [point(NOW, { project_counts: [{ id: "hash_project", label: "Working", total: 1, busy: 1, retry: 0, running: 0, partial: false }] })] }));
   try {
-    f.view.setDevices([device()]); await f.view.setActive("devices");
+    f.view.setDevices([device()]); await f.view.setActive("statistics");
     setLanguage("de", { document: f.document, persist: false });
-    assert.match(f.$("monitoring-current-data").textContent, /Verfügbarer RAM/);
-    assert.equal(f.$("monitoring-current-data").querySelector(".monitor-agent-heading strong").textContent, "Working");
-    assert.match(f.$("monitoring-current-data").textContent, /C:\\/);
+    assert.match(f.$("monitoring-memory-chart").textContent, /Verfügbarer RAM/);
+    assert.equal(f.$("monitoring-project").querySelector('[value="hash_project"]').textContent, "Working");
+    assert.match(f.$("monitoring-history-rows").textContent, /C:\\/);
     assert.equal(f.calls.length, 1);
     setLanguage("en", { document: f.document, persist: false });
   } finally { f.close(); }
