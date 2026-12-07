@@ -4,6 +4,77 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Appearance, export, language, usage and administrator statistics — 2026-12-07
+
+Server/package `0.1.0.dev5` adds System/Light/Dark appearance, English/German
+interface preferences, complete selected-session JSON downloads, reported
+response usage/rates, and administrator statistics. Native connector `0.1.1`
+and wire protocol 1 are unchanged. Existing accounts, sessions and device
+credentials are retained; additive statistics tables initialize automatically
+in the existing SQLite database.
+
+| Area | Result |
+| --- | --- |
+| Complete Python regression suite | **152 passed**, zero skipped, with the existing actual native `0.1.1` Linux connector |
+| JavaScript adapters, rendering, preferences, export and statistics | **76 passed** |
+| Actual Flask UI in Chromium **158.0.8127.0** | **116 assertions passed**, no browser JavaScript errors or external runtime requests |
+| Focused statistics/server regressions | **102 passed**, including **18 new statistics cases**; included in the complete Python total |
+| Production wheel | Built in an isolated temporary directory; 14 selected files byte-matched source, all 9 new static resources served, German login/application and 30-day admin API smoke passed |
+| Source checks | Python compilation, JavaScript module syntax and `git diff --check` passed |
+
+The browser flow preserves the previous chat/model/session-control coverage and
+uses the actual Flask authentication, CSRF, templates, modules and relay, with
+controlled OpenCode responses. It checks system-theme changes, explicit light
+and dark choices, persistence across reloads/login, and in-place English/German
+switching. Original conversation/model text, selected sessions, drafts and
+nested activity/usage disclosures remain intact. Numbers and dates change locale.
+Desktop and 390/320-pixel screenshots were inspected, including light/German,
+dark/English, response usage and the administrator page. The mobile navigation
+and wide statistics tables scroll within their containers without page overflow.
+
+An actual JSON download collects all 60 original records from two pages even
+when the older page is absent from the visible transcript. Tests compare IDs,
+ordering, original project/session metadata, tool/reasoning content and raw
+token/timing fields, and exclude bridge credential fields. A failed second page
+and cancellation during an in-flight read produce no partial download. Unit
+coverage additionally checks V1 order/directory, page overlap, malformed/repeated
+cursors, concurrent session metadata changes, source/final UTF-8 size limits,
+and an endless sequence of different empty cursors. The export is a documented
+best-effort observation, not an atomic freeze of local OpenCode.
+
+Usage fixtures distinguish output from reasoning, exclude input/cache from
+generation rates, and use reported stream timestamps before tool settlement.
+Per-response and grouped rates are checked, including the labelled V1
+full-response average, incomplete or invalid data, live initial zero counters,
+and repeated snapshots without double counting. No text-length estimate or
+browser polling interval is used as a substitute for provider measurements.
+
+Statistics tests exercise administrator access and ordinary-user denial,
+current inventory, UTC zero-filled periods and first-observation dates,
+deduplication by original device/session/message identity, accepted prompts and
+failed requests without mutation replay. Actual HTTP body consumption, UTF-8
+sizes, unread bodies, static/HEAD/204/SSE output and streaming cleanup are
+checked separately from authenticated WebSocket application payloads and
+rejected HTTP handshakes. Owner/CSRF checks, strict metadata bounds, duplicate
+export reports, restart persistence and capture-failure degradation are covered.
+The browser validates one initiated 60-message/two-page JSON download report
+with the exact generated file size, administrator cards/range changes and the
+absence of raw transcript data from the aggregate API. Browser fixtures attach
+controlled connectors directly; they do not themselves establish WebSocket wire
+traffic. The separate native integration runs over its local TLS fixture.
+
+All deployed assets remain self-hosted. The isolated wheel contains the shared
+German catalog, Python locale/statistics modules, templates and new static
+modules/styles. Its extracted-package smoke includes authenticated German
+rendering and the administrator endpoint. No Node/browser dependency is added
+to the production server or MiniLang connector runtime.
+
+The Python run took 45.74 seconds and emitted only the previously observed
+upstream AnyIO/pytest deprecation warning. The existing native executable was
+reused; no new Windows execution or Docker image execution is claimed. These
+checks do not deploy the update or establish acceptance against a particular
+live OpenCode installation. See [the repeatable browser flow](../tests/browser/README.md).
+
 ## Chat, model and session controls — 2026-12-07
 
 Server/package `0.1.0.dev4` and native connector `0.1.1` add Markdown rendering,

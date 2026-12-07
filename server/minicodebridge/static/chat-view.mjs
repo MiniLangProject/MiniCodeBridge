@@ -1,4 +1,6 @@
 import { renderMarkdown } from "./markdown.mjs";
+import { t, getLocale } from "./i18n.mjs";
+import { summarizeMetrics } from "./metrics.mjs";
 
 const TOOL_TYPES = new Set(["tool", "tool-call", "tool-result", "tool_call", "tool_result"]);
 const RUNNING = new Set(["running", "pending", "queued", "in-progress", "in_progress"]);
@@ -66,7 +68,7 @@ function errorSummary(value) {
 }
 
 function titleCase(value) {
-  return String(value || "Event").replaceAll("_", " ").replaceAll("-", " ").replace(/^./, c => c.toUpperCase());
+  return t(String(value || "Event").replaceAll("_", " ").replaceAll("-", " ").replace(/^./, c => c.toUpperCase()));
 }
 
 function toolData(part) {
@@ -75,7 +77,7 @@ function toolData(part) {
   const error = state.error ?? part.error;
   const status = String(state.status || part.status || (error != null ? "failed" : output != null ? "completed" : "recorded"));
   return {
-    name: String(part.tool || part.name || part.toolID || "Tool"),
+    name: String(part.tool || part.name || part.toolID || t("Tool")),
     status,
     input: state.input ?? part.input ?? part.arguments,
     output,
@@ -103,7 +105,7 @@ function segmentsFor(record) {
 
 function rawBlock(parent, label, value) {
   if (value == null) return;
-  parent.append(node("p", "chat-detail-label", label));
+  parent.append(node("p", "chat-detail-label", t(label)));
   const pre = node("pre", "chat-detail-code");
   pre.append(node("code", "", jsonText(value)));
   parent.append(pre);
@@ -124,16 +126,16 @@ function renderActivityItem(segment) {
     rawBlock(content, "Error", tool.error);
     if (tool.input == null && tool.output == null && tool.error == null) rawBlock(content, "Tool record", part);
   } else if (kind === "reasoning") {
-    summary.append(node("span", "chat-detail-name", "Reasoning"));
+    summary.append(node("span", "chat-detail-name", t("Reasoning")));
     if (typeof part.text === "string" && part.text) content.append(renderMarkdown(part.text));
     else rawBlock(content, "Reasoning record", part);
   } else if (kind === "error") {
-    summary.append(node("span", "chat-detail-name", "Response error"));
+    summary.append(node("span", "chat-detail-name", t("Response error")));
     rawBlock(content, "Error", segment.error);
   } else if (kind === "retry") {
-    summary.append(node("span", "chat-detail-name", "Retry scheduled"));
+    summary.append(node("span", "chat-detail-name", t("Retry scheduled")));
     if (Number.isInteger(segment.retry?.attempt) && segment.retry.attempt > 0) {
-      summary.append(node("span", "chat-detail-status", "Attempt " + segment.retry.attempt));
+      summary.append(node("span", "chat-detail-status", t("Attempt {number}", {number: formatNumber(segment.retry.attempt)})));
     }
     rawBlock(content, "Retry details", segment.retry);
   } else {
@@ -142,7 +144,7 @@ function renderActivityItem(segment) {
     rawBlock(content, "Recorded data", part || record.source || record);
   }
   if (typeof record.time === "number" && Number.isFinite(record.time) && record.time > 0) {
-    const time = node("time", "chat-detail-time", new Date(record.time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
+    const time = node("time", "chat-detail-time", new Date(record.time).toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" }));
     time.dateTime = new Date(record.time).toISOString();
     summary.append(time);
   }
@@ -159,12 +161,12 @@ function renderActivity(segments) {
   const labels = [];
   const tools = count("tool"), reasoning = count("reasoning"), events = count("event");
   const errors = count("error"), retries = count("retry");
-  if (tools) labels.push(tools + (tools === 1 ? " tool call" : " tool calls"));
-  if (reasoning) labels.push(reasoning + (reasoning === 1 ? " reasoning note" : " reasoning notes"));
-  if (errors) labels.push(errors + (errors === 1 ? " response error" : " response errors"));
-  if (retries) labels.push(retries + (retries === 1 ? " scheduled retry" : " scheduled retries"));
+  if (tools) labels.push(t(tools === 1 ? "{count} tool call" : "{count} tool calls", {count: formatNumber(tools)}));
+  if (reasoning) labels.push(t(reasoning === 1 ? "{count} reasoning note" : "{count} reasoning notes", {count: formatNumber(reasoning)}));
+  if (errors) labels.push(t(errors === 1 ? "{count} response error" : "{count} response errors", {count: formatNumber(errors)}));
+  if (retries) labels.push(t(retries === 1 ? "{count} scheduled retry" : "{count} scheduled retries", {count: formatNumber(retries)}));
   if (events) {
-    const label = segments.length === 1 && !first.part ? titleCase(first.record.role) : events + (events === 1 ? " event" : " events");
+    const label = segments.length === 1 && !first.part ? titleCase(first.record.role) : t(events === 1 ? "{count} event" : "{count} events", {count: formatNumber(events)});
     labels.push(label);
   }
   summary.append(node("span", "chat-activity-label", labels.join(" · ")));
@@ -180,11 +182,12 @@ function renderActivity(segments) {
       }
     } else if (segment.kind === "error") {
       failed++;
-      failures.push("Response error: " + errorSummary(segment.error));
+      failures.push(t("Response error: {error}", {error: errorSummary(segment.error)}));
     } else if (segment.kind === "retry") {
-      const attempt = Number.isInteger(segment.retry?.attempt) && segment.retry.attempt > 0 ? " " + segment.retry.attempt : "";
+      const label = Number.isInteger(segment.retry?.attempt) && segment.retry.attempt > 0
+        ? t("Retry {number} scheduled", {number: formatNumber(segment.retry.attempt)}) : t("Retry scheduled");
       const reason = segment.retry?.error != null ? ": " + errorSummary(segment.retry.error) : "";
-      failures.push("Retry" + attempt + " scheduled" + reason);
+      failures.push(label + reason);
     } else if (FAILED.has(segment.record.role) || FAILED.has(segment.part?.type)) {
       failed++;
       const text = segment.part?.text || sourceInfo(segment.record).error || sourceInfo(segment.record).message;
@@ -192,9 +195,9 @@ function renderActivity(segments) {
     }
   }
   const badges = node("span", "chat-activity-badges");
-  if (running) badges.append(node("span", "chat-activity-status running", running + " running"));
-  if (failed) badges.append(node("span", "chat-activity-status failed", failed + " failed"));
-  if (retries) badges.append(node("span", "chat-activity-status running", retries + " retrying"));
+  if (running) badges.append(node("span", "chat-activity-status running", t("{count} running", {count: formatNumber(running)})));
+  if (failed) badges.append(node("span", "chat-activity-status failed", t("{count} failed", {count: formatNumber(failed)})));
+  if (retries) badges.append(node("span", "chat-activity-status running", t("{count} retrying", {count: formatNumber(retries)})));
   summary.append(badges);
   activity.append(summary);
   const content = node("div", "chat-activity-content");
@@ -228,7 +231,7 @@ function renderBody(records) {
       } else if (segment.kind === "file") {
         flush();
         const part = segment.part;
-        const file = node("div", "chat-attachment", "Attachment · " + (part.filename || part.name || part.mime || "File"));
+        const file = node("div", "chat-attachment", t("Attachment · {name}", {name: part.filename || part.name || part.mime || t("File")}));
         file.dataset.messageId = record.id;
         body.append(file);
       } else activity.push(segment);
@@ -241,24 +244,93 @@ function renderBody(records) {
 function copyButton(records) {
   const texts = records.flatMap(record => (record.parts || []).filter(part => part.type === "text" && typeof part.text === "string").map(part => part.text));
   if (!texts.some(Boolean)) return null;
-  const button = node("button", "chat-copy", "Copy");
+  const button = node("button", "chat-copy", t("Copy"));
   button.type = "button";
   button.dataset.viewKey = key("copy", records[0], null, 0);
-  button.setAttribute("aria-label", "Copy message text");
+  button.setAttribute("aria-label", t("Copy message text"));
   button.setAttribute("aria-live", "polite");
   button.addEventListener("click", async () => {
     try {
       const clipboard = button.ownerDocument.defaultView?.navigator.clipboard;
       if (!clipboard?.writeText) throw new Error("Clipboard unavailable");
       await clipboard.writeText(texts.join("\n\n"));
-      button.textContent = "Copied";
-      button.setAttribute("aria-label", "Message text copied");
+      button.textContent = t("Copied");
+      button.setAttribute("aria-label", t("Message text copied"));
     } catch {
-      button.textContent = "Select text to copy";
+      button.textContent = t("Select text to copy");
     }
-    setTimeout(() => { button.textContent = "Copy"; button.setAttribute("aria-label", "Copy message text"); }, 2000);
+    setTimeout(() => { button.textContent = t("Copy"); button.setAttribute("aria-label", t("Copy message text")); }, 2000);
   });
   return button;
+}
+
+function formatNumber(value, rate = false) {
+  return new Intl.NumberFormat(getLocale(), {maximumFractionDigits: rate ? (value < 1 ? 3 : 1) : 0}).format(value);
+}
+
+function rateDescription(basis) {
+  if (basis === "stream") return t("Output plus reasoning tokens divided by provider streaming time; excludes first-token waiting and tool execution.");
+  if (basis === "request") return t("Output plus reasoning tokens divided by provider response time; includes first-token waiting and excludes tool execution.");
+  return t("Output plus reasoning tokens divided by the full response duration; includes waiting and tool execution. Streaming timestamps were not reported.");
+}
+
+function appendMetricValues(target, metric, partial = false) {
+  const pendingOnly = metric.pending && !(metric.outputTokens > 0 || metric.reasoningTokens > 0);
+  if (pendingOnly || (metric.outputTokens === null && metric.reasoningTokens === null)) {
+    target.append(node("span", "chat-metrics-note", t(metric.pending ? "Token usage pending" : "Token usage unavailable")));
+    return;
+  }
+  if (metric.outputTokens !== null) {
+    const label = partial ? "{count} reported output tokens" : "{count} output tokens";
+    const output = node("span", "chat-metric", t(label, {count: formatNumber(metric.outputTokens)}));
+    output.title = t("Reported output tokens; excludes input, cache and reasoning tokens.");
+    target.append(output);
+  }
+  if (metric.reasoningTokens !== null && (metric.reasoningTokens > 0 || metric.outputTokens === null)) {
+    target.append(node("span", "chat-metric", t("{count} reasoning tokens", {count: formatNumber(metric.reasoningTokens)})));
+  }
+  if (metric.tokensPerSecond !== null) {
+    const label = metric.durationBasis === "stream" ? "{rate} tokens/s" : "Avg {rate} tokens/s";
+    const rate = node("span", "chat-metric", t(label, {rate: formatNumber(metric.tokensPerSecond, true)}));
+    rate.title = rateDescription(metric.durationBasis);
+    target.append(rate);
+  } else {
+    const rate = node("span", "chat-metrics-note", t("Tokens/s unavailable"));
+    rate.title = t("A rate requires reported output and reasoning counts with valid matching timestamps. It is never estimated from text or browser refreshes.");
+    target.append(rate);
+  }
+  if (metric.pending) target.append(node("span", "chat-metrics-note", t("Reported so far")));
+}
+
+function renderMetrics(records) {
+  const total = summarizeMetrics(records);
+  const footer = node("div", "chat-metrics");
+  footer.setAttribute("aria-label", t("Response usage"));
+  if (total.responseCount === 1) {
+    footer.dataset.messageId = total.responses[0].messageID || records[0].id;
+    appendMetricValues(footer, total.responses[0]);
+    return footer;
+  }
+  appendMetricValues(footer, {...total, pending: total.pendingResponseCount > 0}, !total.allOutput);
+  if (!total.allUsage) {
+    footer.append(node("span", "chat-metrics-note", t("Usage reported for {known} of {total} responses", {
+      known: formatNumber(total.usageResponseCount), total: formatNumber(total.responseCount),
+    })));
+  }
+  const details = node("details", "chat-metrics-steps");
+  details.dataset.viewKey = key("metrics", records[0], null, 0);
+  details.append(node("summary", "", t("{count} model responses", {count: formatNumber(total.responseCount)})));
+  total.responses.forEach((metric, index) => {
+    const row = node("div", "chat-metrics-step");
+    if (metric.messageID) row.dataset.messageId = metric.messageID;
+    const label = node("span", "chat-metrics-note", t("Response {number}", {number: formatNumber(index + 1)}));
+    if (metric.messageID) label.title = metric.messageID;
+    row.append(label);
+    appendMetricValues(row, metric);
+    details.append(row);
+  });
+  footer.append(details);
+  return footer;
 }
 
 function renderGroup(group) {
@@ -269,27 +341,28 @@ function renderGroup(group) {
     article.append(renderBody(records));
     return article;
   }
-  const avatar = node("span", "chat-avatar", role === "user" ? "YOU" : "OC");
+  const avatar = node("span", "chat-avatar", role === "user" ? t("YOU") : "OC");
   avatar.setAttribute("aria-hidden", "true");
   const content = node("div", "chat-turn-content");
   const meta = node("div", "chat-turn-meta");
-  meta.append(node("span", "chat-turn-role", role === "user" ? "You" : "OpenCode"));
+  meta.append(node("span", "chat-turn-role", role === "user" ? t("You") : "OpenCode"));
   const times = records.map(record => record.time).filter(time => typeof time === "number" && Number.isFinite(time) && time > 0);
   if (times.length) {
-    const time = node("time", "chat-turn-time", new Date(times[0]).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
+    const time = node("time", "chat-turn-time", new Date(times[0]).toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" }));
     time.dateTime = new Date(times[0]).toISOString();
-    if (times.length > 1 && times.at(-1) !== times[0]) time.title = "Last activity " + new Date(times.at(-1)).toLocaleTimeString();
+    if (times.length > 1 && times.at(-1) !== times[0]) time.title = t("Last activity {time}", {time: new Date(times.at(-1)).toLocaleTimeString(getLocale())});
     meta.append(time);
   }
   const models = [...new Set(records.filter(record => record.role === "assistant").map(messageModelLabel).filter(Boolean))];
   if (models.length) {
     const model = node("span", "chat-model", models.join(" → "));
-    model.title = "Model: " + models.join(" → ");
+    model.title = t("Model: {model}", {model: models.join(" → ")});
     meta.append(model);
   }
   const copy = copyButton(records);
   if (copy) meta.append(copy);
   content.append(meta, renderBody(records));
+  if (role === "assistant") content.append(renderMetrics(records));
   article.append(avatar, content);
   return article;
 }
@@ -328,7 +401,7 @@ export function renderConversation(container, records) {
     .filter(element => element.scrollTop || element.scrollLeft)
     .map(element => ({ location: locationOf(element), top: element.scrollTop, left: element.scrollLeft }));
   const fragment = document.createDocumentFragment();
-  if (!records.length) fragment.append(node("p", "chat-empty", "This conversation is empty. Send a message to begin."));
+  if (!records.length) fragment.append(node("p", "chat-empty", t("This conversation is empty. Send a message to begin.")));
   else for (const group of groupConversation(records)) fragment.append(renderGroup(group));
   container.replaceChildren(fragment);
   for (const detail of container.querySelectorAll("details[data-view-key]")) {

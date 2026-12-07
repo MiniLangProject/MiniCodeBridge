@@ -6,10 +6,13 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev4` with native connector `0.1.1`.
+This document describes server `0.1.0.dev5` with native connector `0.1.1`.
 The newer connector is required for model catalogs, model selection, renaming
 and deletion. Upgrading keeps the existing pairing and database; the wire
-protocol remains version 1.
+protocol remains version 1. The `0.1.0.dev5` appearance, language, JSON export,
+measurement and administrator statistics features require no additional
+connector build or routes. Additive statistics tables are created automatically
+on server startup; no manual database migration is needed.
 
 The browser probes `GET /api/info` for OpenCode 2. If the route is absent, it
 checks the legacy `GET /global/health` endpoint and uses the OpenCode 1 adapter.
@@ -41,7 +44,8 @@ does not mean that OpenCode has finished working.
 
 ## Model display and selection
 
-The composer loads the selected project's model catalog from local OpenCode.
+The composer loads the selected session directory's model catalog from local OpenCode,
+including a worktree that differs from its project's default directory.
 Choices are grouped by provider. If no model is explicitly selected, the
 interface says **OpenCode default** and reports the last-used model from history
 when available. Historical response headers show the model/provider supplied
@@ -115,6 +119,138 @@ the view reloads the history. The initial native connector may use polling
 without subscribing to OpenCode's event feed; the UI therefore does not promise
 token-by-token streaming.
 
+## Appearance and language
+
+The sign-in page and application header offer English/German and
+System/Light/Dark selections. Browser preferences persist across reloads. System
+appearance follows the operating-system preference; an explicit selection is
+independent of later system changes. A blocked browser storage mechanism does
+not prevent selecting an appearance for the current page.
+
+Language selection changes interface labels, dialogs, portal notices and
+date/number formatting. It does not translate or rewrite original conversation
+text, model/provider identifiers, tool names, tool output or messages supplied
+by OpenCode. Switching language or appearance in the application retains the
+selected conversation and its draft.
+
+## JSON conversation export
+
+**Export JSON** reads the selected session and every available message page
+through the existing authenticated device relay. Its collection is independent
+of the message pages currently rendered by the browser. V2 pages are requested
+newest first and reversed into oldest-first order; V1's original chronological
+array is retained. Overlapping records are deduplicated by original message ID,
+with the first observation retained and the overlap count recorded. Records
+without an ID are retained as returned.
+
+The download is UTF-8 JSON with these top-level fields:
+
+| Field | Meaning |
+| --- | --- |
+| `format` | `minicodebridge.conversation` |
+| `schema_version` | `1` |
+| `source` | Bridge application name, detected OpenCode API version, selected device display metadata and original project metadata |
+| `snapshot` | Start/end timestamps, message/page counts, ordering, overlap count and scope/consistency flags |
+| `session` | Original session metadata read at the end of collection |
+| `session_at_start` | Original session metadata read before the first message page |
+| `messages` | Original OpenCode message records and their nested metadata/parts |
+
+`messages` retains text, reasoning, tool input/output, file references and any
+token, timing, model, error or other metadata supplied in those records. The
+presentation adapter does not replace these with rendered Markdown or grouped
+UI messages. The export adds no browser session or connector credential fields.
+
+The snapshot declares `consistency: "best-effort"` and records whether the
+session metadata changed between the first and final reads. This is a paginated
+read, not an atomic OpenCode backup: an active response may change while pages
+are collected, and the metadata-change flag does not establish that every
+message stayed unchanged. `all_message_pages_collected: true` means that the
+cursor chain was exhausted successfully during that read interval.
+
+The scope is `selected-session`. Separate descendant sessions are not included.
+Existing file data supplied inside an OpenCode record is retained, but externally
+referenced attachments and repository files are not fetched. No provider
+configuration or credential endpoint is requested.
+
+A failed page, repeated/invalid cursor, cancellation, unavailable device or
+exceeded bound stops the export without downloading a partial file. Collected
+source data and the final serialized file are each bounded to **128 MiB** in the
+browser, and collection is bounded to **10,000 pages**. The connector's existing
+**4 MiB local HTTP response** ceiling remains in effect for every page,
+including a V1 service returning its whole history in
+one response. Exporting does not mutate or pause the local conversation.
+
+After initiating the browser download, the interface sends one optional report
+to the owner-authorized, CSRF-protected `POST /api/devices/{id}/exports` endpoint.
+It contains only an export UUID, byte count, message count and page count. The
+report is never automatically retried and neither sends transcript contents
+nor confirms a saved file. This is a bridge statistics endpoint; no additional
+connector route is used.
+
+## Administrator statistics
+
+The administrator-only **Statistics** page and `GET /api/admin/statistics`
+provide aggregate application usage. They do not change another user's device
+ownership or grant transcript access. The API accepts `days=7`, `30` or `90`
+(default `7` when omitted), and returns daily UTC buckets including today, selected-period
+totals, lifetime totals, tracking/generation timestamps and current inventory.
+
+HTTP accounting measures request payload bytes actually read and response
+chunks emitted, including static assets, health checks and SSE. Complete
+connector WebSocket payloads have separate counters. The totals exclude
+headers, TLS, framing, compression, WebSocket control frames, unread request
+bodies and other containers, and do not establish remote receipt.
+
+History counters record unique original IDs when first observed in supported
+successful session/history reads, using hashes scoped to the paired device and
+session for deduplication. Repeated polling, pagination and exports do not
+recount the same ID. The observation date can differ from the message's creation
+date; unopened history is absent, and a local deletion does not remove earlier
+observations. These totals describe bridge observations, not the current size
+of every local OpenCode database. Accepted web prompts and client-reported
+initiated JSON downloads are separate activity counters.
+
+Only counters, timestamps and hashed record identifiers are retained for these
+statistics; chat contents and credentials are not stored. They persist with the
+SQLite database, without a reset or automatic retention purge. The UI warns
+when capture failures may have left totals incomplete. See
+[server accounting definitions](../server/README.md#administrator-statistics)
+for the exact transfer scope, export-report bounds and inventory semantics.
+
+## Token counts and response rates
+
+Measurements use original assistant records: V1 `info.tokens`/`info.time`, or
+V2 `tokens`/`time`. Counts must be nonnegative safe integers; missing or invalid
+values are unavailable rather than inferred from the text.
+
+- **Output tokens** are `tokens.output` and exclude reasoning.
+- **Reasoning tokens** are reported separately from `tokens.reasoning`.
+- The generated-token numerator for a rate is **output + reasoning**; both
+  counts must be reported. Input and cache tokens are excluded.
+
+The timestamp fields are interpreted as Unix **milliseconds**. A response rate
+requires positive elapsed time with valid, consistently ordered timestamps:
+
+| Available timing fields | Calculation | Meaning shown in the UI |
+| --- | --- | --- |
+| `firstToken`, `streamed` | `(output + reasoning) / ((streamed - firstToken) / 1000)` | **tokens/s**, provider streaming interval; excludes first-token waiting and tool execution |
+| `created`, `streamed`, no `firstToken` | `(output + reasoning) / ((streamed - created) / 1000)` | **Avg tokens/s**, provider response interval including first-token waiting, excluding tool execution |
+| `created`, `completed`, no `streamed` | `(output + reasoning) / ((completed - created) / 1000)` | **Avg tokens/s**, full response interval including waiting and tool execution |
+
+The rate tooltip describes which interval was used. Missing, inconsistent or
+zero-duration timestamps produce **Tokens/s unavailable**. A response still
+running can show pending or reported-so-far counts, but the browser never derives
+generation speed from its polling cadence. These displays refresh through the
+same conversation reads and do not imply token-by-token event forwarding.
+
+Visual groups sum each original assistant message once. If some responses lack
+usage, totals are marked as reported/partial with coverage. A grouped rate is
+the sum of generated tokens divided by the sum of measured durations, and is
+shown only when all responses have counts, valid durations and the same timing
+basis. Expandable individual response rows retain their own values when a
+group-wide rate cannot be calculated. Original input/cache fields remain
+available in JSON exports for further analysis.
+
 ## Rendering and current boundaries
 
 The UI renders both legacy `info`/`parts` messages and V2 `type`/`content`
@@ -162,6 +298,9 @@ versions during integration testing.
 - [OpenCode 1 documentation](https://opencode.ai/v1/docs)
 - [Legacy API type definitions](https://github.com/anomalyco/opencode/blob/v1/packages/sdk/js/src/v2/gen/types.gen.ts)
 - [Legacy session deletion implementation](https://github.com/anomalyco/opencode/blob/v1/packages/opencode/src/session/session.ts)
+- [Current message timing schema](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/session-message.ts)
+- [Current token usage schema](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/token-usage.ts)
+- [OpenCode turn measurements](https://github.com/anomalyco/opencode/blob/dev/packages/util/src/session-turn.ts)
 
 The JavaScript adapter is in `server/minicodebridge/static/opencode.mjs`.
 From the repository root, install the pinned development dependencies and run

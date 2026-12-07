@@ -56,13 +56,17 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
             item["revision"] += 1
         if "model" in value:
             item["sessions"]["ses_primary"]["model"] = value["model"]
-        for key in ("postMode", "failDetail", "failCatalog"):
+        for key in ("postMode", "failDetail", "failCatalog", "long_history", "failHistoryPage", "holdHistoryPage"):
             if key in value:
                 item[key] = value[key]
+        if "holdHistoryPage" in value:
+            gate = history_gates[value.get("device", "Windows workstation")]
+            gate.clear() if value["holdHistoryPage"] else gate.set()
         return jsonify(ok=True)
 
     with app.app_context():
         db.create_user("reviewer", "browser-fixture-password")
+        db.create_user("administrator", "browser-fixture-admin-password", is_admin=True)
     client = app.test_client()
     client.get("/login")
     with client.session_transaction() as state:
@@ -93,6 +97,7 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
 """
     devices = {}
     records = []
+    history_gates = {}
     for label, api_version, agent_version in (("Windows workstation", 2, "0.1.1"), ("Linux legacy API", 1, "0.1.1"), ("Older connector", 2, "0.1.0")):
         code = client.post("/api/pairing-codes", headers=headers, json={}).json["code"]
         paired = app.test_client().post("/api/agent/register", json={"code": code, "name": label, "platform": "windows" if api_version == 2 else "linux", "version": agent_version}).json
@@ -104,13 +109,17 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
         }
         entry = {"id": device_id, "version": api_version, "agent": agent_version, "sessions": sessions, "fail": None, "revision": 0}
         devices[label] = entry
+        history_gate = threading.Event()
+        history_gate.set()
+        history_gates[label] = history_gate
         socket = FixtureSocket()
         connection = AgentConnection(device_id, socket)
         with app.app_context():
             app.extensions["bridge"].attach(connection, lambda device_id=device_id: db.device_authorized(device_id))
 
-        def respond(message, entry=entry, connection=connection):
+        def respond(message, entry=entry, connection=connection, history_gate=history_gate):
             method, path = message["method"], urlsplit(message["path"]).path
+            query = parse_qs(urlsplit(message["path"]).query)
             body = json.loads(message["body"]) if message.get("body") else None
             records.append({"device": entry["id"], "method": method, "path": message["path"], "body": body})
             status, payload = 200, {}
@@ -129,7 +138,6 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                     {"id": "chat-fast", "providerID": "local-provider", "name": "Fast model", "enabled": True},
                     {"id": "chat-deep", "providerID": "local-provider", "name": "Reasoning model", "enabled": True},
                 ]}
-                query = parse_qs(urlsplit(message["path"]).query)
                 location = query.get("location[directory]", query.get("directory", [""]))[0]
                 if location.endswith("-worktree"):
                     payload = {"data": [{"id": "worktree-model", "providerID": "worktree-provider", "name": "Worktree model", "enabled": True}]}
@@ -145,17 +153,37 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                 elif path.endswith("/message"):
                     messages = [
                         {"id": "msg_user", "role": "user", "time": {"created": 1796633400000}, "content": [{"type": "text", "text": "Wie ist der aktuelle Stand?"}]},
-                        {"id": "msg_think", "role": "assistant", "parentID": "msg_user", "time": {"created": 1796633410000}, "model": {"id": "chat-fast", "providerID": "local-provider"}, "content": [{"id": "part_think", "type": "reasoning", "text": "Ich prüfe die Änderungen **Schritt für Schritt**."}, {"id": "part_tool", "type": "tool", "tool": "shell", "state": {"status": "completed", "input": {"command": "git status"}, "content": [{"type": "text", "text": "working tree clean"}]}}]},
-                        {"id": "msg_answer", "role": "assistant", "parentID": "msg_user", "time": {"created": 1796633420000}, "model": {"id": "chat-fast", "providerID": "local-provider"}, "content": [{"type": "text", "text": sample_markdown}]},
+                        {"id": "msg_think", "role": "assistant", "parentID": "msg_user", "time": {"created": 1796633410000, "firstToken": 1796633410100, "streamed": 1796633412100, "completed": 1796633413000}, "tokens": {"input": 1200, "output": 12, "reasoning": 18, "cache": {"read": 400, "write": 100}}, "model": {"id": "chat-fast", "providerID": "local-provider"}, "content": [{"id": "part_think", "type": "reasoning", "text": "Ich prüfe die Änderungen **Schritt für Schritt**."}, {"id": "part_tool", "type": "tool", "tool": "shell", "state": {"status": "completed", "input": {"command": "git status"}, "content": [{"type": "text", "text": "working tree clean"}]}}]},
+                        {"id": "msg_answer", "role": "assistant", "parentID": "msg_user", "time": {"created": 1796633420000, "firstToken": 1796633420200, "streamed": 1796633424200, "completed": 1796633424500}, "tokens": {"input": 1600, "output": 80, "reasoning": 20, "cache": {"read": 800, "write": 0}}, "model": {"id": "chat-fast", "providerID": "local-provider"}, "content": [{"type": "text", "text": sample_markdown}]},
                         {"id": "msg_idle", "type": "idle", "time": {"created": 1796633430000}, "revision": entry["revision"]},
                     ]
                     if sid != "ses_primary":
                         messages = [{"id": "msg_other", "role": "user", "content": [{"type": "text", "text": "Andere Session"}]}]
+                    elif entry.get("long_history"):
+                        # The visible workspace starts with four records. Export
+                        # must fetch this older history from every source page.
+                        older = [
+                            {"id": f"msg_archive_{index:03d}", "role": "assistant" if index % 2 else "user", "time": {"created": 1796633300000 + index * 1000}, "content": [{"id": f"part_archive_{index:03d}", "type": "text", "text": f"Unveränderter Archivtext {index}: äöü ✓"}]}
+                            for index in range(56)
+                        ]
+                        messages = older + messages
                     if entry["version"] == 1:
+                        for item in messages:
+                            if item.get("role") == "assistant" and "streamed" in item.get("time", {}):
+                                source_time = item["time"]
+                                item["time"] = {"created": source_time["created"], "completed": source_time["created"] + source_time["streamed"] - source_time["firstToken"]}
                         messages = [{"info": {**m, "modelID": "chat-fast", "providerID": "local-provider"}, "parts": m.get("content", [])} for m in messages]
+                        payload = {"data": messages}
                     else:
                         messages.reverse()
-                    payload = {"data": messages}
+                        offset = int(query.get("cursor", ["history-0"])[0].removeprefix("history-"))
+                        limit = int(query.get("limit", ["50"])[0])
+                        following = offset + limit
+                        payload = {"data": messages[offset:following], "cursor": {"next": f"history-{following}" if following < len(messages) else None}}
+                        if offset and entry.get("holdHistoryPage"):
+                            history_gate.wait(timeout=6)
+                        if offset and entry.get("failHistoryPage"):
+                            status, payload = 503, {"error": "History page unavailable"}
                 elif method == "PATCH":
                     session["title"] = body["title"]
                     status, payload = 204, None
@@ -190,7 +218,7 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
     server = make_server("127.0.0.1", 0, app, threaded=True, request_handler=QuietHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        result = subprocess.run(["node", str(Path(__file__).with_name("workspace.mjs")), f"http://127.0.0.1:{server.server_port}", os.environ.get("MCB_BROWSER_SCREENSHOT_DIR", str(Path(temporary) / "screenshots"))], check=False, timeout=100)
+        result = subprocess.run(["node", str(Path(__file__).with_name("workspace.mjs")), f"http://127.0.0.1:{server.server_port}", os.environ.get("MCB_BROWSER_SCREENSHOT_DIR", str(Path(temporary) / "screenshots"))], check=False, timeout=180)
     finally:
         server.shutdown()
     raise SystemExit(result.returncode)

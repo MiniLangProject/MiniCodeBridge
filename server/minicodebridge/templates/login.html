@@ -1,45 +1,52 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ ui_language }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light dark">
+  <script src="{{ url_for('static', filename='theme-init.js') }}"></script>
   <meta name="referrer" content="same-origin">
-  <title>Sign in · MiniCodeBridge</title>
+  <title data-i18n="Sign in · MiniCodeBridge">{{ _("Sign in · MiniCodeBridge") }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
+  <script type="module" src="{{ url_for('static', filename='preferences.mjs') }}"></script>
 </head>
 <body class="login-page">
+  <form method="get" action="/login" class="login-preferences" data-preferences-form><div class="display-preferences">
+      <label class="preference-control"><span data-i18n="Language">{{ _("Language") }}</span><select data-language-select name="lang" data-i18n-aria-label="Language" aria-label="{{ _("Language") }}"><option value="en"{% if ui_language == 'en' %} selected{% endif %}>English</option><option value="de"{% if ui_language == 'de' %} selected{% endif %}>Deutsch</option></select></label>
+      <label class="preference-control"><span data-i18n="Appearance">{{ _("Appearance") }}</span><select data-theme-select data-i18n-aria-label="Appearance" aria-label="{{ _("Appearance") }}"><option value="system" data-i18n="System">{{ _("System") }}</option><option value="light" data-i18n="Light">{{ _("Light") }}</option><option value="dark" data-i18n="Dark">{{ _("Dark") }}</option></select></label>
+    </div><noscript><button class="button secondary" type="submit">{{ _("Apply") }}</button></noscript></form>
   <main class="login-shell">
     <section class="login-story" aria-labelledby="welcome-title">
-      <a class="brand" href="/" aria-label="MiniCodeBridge home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>MiniCode<span class="brand-light">Bridge</span></span></a>
+      <a class="brand" href="/" aria-label="{{ _("MiniCodeBridge home") }}" data-i18n-aria-label="MiniCodeBridge home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>MiniCode<span class="brand-light">Bridge</span></span></a>
       <div class="login-intro">
-        <p class="eyebrow">YOUR LOCAL WORKSPACE, CONNECTED</p>
-        <h1 id="welcome-title">Pick up where<br>you left off.</h1>
-        <p class="login-description">Your OpenCode projects and conversations, accessible from your browser. The work stays on your computer.</p>
-        <div class="connection-illustration" aria-hidden="true"><span class="connection-node">YOUR COMPUTER</span><span class="connection-line"></span><span class="connection-node accent-node">YOUR BROWSER</span></div>
+        <p class="eyebrow" data-i18n="YOUR LOCAL WORKSPACE, CONNECTED">{{ _("YOUR LOCAL WORKSPACE, CONNECTED") }}</p>
+        <h1 id="welcome-title" data-i18n="Pick up where you left off.">{{ _("Pick up where you left off.") }}</h1>
+        <p class="login-description" data-i18n="Your OpenCode projects and conversations, accessible from your browser. The work stays on your computer.">{{ _("Your OpenCode projects and conversations, accessible from your browser. The work stays on your computer.") }}</p>
+        <div class="connection-illustration" aria-hidden="true"><span class="connection-node" data-i18n="YOUR COMPUTER">{{ _("YOUR COMPUTER") }}</span><span class="connection-line"></span><span class="connection-node accent-node" data-i18n="YOUR BROWSER">{{ _("YOUR BROWSER") }}</span></div>
       </div>
-      <p class="muted small">A MiniLang Project application</p>
+      <p class="muted small" data-i18n="A MiniLang Project application">{{ _("A MiniLang Project application") }}</p>
     </section>
     <section class="login-card" aria-labelledby="signin-title">
-      <p class="eyebrow">WELCOME BACK</p>
-      <h2 id="signin-title">Sign in to your bridge</h2>
-      <p class="muted">Use the account provided by your administrator.</p>
+      <p class="eyebrow" data-i18n="WELCOME BACK">{{ _("WELCOME BACK") }}</p>
+      <h2 id="signin-title" data-i18n="Sign in to your bridge">{{ _("Sign in to your bridge") }}</h2>
+      <p class="muted" data-i18n="Use the account provided by your administrator.">{{ _("Use the account provided by your administrator.") }}</p>
       {% set success_messages = get_flashed_messages(category_filter=["success"]) %}
       {% if request.args.get('password_changed') == '1' %}
-      <div class="notice" role="status">Password changed. Sign in with your new password.</div>
+      <div class="notice" role="status" data-i18n="Password changed. Sign in with your new password.">{{ _("Password changed. Sign in with your new password.") }}</div>
       {% else %}
-      {% for message in success_messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
+      {% for message in success_messages %}<div class="notice" role="status" data-i18n="{{ message }}">{{ _(message) }}</div>{% endfor %}
       {% endif %}
-      {% if error %}<div class="notice notice-error" role="alert">{{ error }}</div>{% endif %}
+      {% if error %}<div class="notice notice-error" role="alert" data-i18n="{{ error }}">{{ _(error) }}</div>{% endif %}
       <form method="post" action="/login" class="stack-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <label for="username">Username</label>
+        <label for="username" data-i18n="Username">{{ _("Username") }}</label>
         <input id="username" name="username" type="text" autocomplete="username" maxlength="64" required autofocus value="{{ request.form.get('username', '') }}">
-        <label for="password">Password</label>
+        <label for="password" data-i18n="Password">{{ _("Password") }}</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button class="button primary wide" type="submit">Sign in <span aria-hidden="true">→</span></button>
+        <button class="button primary wide" type="submit"><span data-i18n="Sign in">{{ _("Sign in") }}</span> <span aria-hidden="true">→</span></button>
       </form>
-      <p class="login-footnote">Account access is managed by your administrator.</p>
+      <p class="login-footnote" data-i18n="Account access is managed by your administrator.">{{ _("Account access is managed by your administrator.") }}</p>
     </section>
   </main>
 </body>

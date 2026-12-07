@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium as playwright } from "playwright-core";
 
@@ -11,19 +11,24 @@ const browser = await playwright.launch({
   executablePath: process.env.MCB_BROWSER_EXECUTABLE || undefined,
   headless: true,
 });
-const context = await browser.newContext({viewport: {width: 1440, height: 1100}, permissions: ["clipboard-read", "clipboard-write"]});
+const context = await browser.newContext({viewport: {width: 1440, height: 1100}, locale: "en-GB", timezoneId: "Europe/Berlin", colorScheme: "dark", acceptDownloads: true, permissions: ["clipboard-read", "clipboard-write"]});
 const page = await context.newPage();
 page.setDefaultTimeout(7000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 const external = [];
-page.on("request", (request) => {if (!request.url().startsWith(base)) external.push(request.url());});
+page.on("request", (request) => {if (!request.url().startsWith(base) && !request.url().startsWith("blob:" + base)) external.push(request.url());});
+const downloads = [];
+page.on("download", (download) => downloads.push(download));
+let adminPage;
 let checks = 0;
 function check(value, message) { assert.ok(value, message); checks++; }
 const fixture = async () => (await context.request.get(base + "/_fixture")).json();
 const mutateFixture = (value) => context.request.post(base + "/_fixture", {data: value});
 const waitText = (selector, text) => page.waitForFunction(({selector, text}) => document.querySelector(selector)?.textContent.includes(text), {selector, text});
 const waitEnabled = (selector) => page.waitForFunction((selector) => !document.querySelector(selector)?.disabled, selector);
+const waitTheme = (theme) => page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
+const waitLanguage = (language) => page.waitForFunction(language => document.documentElement.lang === language, language);
 const openSession = async (label = "MiniCodeBridge · Überblick") => {
   await page.locator("#session-list .session-item").filter({hasText: label}).click();
   await page.waitForSelector("#composer-form:not([hidden])");
@@ -31,10 +36,30 @@ const openSession = async (label = "MiniCodeBridge · Überblick") => {
 };
 try {
   await page.goto(base + "/login");
+  check(await page.locator("html").getAttribute("data-theme") === "dark" && await page.locator("[data-theme-select]").inputValue() === "system", "initial system theme follows the browser colour scheme");
+  const darkLoginBackground = await page.locator("body").evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.selectOption("[data-theme-select]", "light");
+  await waitTheme("light");
+  check(await page.locator("body").evaluate(el => getComputedStyle(el).backgroundColor) !== darkLoginBackground, "light mode changes the rendered login background");
+  await page.selectOption("[data-language-select]", "de");
+  await waitLanguage("de");
+  check(await page.locator("#signin-title").textContent() === "Bei deiner Bridge anmelden", "login labels switch to German");
+  await page.reload();
+  check(await page.locator("[data-language-select]").inputValue() === "de" && await page.locator("html").getAttribute("lang") === "de", "German preference persists on login reload");
+  check(await page.locator("[data-theme-select]").inputValue() === "light" && await page.locator("html").getAttribute("data-theme") === "light", "light preference persists on login reload");
+  await page.screenshot({path: join(screenshotDir, "login-light-de.png")});
   await page.fill("#username", "reviewer");
   await page.fill("#password", "browser-fixture-password");
-  await page.click('button[type="submit"]');
+  await page.click('form[method="post"] button[type="submit"]');
   await page.waitForSelector("#device-select option:nth-child(4)", {state: "attached"});
+  check(await page.locator("[data-language-select]").inputValue() === "de" && await page.locator("[data-theme-select]").inputValue() === "light", "login preferences carry into the workspace");
+  await page.reload();
+  await page.waitForSelector("#device-select option:nth-child(4)", {state: "attached"});
+  check(await page.locator("html").getAttribute("lang") === "de" && await page.locator("html").getAttribute("data-theme") === "light", "workspace reload retains appearance and language");
+  await page.selectOption("[data-language-select]", "en");
+  await waitLanguage("en");
+  await page.selectOption("[data-theme-select]", "dark");
+  await waitTheme("dark");
   await page.selectOption("#device-select", {label: "Windows workstation"});
   await page.waitForSelector("#session-list .session-item");
   await openSession();
@@ -47,10 +72,19 @@ try {
   check(await page.locator(".chat-activity[open]").count() === 0, "activity collapsed initially");
   check(await page.locator("#model-select").inputValue() === '["local-provider","chat-fast",""]', "current model selected");
   check((await page.locator(".chat-model").allTextContents()).some(t => t.includes("chat-fast")), "historical model visible");
+  const metricValues = () => page.locator(".chat-metrics > .chat-metric").allTextContents();
+  check(JSON.stringify(await metricValues()) === JSON.stringify(["92 output tokens", "38 reasoning tokens", "21.7 tokens/s"]), "grouped usage and duration-weighted provider speed are exact");
+  await page.locator(".chat-metrics-steps > summary").click();
+  check((await page.locator('.chat-metrics-step[data-message-id="msg_think"]').textContent()).includes("12 output tokens") && (await page.locator('.chat-metrics-step[data-message-id="msg_think"]').textContent()).includes("15 tokens/s"), "first actual model response retains original ID and reported measurements");
+  check((await page.locator('.chat-metrics-step[data-message-id="msg_answer"]').textContent()).includes("80 output tokens") && (await page.locator('.chat-metrics-step[data-message-id="msg_answer"]').textContent()).includes("25 tokens/s"), "final actual model response has its own token count and speed");
+  check((await page.locator(".chat-metrics > .chat-metric").last().getAttribute("title")).includes("excludes first-token waiting and tool execution"), "rate explains the actual measured provider interval");
   await page.locator(".markdown-copy").click();
   check((await page.evaluate(() => navigator.clipboard.readText())).includes("minicodebridge-agent.exe connect"), "code copy works in real browser");
   await page.locator("#conversation-scroll").evaluate(el => {el.scrollTop = 0;});
   await page.screenshot({path: join(screenshotDir, "workspace-desktop.png")});
+  await page.screenshot({path: join(screenshotDir, "workspace-dark-en-desktop.png")});
+  await page.locator(".chat-metrics").scrollIntoViewIfNeeded();
+  await page.screenshot({path: join(screenshotDir, "workspace-dark-en-metrics.png")});
   await page.locator(".chat-activity-summary").first().click();
   await page.locator(".chat-detail-summary").first().click();
   await mutateFixture({revision: true});
@@ -118,6 +152,108 @@ try {
   check(await page.inputValue("#prompt-input") === "Mein Entwurf bleibt bestehen.", "session switch retains draft");
   await page.click("#model-refresh");
   await waitEnabled("#model-select");
+
+  // Preferences update the live conversation without resetting its local UI.
+  if (!await page.locator(".chat-activity").first().evaluate(el => el.open)) await page.locator(".chat-activity-summary").first().click();
+  if (!await page.locator(".chat-detail").first().evaluate(el => el.open)) await page.locator(".chat-detail-summary").first().click();
+  if (!await page.locator(".chat-metrics-steps").evaluate(el => el.open)) await page.locator(".chat-metrics-steps > summary").click();
+  const rawChatSelector = ".markdown-body h2, .markdown-body p, .markdown-body li, .markdown-body table, .markdown-code pre";
+  const rawChatBeforeLanguage = await page.locator(rawChatSelector).allTextContents();
+  const englishSessionDate = await page.locator(".session-item.active [data-date-value]").textContent();
+  const selectedModelBeforeLanguage = await page.inputValue("#model-select");
+  const darkPanelBackground = await page.locator(".conversation-panel").evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.selectOption("[data-theme-select]", "system");
+  await page.emulateMedia({colorScheme: "light"});
+  await waitTheme("light");
+  check(await page.locator("[data-theme-select]").inputValue() === "system", "system appearance follows light media without changing the saved choice");
+  await page.emulateMedia({colorScheme: "dark"});
+  await waitTheme("dark");
+  check(await page.locator("html").getAttribute("data-theme") === "dark", "system appearance follows live dark media changes");
+  await page.selectOption("[data-theme-select]", "light");
+  await waitTheme("light");
+  check(await page.locator(".conversation-panel").evaluate(el => getComputedStyle(el).backgroundColor) !== darkPanelBackground, "light theme changes rendered conversation colours");
+  await page.selectOption("[data-language-select]", "de");
+  await waitLanguage("de");
+  check((await page.locator("#send-button").textContent()).includes("Nachricht senden") && await page.locator("#rename-session-button").textContent() === "Umbenennen", "workspace actions switch to German");
+  check(JSON.stringify(await metricValues()) === JSON.stringify(["92 Ausgabetokens", "38 Reasoning-Tokens", "21,7 Tokens/s"]), "German metrics localize labels and decimal separators");
+  check(await page.locator(".chat-metrics-steps > summary").textContent() === "2 Modellantworten", "model response details are localized");
+  check(await page.locator(".markdown-copy").getAttribute("aria-label") === "Code kopieren", "Markdown controls are localized accessibly");
+  const germanDate = await page.locator(".session-item.active [data-date-value]").textContent();
+  const expectedGermanDate = await page.evaluate(() => new Date(1796633400000).toLocaleDateString("de-DE", {month: "short", day: "numeric"}));
+  check(germanDate === expectedGermanDate && germanDate !== englishSessionDate, "session dates reformat for the selected language");
+  check(JSON.stringify(await page.locator(rawChatSelector).allTextContents()) === JSON.stringify(rawChatBeforeLanguage), "language switching preserves untranslated original chat and code");
+  check(await page.inputValue("#model-select") === selectedModelBeforeLanguage && (await page.locator("#model-status").textContent()).includes("Reasoning model"), "language switching preserves model identifiers and the original model name");
+  check(await page.inputValue("#prompt-input") === "Mein Entwurf bleibt bestehen." && (await page.locator(".session-item.active .session-title").textContent()).startsWith("Umbenannt <svg"), "language switching preserves draft and selected conversation");
+  check(await page.locator(".chat-activity[open]").count() === 1 && await page.locator(".chat-detail[open]").count() === 1 && await page.locator(".chat-metrics-steps[open]").count() === 1, "language switching preserves nested activity and measurement disclosures");
+  await page.locator("#conversation-scroll").evaluate(el => {el.scrollTop = 0;});
+  await page.screenshot({path: join(screenshotDir, "workspace-light-de-desktop.png")});
+  await page.locator(".chat-metrics").scrollIntoViewIfNeeded();
+  await page.screenshot({path: join(screenshotDir, "workspace-light-de-metrics.png")});
+  for (const width of [390, 320]) {
+    await page.setViewportSize({width, height: 844});
+    await page.locator(".chat-metrics").scrollIntoViewIfNeeded();
+    await page.screenshot({path: join(screenshotDir, "workspace-light-de-mobile-" + width + ".png")});
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "German light-mode document fits the " + width + "px viewport");
+    const composerButton = await page.locator("#send-button").boundingBox();
+    check(composerButton && composerButton.x >= 0 && composerButton.x + composerButton.width <= width && composerButton.y + composerButton.height <= 844, "German send button remains reachable at " + width + "px");
+    check(await page.locator("[data-language-select]").isVisible() && await page.locator("[data-theme-select]").isVisible(), "display preferences remain available at " + width + "px");
+  }
+  await page.setViewportSize({width: 1440, height: 1100});
+  await page.selectOption("[data-language-select]", "en");
+  await waitLanguage("en");
+  await page.selectOption("[data-theme-select]", "dark");
+  await waitTheme("dark");
+  check((await metricValues()).includes("21.7 tokens/s") && await page.locator(".session-item.active [data-date-value]").textContent() === englishSessionDate, "English number and date formatting are restored");
+
+  // The download must read all authoritative pages, not serialize visible rows.
+  check(await page.locator('[data-message-id^="msg_archive_"]').count() === 0, "older export history is not present in the cached visible transcript");
+  await mutateFixture({long_history: true});
+  const recordsBeforeExport = (await fixture()).records.length;
+  const downloadEvent = page.waitForEvent("download");
+  await page.click("#export-session-button");
+  const download = await downloadEvent;
+  const exportedText = await readFile(await download.path(), "utf8");
+  const exported = JSON.parse(exportedText);
+  await waitText("#workspace-notice", "Conversation exported: 60 messages.");
+  check(download.suggestedFilename().startsWith("minicodebridge-ses_primary-") && download.suggestedFilename().endsWith(".json"), "completed chat downloads as an identified JSON file");
+  check(exported.format === "minicodebridge.conversation" && exported.schema_version === 1, "JSON export has an explicit versioned format");
+  const expectedMessageIDs = [...Array.from({length: 56}, (_, index) => "msg_archive_" + String(index).padStart(3, "0")), "msg_user", "msg_think", "msg_answer", "msg_idle"];
+  check(JSON.stringify(exported.messages.map(item => item.id)) === JSON.stringify(expectedMessageIDs), "JSON contains every original message ID in chronological order across pages");
+  check(exported.snapshot.all_message_pages_collected === true && exported.snapshot.message_count === 60 && exported.snapshot.page_count === 2, "download metadata confirms all sixty records and both pages");
+  check(exported.snapshot.scope === "selected-session" && exported.snapshot.descendant_sessions_included === false && exported.snapshot.consistency === "best-effort", "download states its session and live-snapshot scope");
+  check(exported.source.project.id === "project-demo" && exported.source.project.canonical === "K:\\Projects\\MiniCodeBridge" && exported.source.device.name === "Windows workstation", "download includes original project and selected computer metadata");
+  check(exported.session.id === "ses_primary" && exported.session.title === "Umbenannt <svg onload=alert(1)> ✓" && exported.session.model.id === "chat-deep" && exported.session_at_start.id === "ses_primary", "download retains exact original session metadata at both read boundaries");
+  const exportedThink = exported.messages.find(item => item.id === "msg_think");
+  const exportedAnswer = exported.messages.find(item => item.id === "msg_answer");
+  check(exportedThink.content.find(part => part.id === "part_think").text === "Ich prüfe die Änderungen **Schritt für Schritt**." && exportedThink.content.find(part => part.id === "part_tool").state.input.command === "git status", "download retains raw reasoning and complete tool data");
+  check(exportedThink.tokens.output === 12 && exportedThink.tokens.reasoning === 18 && exportedThink.tokens.cache.read === 400 && exportedThink.time.streamed - exportedThink.time.firstToken === 2000 && exportedAnswer.tokens.output === 80 && exportedAnswer.time.streamed - exportedAnswer.time.firstToken === 4000, "download retains exact token, cache and provider timing fields");
+  check(exported.messages[0].content[0].text === "Unveränderter Archivtext 0: äöü ✓" && exportedAnswer.content[0].text.includes("```powershell"), "download retains Unicode and source Markdown instead of rendered HTML");
+  check(Object.keys(exported.source.device).sort().join(",") === "connector_version,id,name,platform" && !/"(?:csrf_token|token_hash|password_hash|agent_token|device_token|authorization)"/i.test(exportedText), "export metadata adds no browser or connector credential fields");
+  state = await fixture();
+  const exportReads = state.records.slice(recordsBeforeExport);
+  check(exportReads.every(record => record.method === "GET") && exportReads.some(record => record.path.includes("cursor=history-50")) && exportReads.filter(record => record.path === "/api/session/ses_primary").length >= 2, "complete export uses scoped source reads and follows the pagination cursor");
+  check(await page.inputValue("#prompt-input") === "Mein Entwurf bleibt bestehen.", "JSON download preserves the unsent draft");
+
+  await mutateFixture({failHistoryPage: true});
+  await page.click("#export-session-button");
+  await waitText("#workspace-notice", "History page unavailable");
+  await waitText("#export-session-button", "Export JSON");
+  check(downloads.length === 1 && await page.locator("#workspace-notice").evaluate(el => el.classList.contains("notice-error")), "a failed second page never downloads a partial conversation");
+  await mutateFixture({failHistoryPage: false, holdHistoryPage: true});
+  const pendingHistory = page.waitForRequest(request => request.url().startsWith(base + "/api/devices/") && request.postDataJSON()?.path?.includes("cursor=history-50"));
+  await page.click("#export-session-button");
+  await pendingHistory;
+  await waitText("#export-session-button", "Cancel export");
+  await page.click("#export-session-button");
+  await mutateFixture({holdHistoryPage: false});
+  await waitText("#workspace-notice", "Export cancelled.");
+  await waitText("#export-session-button", "Export JSON");
+  check(downloads.length === 1, "cancelling while an older page is pending produces no partial download");
+  check(await page.inputValue("#prompt-input") === "Mein Entwurf bleibt bestehen.", "failed and cancelled downloads preserve the unsent draft");
+  await mutateFixture({long_history: false});
+  await page.click("#refresh-chat-button");
+  await page.waitForFunction(() => document.querySelectorAll(".chat-turn-assistant").length === 1);
+
   await page.setViewportSize({width: 390, height: 844});
   await page.locator("#conversation-scroll").evaluate(el => {el.scrollTop = 0;});
   await page.screenshot({path: join(screenshotDir, "workspace-mobile.png")});
@@ -144,6 +280,8 @@ try {
   await page.waitForSelector("#session-list .session-item");
   await openSession();
   await waitEnabled("#model-select");
+  check((await metricValues()).includes("92 output tokens") && (await metricValues()).includes("Avg 21.7 tokens/s"), "legacy info usage renders with an explicitly averaged full-response rate");
+  check((await page.locator(".chat-metrics > .chat-metric").last().getAttribute("title")).includes("includes waiting and tool execution"), "legacy speed explains the limits of completed-minus-created timing");
   await page.selectOption("#model-select", '["local-provider","chat-deep",""]');
   await waitText("#model-status", "Selected for your next message");
   await page.fill("#prompt-input", "Test prompt");
@@ -153,6 +291,70 @@ try {
   const v1prompt = state.records.find(r => r.path.includes("/prompt_async"));
   check(v1prompt?.body.model.providerID === "local-provider" && v1prompt.body.model.modelID === "chat-deep", "v1 selected model included in next prompt");
   check(v1prompt.path.includes("directory="), "v1 mutation directory scoped");
+
+  // Statistics use aggregates from these real bridge requests, never user chats.
+  check(await page.locator("#statistics-nav").isHidden(), "ordinary users do not see administrator statistics navigation");
+  check((await context.request.get(base + "/api/admin/statistics?days=30")).status() === 403, "ordinary users cannot access the statistics API directly");
+  const adminContext = await browser.newContext({viewport: {width: 1440, height: 1100}, locale: "en-GB", timezoneId: "Europe/Berlin", colorScheme: "light"});
+  adminPage = await adminContext.newPage();
+  adminPage.setDefaultTimeout(7000);
+  adminPage.on("pageerror", error => errors.push("statistics: " + error.message));
+  adminPage.on("request", request => {if (!request.url().startsWith(base)) external.push(request.url());});
+  await adminPage.goto(base + "/login");
+  await adminPage.fill("#username", "administrator");
+  await adminPage.fill("#password", "browser-fixture-admin-password");
+  await adminPage.click('form[method="post"] button[type="submit"]');
+  await adminPage.waitForSelector("#statistics-nav:not([hidden])");
+  const firstStatisticsResponse = adminPage.waitForResponse(response => response.url().endsWith("/api/admin/statistics?days=30"));
+  await adminPage.click("#statistics-nav");
+  const firstStatistics = await firstStatisticsResponse;
+  check(firstStatistics.status() === 200, "an authenticated administrator can read server statistics");
+  const statistics = await firstStatistics.json();
+  await adminPage.waitForSelector("#view-statistics:not([hidden]) #statistics-content:not([hidden])");
+  check(statistics.inventory.users_total === 2 && statistics.inventory.users_admin === 1 && statistics.inventory.devices_total === 3 && statistics.inventory.devices_online === 3, "statistics report the real account and connected-device inventory");
+  check(statistics.period.http_requests > 0 && statistics.period.relay_requests > 0 && statistics.period.http_received_bytes > 0 && statistics.period.http_sent_bytes > 0, "statistics contain observed HTTP and relay activity with actual payload volume");
+  check(statistics.period.observed_messages >= 60 && statistics.period.observed_assistant_messages >= 2 && statistics.period.prompts_accepted === 1, "statistics include observed source identities and the accepted web prompt");
+  check(statistics.period.exports === 1 && statistics.period.export_messages === 60 && statistics.period.export_pages === 2 && statistics.period.export_bytes === Buffer.byteLength(exportedText, "utf8"), "only the successful complete JSON download is counted with its exact byte and record totals");
+  check(statistics.timezone === "UTC" && statistics.daily.length === 30 && statistics.capture.degraded === false, "statistics identify UTC daily boundaries and healthy capture");
+  check(!JSON.stringify(statistics).includes("msg_think") && !JSON.stringify(statistics).includes("Unveränderter Archivtext") && !JSON.stringify(statistics).includes("browser-fixture-password"), "statistics expose aggregates without source chat, original message identifiers or credentials");
+  check(await adminPage.locator("#statistics-messages").textContent() === statistics.period.observed_messages.toLocaleString("en-GB") && await adminPage.locator("#statistics-exports").textContent() === "1", "statistic cards display the server's measured totals");
+  check((await adminPage.locator("#statistics-downloads, #statistics-uploads").allTextContents()).every(value => /^\d[\d,. ]* (?:B|KiB|MiB|GiB)$/.test(value) && !value.startsWith("0 ")), "transfer cards render measured volume with explicit byte units");
+  check(await adminPage.locator("#statistics-online").textContent() === "3" && await adminPage.locator("#statistics-prompts").textContent() === "1", "statistics display connected computers and accepted prompts");
+  check(await adminPage.locator('#statistics-chart svg[role="img"]').count() === 1 && await adminPage.locator("#statistics-chart .download-bar").count() === 30 && await adminPage.locator("#statistics-chart .upload-bar").count() === 30, "daily transfer chart renders an accessible pair of series");
+  check(await adminPage.locator("#statistics-channels tr").count() === 2 && await adminPage.locator("#statistics-daily tr").count() === 30, "exact channel and daily tables accompany the chart");
+  await adminPage.selectOption("[data-theme-select]", "dark");
+  await adminPage.locator("#statistics-title").scrollIntoViewIfNeeded();
+  await adminPage.screenshot({path: join(screenshotDir, "statistics-dark-en-desktop.png")});
+  for (const days of [7, 90]) {
+    const changedPeriodResponse = adminPage.waitForResponse(response => response.url().endsWith("/api/admin/statistics?days=" + days));
+    await adminPage.selectOption("#statistics-days", String(days));
+    const changedPeriod = await (await changedPeriodResponse).json();
+    await adminPage.waitForFunction(days => document.querySelectorAll("#statistics-daily tr").length === days, days);
+    check(changedPeriod.days === days && changedPeriod.daily.length === days && await adminPage.locator("#statistics-chart .download-bar").count() === days, "statistics filter loads and renders the selected " + days + "-day period");
+  }
+  const refreshedStatistics = adminPage.waitForResponse(response => response.url().endsWith("/api/admin/statistics?days=90"));
+  await adminPage.click("#statistics-refresh");
+  check((await refreshedStatistics).status() === 200, "statistics can refresh the current period explicitly");
+  await adminPage.waitForSelector('#view-statistics:not([aria-busy="true"])');
+  await adminPage.locator(".statistics-daily > summary").click();
+  const originalCount = await adminPage.locator("#statistics-messages").textContent();
+  await adminPage.selectOption("[data-language-select]", "de");
+  await adminPage.waitForFunction(() => document.documentElement.lang === "de");
+  await adminPage.selectOption("[data-theme-select]", "light");
+  check(await adminPage.locator("#statistics-title").textContent() === "Statistik" && await adminPage.locator("#statistics-days").inputValue() === "90", "statistics translate live while retaining the selected period");
+  check(await adminPage.locator(".statistics-daily[open]").count() === 1 && await adminPage.locator("#statistics-messages").textContent() === originalCount, "statistics retain disclosure state and data when changing language");
+  await adminPage.screenshot({path: join(screenshotDir, "statistics-light-de-details.png")});
+  await adminPage.locator("#statistics-title").scrollIntoViewIfNeeded();
+  await adminPage.screenshot({path: join(screenshotDir, "statistics-light-de-desktop.png")});
+  await adminPage.setViewportSize({width: 320, height: 844});
+  check(await adminPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "administrator navigation and statistics fit a 320px document");
+  await adminPage.locator("#statistics-refresh").scrollIntoViewIfNeeded();
+  const statsRefresh = await adminPage.locator("#statistics-refresh").boundingBox();
+  check(statsRefresh && statsRefresh.x >= 0 && statsRefresh.x + statsRefresh.width <= 320, "narrow statistics filters and refresh remain reachable");
+  await adminPage.screenshot({path: join(screenshotDir, "statistics-light-de-mobile-320.png")});
+  await adminPage.locator("#statistics-chart").scrollIntoViewIfNeeded();
+  check(await adminPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "responsive statistics chart and internally scrolling tables do not overflow the document");
+  await adminPage.screenshot({path: join(screenshotDir, "statistics-light-de-chart-320.png")});
   check(errors.length === 0, "no browser JavaScript errors: " + errors.join("; "));
   check(external.length === 0, "no external runtime resources");
   console.log(JSON.stringify({browser: browser.version(), checks, screenshotDirectory: screenshotDir, errors}));
@@ -161,6 +363,10 @@ try {
   console.error("Visible notices", await page.locator("#global-notice, #workspace-notice, #model-status").allTextContents());
   console.error("Device options", await page.locator("#device-select option").allTextContents());
   await page.screenshot({path: join(screenshotDir, "workspace-failure.png")});
+  if (adminPage) {
+    console.error("Statistics notices", await adminPage.locator("#statistics-notice").allTextContents());
+    await adminPage.screenshot({path: join(screenshotDir, "statistics-failure.png")});
+  }
   process.exitCode = 1;
 } finally {
   await browser.close();

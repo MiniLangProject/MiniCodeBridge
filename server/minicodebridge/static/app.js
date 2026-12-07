@@ -1,9 +1,13 @@
 import { collectionPage, messageInfo, milliseconds, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionInfo, sessionModel, unwrap } from "./opencode.mjs";
 import { DeviceRequestQueue } from "./request-queue.mjs";
 import { renderConversation } from "./chat-view.mjs";
+import { collectConversationExport, downloadConversationExport } from "./export.mjs";
+import { createStatisticsView } from "./statistics-view.mjs";
+import { t, getLocale, getLanguage, bindText, message } from "./i18n.mjs";
 
 const $ = (id) => document.getElementById(id);
 const requestQueue = new DeviceRequestQueue();
+let statisticsView;
 const state = {
   me: null, csrf: "", view: "workspace", devices: [], device: null, projects: [], project: null,
   sessions: [], session: null, version: 0, sessionCursor: null, messageCursor: null,
@@ -12,14 +16,18 @@ const state = {
   deviceBusy: false, sessionsBusy: null, messagesBusy: null, promptBusy: false,
   creating: false, olderLoaded: false, source: null, eventTimer: null, lastRender: "",
   pairingExpiry: 0, pairingTimer: null, pairingBusy: false, retryCandidate: null,
-  passwordBusy: false,
+  passwordBusy: false, exportBusy: null, lastExportCount: null,
   models: [], modelsFor: "", modelsBusy: null, modelsRevision: 0, modelError: "", modelBusy: null,
   modelChoices: new Map(), detailBusy: null, sessionAction: null, renameTarget: null,
   uncertainModels: new Set(),
 };
 
 class APIError extends Error {
-  constructor(message, status = 0) { super(message); this.status = status; }
+  constructor(value, status = 0) {
+    super(typeof value === "object" ? t(value.key, value.params) : value);
+    this.status = status;
+    this.translation = typeof value === "object" ? value : null;
+  }
 }
 
 function node(tag, className = "", text = "") {
@@ -29,17 +37,42 @@ function node(tag, className = "", text = "") {
   return element;
 }
 
+function uiNode(tag, className, key, params = {}) {
+  const element = node(tag, className);
+  bindText(element, key, params);
+  return element;
+}
+
+function uiOption(key, value, params = {}) {
+  const option = new Option("", value);
+  bindText(option, key, params);
+  return option;
+}
+
+function rawText(element, text) {
+  delete element.dataset.i18n;
+  delete element.dataset.i18nParams;
+  element.textContent = text;
+}
+
+function dateNode(value, detailed = false) {
+  const element = node(detailed ? "dd" : "span", "", dateLabel(value, detailed));
+  element.dataset.dateValue = JSON.stringify(value ?? null);
+  element.dataset.dateDetailed = String(detailed);
+  return element;
+}
+
 function dateLabel(value, detailed = false) {
   const ms = milliseconds(value);
-  if (!ms) return "Not yet connected";
+  if (!ms) return t("Not yet connected");
   const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) return "Unknown time";
-  return detailed ? date.toLocaleString() : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (Number.isNaN(date.getTime())) return t("Unknown time");
+  return detailed ? date.toLocaleString(getLocale()) : date.toLocaleDateString(getLocale(), { month: "short", day: "numeric" });
 }
 
 function notice(id, message = "", tone = "") {
   const target = $(id);
-  target.textContent = message;
+  bindText(target, message);
   target.hidden = !message;
   target.classList.toggle("notice-error", tone === "error");
   target.classList.toggle("notice-warning", tone === "warning");
@@ -47,7 +80,7 @@ function notice(id, message = "", tone = "") {
 
 function announce(message, tone = "error") {
   const target = $("global-notice");
-  target.textContent = message;
+  bindText(target, message);
   target.hidden = !message;
   target.setAttribute("role", tone === "error" ? "alert" : "status");
 }
@@ -78,7 +111,7 @@ async function api(path, { method = "GET", data, signal, timeout = 40000 } = {})
     try { payload = text ? JSON.parse(text) : {}; } catch {
       throw new APIError("The server returned an unexpected response.", response.status);
     }
-    if (!response.ok) throw new APIError(typeof payload.error === "string" ? payload.error : "Request failed (" + response.status + ").", response.status);
+    if (!response.ok) throw new APIError(typeof payload.error === "string" ? payload.error : message("Request failed ({status}).", { status: response.status }), response.status);
     return payload;
   } catch (error) {
     if (timedOut) throw new APIError("The connection timed out. Delivery could not be confirmed.", 504);
@@ -105,7 +138,7 @@ async function relay(command, { deviceID = state.device?.id, signal = state.read
     if (envelope.status < 200 || envelope.status >= 300) {
       let detail = typeof payload === "object" ? payload?.error?.message || payload?.error || payload?.message || payload?.data?.message : payload;
       if (typeof detail !== "string") detail = "OpenCode request failed";
-      throw new APIError(detail.slice(0, 1000) + " (OpenCode " + envelope.status + ").", envelope.status);
+      throw new APIError(message("{error} (OpenCode {status}).", { error: message(detail.slice(0, 1000)), status: envelope.status }), envelope.status);
     }
     return payload;
   }, signal);
@@ -113,8 +146,8 @@ async function relay(command, { deviceID = state.device?.id, signal = state.read
 
 function handleError(error, location = "global-notice") {
   if (error?.name === "AbortError" || error?.status === 401) return;
-  if (location === "global-notice") announce(error.message || "Something went wrong.");
-  else notice(location, error.message || "Something went wrong.", "error");
+  if (location === "global-notice") announce(error.translation || error.message || "Something went wrong.");
+  else notice(location, error.translation || error.message || "Something went wrong.", "error");
 }
 
 function draftKey(deviceID = state.device?.id, sessionID = state.session?.id) {
@@ -128,6 +161,7 @@ function saveDraft() {
 
 function nextScope() {
   saveDraft();
+  cancelExport(false);
   state.scope += 1;
   state.readAbort.abort();
   state.readAbort = new AbortController();
@@ -159,18 +193,21 @@ function resetConversation() {
 
 function empty(title, description, canPair = false) {
   $("workspace-empty").hidden = false;
-  $("empty-title").textContent = title;
-  $("empty-description").textContent = description;
+  bindText($("empty-title"), title);
+  bindText($("empty-description"), description);
   $("empty-add-button").hidden = !canPair;
   $("message-list").hidden = true;
-  $("conversation-title").textContent = state.project ? projectName(state.project) : "Ready when you are.";
-  $("conversation-context").textContent = state.device ? state.device.name : "YOUR WORKSPACE";
+  if (state.project) rawText($("conversation-title"), projectName(state.project));
+  else bindText($("conversation-title"), "Ready when you are.");
+  if (state.device) rawText($("conversation-context"), state.device.name);
+  else bindText($("conversation-context"), "YOUR WORKSPACE");
 }
 
 function showView(view) {
-  if (view === "admin" && !state.me?.is_admin) return;
+  if (["admin", "statistics"].includes(view) && !state.me?.is_admin) return;
   state.view = view;
-  for (const name of ["workspace", "devices", "admin"]) $("view-" + name).hidden = name !== view;
+  for (const name of ["workspace", "devices", "admin", "statistics"]) $("view-" + name).hidden = name !== view;
+  statisticsView?.setActive(view === "statistics");
   for (const button of document.querySelectorAll("[data-view]")) {
     const active = button.dataset.view === view;
     button.classList.toggle("active", active);
@@ -187,17 +224,17 @@ function updateDeviceStatus() {
   const status = $("device-status");
   status.replaceChildren();
   const label = !current ? "No computer selected" : current.revoked ? "Access revoked" : current.online ? "Connected" : "Offline";
-  status.append(node("span", "status-dot" + (current?.online && !current.revoked ? " online" : current?.revoked ? " revoked" : "")), node("span", "", label));
-  if (!current) $("sync-status").textContent = "Choose a computer";
-  else if (!current.online || current.revoked) $("sync-status").textContent = label;
+  status.append(node("span", "status-dot" + (current?.online && !current.revoked ? " online" : current?.revoked ? " revoked" : "")), uiNode("span", "", label));
+  if (!current) bindText($("sync-status"), "Choose a computer");
+  else if (!current.online || current.revoked) bindText($("sync-status"), label);
 }
 
 function renderDevices() {
-  $("device-count").textContent = String(state.devices.filter((d) => !d.revoked).length);
+  $("device-count").textContent = state.devices.filter((d) => !d.revoked).length.toLocaleString(getLocale());
   const select = $("device-select");
-  select.replaceChildren(new Option("Select a computer", ""));
+  select.replaceChildren(uiOption("Select a computer", ""));
   for (const device of state.devices.filter((d) => !d.revoked)) {
-    select.add(new Option(device.name + (device.online ? "" : " · Offline"), device.id));
+    select.add(device.online ? new Option(device.name, device.id) : uiOption("{name} · Offline", device.id, { name: device.name }));
   }
   select.value = state.device && !state.device.revoked ? state.device.id : "";
   updateDeviceStatus();
@@ -205,7 +242,7 @@ function renderDevices() {
   grid.replaceChildren();
   if (!state.devices.length) {
     const card = node("div", "device-empty");
-    card.append(node("h2", "", "Your first computer belongs here."), node("p", "", "Add a computer and pair its MiniLang connector to this account."));
+    card.append(uiNode("h2", "", "Your first computer belongs here."), uiNode("p", "", "Add a computer and pair its MiniLang connector to this account."));
     grid.append(card);
     return;
   }
@@ -213,21 +250,21 @@ function renderDevices() {
     const card = node("article", "device-card");
     const heading = node("div", "device-card-header");
     const name = node("div");
-    name.append(node("h2", "", device.name), node("p", "device-platform", device.platform || "Platform not reported"));
+    name.append(node("h2", "", device.name), device.platform ? node("p", "device-platform", device.platform) : uiNode("p", "device-platform", "Platform not reported"));
     const label = device.revoked ? "Revoked" : device.online ? "Online" : "Offline";
-    const badge = node("span", "status-pill " + (device.revoked ? "revoked" : device.online ? "online" : ""), label);
+    const badge = uiNode("span", "status-pill " + (device.revoked ? "revoked" : device.online ? "online" : ""), label);
     heading.append(name, badge);
     const details = node("dl", "device-details");
-    details.append(node("dt", "", "Last connected"), node("dd", "", dateLabel(device.last_seen, true)));
+    details.append(uiNode("dt", "", "Last connected"), dateNode(device.last_seen, true));
     const actions = node("div", "device-card-actions");
-    const open = node("button", "button secondary", "Open workspace");
+    const open = uiNode("button", "button secondary", "Open workspace");
     open.disabled = !device.online || device.revoked;
     open.addEventListener("click", () => { showView("workspace"); selectDevice(device.id).catch((e) => handleError(e, "workspace-notice")); });
     actions.append(open);
     if (!device.revoked) {
-      const revoke = node("button", "button ghost", "Revoke");
+      const revoke = uiNode("button", "button ghost", "Revoke");
       revoke.addEventListener("click", async () => {
-        const approved = await confirmAction("Revoke computer access?", "The connector on " + device.name + " will be disconnected. It will need a new pairing code to connect again.", "Revoke access");
+        const approved = await confirmAction("Revoke computer access?", message("The connector on {name} will be disconnected. It will need a new pairing code to connect again.", { name: device.name }), "Revoke access");
         if (!approved) return;
         revoke.disabled = true;
         try {
@@ -258,7 +295,7 @@ async function refreshDevices() {
       empty("This computer is offline.", "Reconnect the local connector to browse and continue its conversations.");
       $("project-select").disabled = true;
       $("new-chat-button").disabled = true;
-      $("session-list").replaceChildren(node("p", "sidebar-hint", "The computer must be online to load its conversations."));
+      $("session-list").replaceChildren(uiNode("p", "sidebar-hint", "The computer must be online to load its conversations."));
     } else if (old && state.device?.online && !state.device.revoked && !old.online) {
       await selectDevice(state.device.id);
     } else if (old && state.device?.online && old.version !== state.device.version) {
@@ -299,7 +336,7 @@ function startEvents(deviceID) {
   });
   source.addEventListener("status", () => refreshDevices().catch(handleError));
   source.onerror = () => {
-    if (state.device?.id === deviceID && state.device.online) $("sync-status").textContent = "Reconnecting updates…";
+    if (state.device?.id === deviceID && state.device.online) bindText($("sync-status"), "Reconnecting updates…");
   };
 }
 
@@ -321,7 +358,7 @@ async function selectDevice(id) {
   state.sessionPages = 1;
   resetConversation();
   renderDevices();
-  $("project-select").replaceChildren(new Option("Select a project", ""));
+  $("project-select").replaceChildren(uiOption("Select a project", ""));
   $("project-select").disabled = true;
   $("project-path").textContent = "";
   $("session-search").disabled = true;
@@ -337,8 +374,8 @@ async function selectDevice(id) {
     empty("This computer is offline.", "Start the MiniCodeBridge connector on this computer to access its OpenCode conversations.");
     return;
   }
-  empty("Opening your workspace…", "Connecting to the OpenCode service on " + state.device.name + ".");
-  $("sync-status").textContent = "Connecting to OpenCode…";
+  empty("Opening your workspace…", message("Connecting to the OpenCode service on {name}.", { name: state.device.name }));
+  bindText($("sync-status"), "Connecting to OpenCode…");
   try {
     const info = await relay({ method: "GET", path: "/api/info", body: null });
     if (scope !== state.scope) return;
@@ -359,10 +396,10 @@ async function selectDevice(id) {
   if (scope !== state.scope) return;
   state.projects = collectionPage(response).items.filter((project) => project && typeof project.id === "string");
   const select = $("project-select");
-  select.replaceChildren(new Option("Select a project", ""));
+  select.replaceChildren(uiOption("Select a project", ""));
   for (const project of state.projects) select.add(new Option(projectName(project), project.id));
   select.disabled = !state.projects.length;
-  $("sync-status").textContent = "OpenCode " + state.version + " · Connected";
+  bindText($("sync-status"), "OpenCode {version} · Connected", { version: state.version });
   if (state.projects.length === 1) {
     select.value = state.projects[0].id;
     await selectProject(state.projects[0].id);
@@ -381,7 +418,7 @@ async function refreshProjects() {
     if (scope !== state.scope) return;
     state.projects = collectionPage(response).items.filter((project) => project && typeof project.id === "string");
     const select = $("project-select");
-    select.replaceChildren(new Option("Select a project", ""));
+    select.replaceChildren(uiOption("Select a project", ""));
     for (const project of state.projects) select.add(new Option(projectName(project), project.id));
     select.disabled = !state.projects.length;
     if (state.project) {
@@ -415,7 +452,7 @@ async function selectProject(id) {
   $("new-chat-button").disabled = !state.project || !state.device?.online;
   renderSessions();
   if (!state.project) { empty("Choose a project.", "Select a project to browse its existing conversations."); return; }
-  empty("Loading conversations…", "Reading the conversations in " + projectName(state.project) + ".");
+  empty("Loading conversations…", message("Reading the conversations in {name}.", { name: projectName(state.project) }));
   await loadSessions();
   if (scope !== state.scope) return;
   empty(state.sessions.length ? "Choose a conversation." : "Start a conversation.", state.sessions.length ? "Open an existing conversation from the sidebar, or start a new one in this project." : "This project has no conversations yet. Use the + button next to Conversations to create one.");
@@ -424,12 +461,12 @@ async function selectProject(id) {
 function renderSessions() {
   const target = $("session-list");
   target.replaceChildren();
-  const filter = $("session-search").value.trim().toLocaleLowerCase();
-  const visible = state.sessions.filter((session) => session.title.toLocaleLowerCase().includes(filter));
-  $("session-count").textContent = String(state.sessions.length) + (state.sessionCursor ? "+" : "");
+  const filter = $("session-search").value.trim().toLocaleLowerCase(getLocale());
+  const visible = state.sessions.filter((session) => session.title.toLocaleLowerCase(getLocale()).includes(filter));
+  $("session-count").textContent = state.sessions.length.toLocaleString(getLocale()) + (state.sessionCursor ? "+" : "");
   $("more-sessions").hidden = !state.sessionCursor;
   if (!visible.length) {
-    target.append(node("p", "sidebar-hint", filter ? "No loaded conversations match your search." : state.project ? "No conversations loaded." : "Select a project to browse its conversations."));
+    target.append(uiNode("p", "sidebar-hint", filter ? "No loaded conversations match your search." : state.project ? "No conversations loaded." : "Select a project to browse its conversations."));
     return;
   }
   for (const session of visible) {
@@ -438,7 +475,7 @@ function renderSessions() {
     if (state.session?.id === session.id) item.setAttribute("aria-current", "true");
     item.title = session.title;
     const meta = node("span", "session-meta");
-    meta.append(node("span", "", session.archived ? "Archived" : session.parentID ? "Subconversation" : "Conversation"), node("span", "", dateLabel(session.time?.updated || session.time?.created)));
+    meta.append(uiNode("span", "", session.archived ? "Archived" : session.parentID ? "Subconversation" : "Conversation"), dateNode(session.time?.updated || session.time?.created));
     item.append(node("span", "session-title", session.title), meta);
     item.addEventListener("click", () => selectSession(session).catch((e) => handleError(e, "workspace-notice")));
     target.append(item);
@@ -479,7 +516,7 @@ async function loadSessions(more = false) {
     state.sessionPages = more ? state.sessionPages + loadedPages : loadedPages;
     if (state.session) {
       const updated = state.sessions.find((session) => session.id === state.session.id);
-      if (updated) { state.session = { ...state.session, ...updated }; $("conversation-title").textContent = updated.title; }
+      if (updated) { state.session = { ...state.session, ...updated }; rawText($("conversation-title"), updated.title); }
     }
     renderSessions();
     updateComposer();
@@ -497,11 +534,11 @@ async function selectSession(session) {
   $("workspace-empty").hidden = true;
   $("message-list").hidden = false;
   $("composer-form").hidden = false;
-  $("conversation-title").textContent = session.title;
-  $("conversation-context").textContent = projectName(state.project) + " / " + state.device.name;
+  rawText($("conversation-title"), session.title);
+  rawText($("conversation-context"), projectName(state.project) + " / " + state.device.name);
   $("prompt-input").value = state.drafts.get(draftKey()) || "";
   $("refresh-chat-button").disabled = false;
-  $("sync-status").textContent = "Loading messages…";
+  bindText($("sync-status"), "Loading messages…");
   $("workspace-sidebar").classList.remove("open");
   $("sidebar-toggle").setAttribute("aria-expanded", "false");
   updateComposer();
@@ -519,7 +556,7 @@ function renderMessages(older = false) {
   const records = state.version === 2
     ? [...state.messages.values()].reverse()
     : [...state.messages.values()].sort((a, b) => a.time - b.time);
-  const serialized = JSON.stringify(records);
+  const serialized = JSON.stringify([getLanguage(), records]);
   $("older-messages").hidden = !state.messageCursor;
   if (serialized === state.lastRender) return;
   state.lastRender = serialized;
@@ -529,7 +566,7 @@ function renderMessages(older = false) {
   const nearBottom = beforeHeight - beforeTop - scroll.clientHeight < 120;
   const target = $("message-list");
   if (!records.length) {
-    target.replaceChildren(node("p", "sidebar-hint", "This conversation is empty. Send a message to begin."));
+    target.replaceChildren(uiNode("p", "sidebar-hint", "This conversation is empty. Send a message to begin."));
   } else renderConversation(target, records);
   if (older) scroll.scrollTop = beforeTop + (scroll.scrollHeight - beforeHeight);
   else if (nearBottom || beforeHeight <= scroll.clientHeight + 20) scroll.scrollTop = scroll.scrollHeight;
@@ -571,7 +608,8 @@ async function loadMessages(older = false) {
     if (older) state.olderLoaded = true;
     renderMessages(older);
     renderModelPicker();
-    $("sync-status").textContent = "Updated " + new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    state.lastUpdated = Date.now();
+    bindText($("sync-status"), "Updated {time}", { time: new Date(state.lastUpdated).toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
   } finally {
     if (state.messagesBusy === scope) state.messagesBusy = null;
     $("older-messages").disabled = false;
@@ -580,7 +618,7 @@ async function loadMessages(older = false) {
 
 async function refreshConversation() {
   if (!state.session) return;
-  notice("workspace-notice");
+  if (!state.exportBusy) notice("workspace-notice");
   // Both reads replace their local snapshot while keeping drafts/disclosures.
   await loadSessionDetails(true);
   await loadMessages();
@@ -589,17 +627,82 @@ async function refreshConversation() {
 function updateComposer() {
   const enabled = Boolean(state.session && state.device?.online && !state.device.revoked && state.version);
   $("prompt-input").disabled = !enabled || state.sessionAction?.kind === "delete";
-  $("send-button").disabled = !enabled || state.promptBusy || Boolean(state.modelBusy || state.sessionAction) || state.uncertainModels.has(draftKey()) || !$("prompt-input").value.trim();
-  $("abort-button").disabled = !enabled;
-  $("new-chat-button").disabled = !state.project || !state.device?.online || state.creating;
-  $("composer-hint").textContent = state.promptBusy ? "Waiting for OpenCode to accept the message…" : enabled ? "Ctrl / ⌘ + Enter to send" : "Connect this computer to send a message.";
+  $("send-button").disabled = !enabled || state.promptBusy || Boolean(state.modelBusy || state.sessionAction || state.exportBusy) || state.uncertainModels.has(draftKey()) || !$("prompt-input").value.trim();
+  $("abort-button").disabled = !enabled || Boolean(state.exportBusy);
+  $("new-chat-button").disabled = !state.project || !state.device?.online || state.creating || Boolean(state.exportBusy);
+  bindText($("composer-hint"), state.promptBusy ? "Waiting for OpenCode to accept the message…" : enabled ? "Ctrl / ⌘ + Enter to send" : "Connect this computer to send a message.");
   for (const id of ["rename-session-button", "delete-session-button"]) {
     $(id).hidden = !state.session;
-    $(id).disabled = !enabled || !conversationControlsAvailable() || Boolean(state.sessionAction || state.modelBusy || state.promptBusy);
-    $(id).title = conversationControlsAvailable() ? "" : "Update this computer's MiniCodeBridge connector to use conversation controls.";
+    $(id).disabled = !enabled || !conversationControlsAvailable() || Boolean(state.sessionAction || state.modelBusy || state.promptBusy || state.exportBusy);
+    $(id).title = conversationControlsAvailable() ? "" : t("Update this computer's MiniCodeBridge connector to use conversation controls.");
   }
-  $("delete-session-button").textContent = state.sessionAction?.kind === "delete" ? "Deleting…" : "Delete";
+  bindText($("delete-session-button"), state.sessionAction?.kind === "delete" ? "Deleting…" : "Delete");
+  $("export-session-button").hidden = !state.session;
+  $("export-session-button").disabled = !state.exportBusy && (!enabled || Boolean(state.sessionAction || state.modelBusy || state.promptBusy || state.creating));
+  bindText($("export-session-button"), state.exportBusy ? "Cancel export" : "Export JSON");
   renderModelPicker();
+}
+
+function exportProgress(pending) {
+  if (state.exportBusy !== pending || pending.scope !== state.scope) return;
+  notice("workspace-notice", message("Exporting conversation: {count} messages loaded…", {
+    count: pending.progress.toLocaleString(getLocale()),
+  }));
+}
+
+function cancelExport(showNotice = true) {
+  const pending = state.exportBusy;
+  if (!pending) return;
+  state.exportBusy = null;
+  pending.controller.abort();
+  // An in-flight local read keeps its device queue slot until it finishes.
+  // Cancelling the browser collection must never dispatch a second RPC early.
+  if (showNotice && pending.scope === state.scope) notice("workspace-notice", "Export cancelled.");
+  updateComposer();
+}
+
+async function exportConversation() {
+  if (state.exportBusy) { cancelExport(); return; }
+  if (!state.session || !state.device?.online || state.device.revoked || !state.version || state.sessionAction || state.modelBusy || state.promptBusy || state.creating) return;
+  const pending = { controller: new AbortController(), scope: state.scope, progress: 0 };
+  const deviceID = state.device.id;
+  const options = {
+    version: state.version, sessionID: state.session.id,
+    directory: state.session.directory || projectDirectory(state.project),
+    project: state.project, device: state.device,
+    signal: pending.controller.signal,
+    read: command => relay(command, { deviceID, signal: pending.controller.signal }),
+    onProgress: ({ messages }) => { pending.progress = messages; exportProgress(pending); },
+  };
+  state.exportBusy = pending;
+  updateComposer();
+  exportProgress(pending);
+  try {
+    const exported = await collectConversationExport(options);
+    if (state.exportBusy !== pending || pending.scope !== state.scope || pending.controller.signal.aborted) return;
+    const download = downloadConversationExport(exported);
+    state.lastExportCount = exported.snapshot.message_count;
+    notice("workspace-notice", message("Conversation exported: {count} messages.", {
+      count: state.lastExportCount.toLocaleString(getLocale()),
+    }));
+    // Report only the initiated local download, never its transcript. This
+    // optional counter cannot confirm disk writes and is never retried.
+    api("/api/devices/" + encodeURIComponent(deviceID) + "/exports", { method: "POST", timeout: 5000, data: {
+      export_id: crypto.randomUUID(), bytes: download.bytes,
+      messages: exported.snapshot.message_count, pages: exported.snapshot.page_count,
+    } }).catch(() => {});
+  } catch (error) {
+    if (state.exportBusy !== pending || pending.scope !== state.scope || error.status === 401) return;
+    if (error.name === "AbortError") notice("workspace-notice", "Export cancelled.");
+    else notice("workspace-notice", message("Could not export conversation: {error}", {
+      error: error.translation || message(error.message || "Something went wrong."),
+    }), "error");
+  } finally {
+    if (state.exportBusy === pending) {
+      state.exportBusy = null;
+      updateComposer();
+    }
+  }
 }
 
 function conversationControlsAvailable() {
@@ -630,7 +733,7 @@ function selectedModel() {
 }
 
 function modelLabel(model) {
-  if (!model) return "OpenCode default";
+  if (!model) return t("OpenCode default");
   const found = availableModels().find((item) => item.providerID === model.providerID && item.id === model.id);
   return (found?.name || model.id) + " · " + model.providerID + (model.variant ? " · " + model.variant : "");
 }
@@ -641,10 +744,10 @@ function renderModelPicker() {
   const current = selectedModel();
   const currentKey = current ? modelKey(current) : "";
   const uncertain = state.uncertainModels.has(draftKey());
-  const stamp = JSON.stringify([modelScope(), state.modelsFor, state.modelsRevision, currentKey, state.version, uncertain]);
+  const stamp = JSON.stringify([modelScope(), state.modelsFor, state.modelsRevision, currentKey, state.version, uncertain, getLanguage()]);
   // Updating an open native select would interrupt keyboard/touch selection.
   if (select.dataset.optionsKey !== stamp && (document.activeElement !== select || state.modelBusy)) {
-    const placeholder = new Option(uncertain ? "Model not confirmed" : "OpenCode default", "");
+    const placeholder = uiOption(uncertain ? "Model not confirmed" : "OpenCode default", "");
     placeholder.disabled = state.version === 2 && Boolean(current);
     select.replaceChildren(placeholder);
     const groups = new Map();
@@ -664,7 +767,7 @@ function renderModelPicker() {
       if (key === currentKey) hasCurrent = true;
     }
     if (current && !hasCurrent) {
-      const option = new Option(modelLabel(current) + " (current)", currentKey);
+      const option = uiOption("{model} (current)", currentKey, { model: modelLabel(current) });
       // The saved model remains visible even if it is absent from the catalog.
       select.add(option);
     }
@@ -672,7 +775,7 @@ function renderModelPicker() {
     select.dataset.optionsKey = stamp;
   }
   const usable = Boolean(state.session && state.device?.online && !state.device.revoked && conversationControlsAvailable());
-  select.disabled = !usable || Boolean(state.modelsBusy || state.modelBusy || state.sessionAction || state.promptBusy) || !models.some((model) => model.enabled !== false);
+  select.disabled = !usable || Boolean(state.modelsBusy || state.modelBusy || state.sessionAction || state.promptBusy || state.exportBusy) || !models.some((model) => model.enabled !== false);
   $("model-refresh").disabled = !usable || Boolean(state.modelsBusy || state.modelBusy || state.sessionAction);
   const status = $("model-status");
   status.classList.toggle("model-error", Boolean(state.modelError || uncertain));
@@ -683,12 +786,12 @@ function renderModelPicker() {
   else if (uncertain) text = "The session model could not be confirmed. Refresh the conversation before sending a message.";
   else if (state.modelsBusy) text = "Loading models from this computer…";
   else if (state.modelError) text = state.modelError;
-  else if (current) text = state.version === 1 ? "Selected for your next message · " + modelLabel(current) : "Session model · " + modelLabel(current);
+  else if (current) text = state.version === 1 ? message("Selected for your next message · {model}", { model: modelLabel(current) }) : message("Session model · {model}", { model: modelLabel(current) });
   else {
     const last = sessionModel(state.version, state.session, chronologicalMessages());
-    text = last ? "OpenCode default · Last used: " + modelLabel(last) : "OpenCode will choose its configured default model.";
+    text = last ? message("OpenCode default · Last used: {model}", { model: modelLabel(last) }) : "OpenCode will choose its configured default model.";
   }
-  if (status.textContent !== text) status.textContent = text;
+  bindText(status, text);
 }
 
 async function loadModels(force = false) {
@@ -713,7 +816,7 @@ async function loadModels(force = false) {
     if (modelScope() !== key || error.name === "AbortError" || error.status === 401) return;
     state.modelError = error.status === 403
       ? "Model access was rejected. Update this computer's MiniCodeBridge connector and refresh models."
-      : "Could not load models: " + error.message;
+      : message("Could not load models: {error}", { error: error.translation || message(error.message) });
   } finally {
     if (state.modelsBusy === pending) state.modelsBusy = null;
     renderModelPicker();
@@ -737,7 +840,7 @@ async function loadSessionDetails(force = false) {
     state.session = current;
     if (state.uncertainModels.delete(key)) state.modelError = "";
     state.sessions = state.sessions.map((session) => session.id === id ? current : session);
-    $("conversation-title").textContent = current.title;
+    rawText($("conversation-title"), current.title);
     renderSessions();
     updateComposer();
     if (state.modelsFor !== modelScope()) await loadModels();
@@ -767,14 +870,14 @@ function mutationOutcomeUnknown(error) {
 
 function mutationError(error, action) {
   if (mutationOutcomeUnknown(error)) {
-    return "The " + action + " result could not be confirmed. Refresh the conversation before trying again.";
+    return "The operation result could not be confirmed. Refresh the conversation before trying again.";
   }
   if (error.status === 403) return "OpenCode rejected the operation. Check access and update this computer's MiniCodeBridge connector.";
-  return error.message || "The operation failed.";
+  return error.translation || error.message || "The operation failed.";
 }
 
 async function changeModel() {
-  if (!state.session || !state.device?.online || state.modelBusy || state.sessionAction || state.promptBusy) return;
+  if (!state.session || !state.device?.online || state.modelBusy || state.sessionAction || state.promptBusy || state.exportBusy) return;
   const value = $("model-select").value;
   const model = availableModels().find((item) => item.enabled !== false && modelKey(item) === value);
   if (value && !model) { renderModelPicker(); return; }
@@ -818,7 +921,7 @@ async function changeModel() {
 }
 
 function openRenameDialog() {
-  if (!state.session || !state.device?.online || !conversationControlsAvailable() || state.sessionAction || state.modelBusy || state.promptBusy) return;
+  if (!state.session || !state.device?.online || !conversationControlsAvailable() || state.sessionAction || state.modelBusy || state.promptBusy || state.exportBusy) return;
   state.renameTarget = {
     id: state.session.id, deviceID: state.device.id, scope: state.scope, version: state.version,
     directory: state.session.directory || projectDirectory(state.project),
@@ -834,7 +937,7 @@ async function renameConversation(event) {
   event.preventDefault();
   const target = state.renameTarget;
   const title = $("rename-input").value.trim();
-  if (!target || state.sessionAction) return;
+  if (!target || state.sessionAction || state.exportBusy) return;
   if (!title) { notice("rename-notice", "Enter a conversation name.", "error"); $("rename-input").focus(); return; }
   if (target.scope !== state.scope || target.id !== state.session?.id || !state.device?.online) {
     notice("rename-notice", "The selected conversation changed or the computer disconnected. Close this dialog and try again.", "error");
@@ -843,7 +946,7 @@ async function renameConversation(event) {
   const pending = { kind: "rename", id: target.id };
   state.sessionAction = pending;
   for (const control of $("rename-form").querySelectorAll("input, button")) control.disabled = true;
-  $("rename-submit").textContent = "Saving…";
+  bindText($("rename-submit"), "Saving…");
   updateComposer();
   try {
     await relay(operation(target.version, "rename", { sessionID: target.id, directory: target.directory, title }), {
@@ -852,7 +955,7 @@ async function renameConversation(event) {
     if (target.scope !== state.scope) { $("rename-dialog").close(); return; }
     state.session = { ...state.session, title };
     state.sessions = state.sessions.map((session) => session.id === target.id ? { ...session, title } : session);
-    $("conversation-title").textContent = title;
+    rawText($("conversation-title"), title);
     renderSessions();
     $("rename-dialog").close();
     await loadSessionDetails(true);
@@ -860,20 +963,20 @@ async function renameConversation(event) {
   finally {
     if (state.sessionAction === pending) state.sessionAction = null;
     for (const control of $("rename-form").querySelectorAll("input, button")) control.disabled = false;
-    $("rename-submit").textContent = "Save name";
+    bindText($("rename-submit"), "Save name");
     updateComposer();
   }
 }
 
 async function deleteConversation() {
-  if (!state.session || !state.device?.online || !conversationControlsAvailable() || state.sessionAction || state.modelBusy || state.promptBusy) return;
+  if (!state.session || !state.device?.online || !conversationControlsAvailable() || state.sessionAction || state.modelBusy || state.promptBusy || state.exportBusy) return;
   const target = { ...state.session };
   const scope = state.scope;
   const deviceID = state.device.id;
   const version = state.version;
   const directory = target.directory || projectDirectory(state.project);
-  const approved = await confirmAction("Delete conversation?", "Delete “" + target.title + "” and its child conversations from local OpenCode? This removes their chat history and cannot be undone.", "Delete conversation");
-  if (!approved || scope !== state.scope || state.session?.id !== target.id || !state.device?.online) return;
+  const approved = await confirmAction("Delete conversation?", message("Delete “{title}” and its child conversations from local OpenCode? This removes their chat history and cannot be undone.", { title: target.title }), "Delete conversation");
+  if (!approved || scope !== state.scope || state.session?.id !== target.id || !state.device?.online || state.exportBusy) return;
   const pending = { kind: "delete", id: target.id };
   state.sessionAction = pending;
   updateComposer();
@@ -906,7 +1009,7 @@ async function deleteConversation() {
 }
 
 async function createConversation() {
-  if (!state.project || state.creating) return;
+  if (!state.project || state.creating || state.exportBusy) return;
   const scope = state.scope;
   const deviceID = state.device.id;
   const command = operation(state.version, "create", { directory: projectDirectory(state.project) });
@@ -932,7 +1035,7 @@ function randomMessageID() {
 async function sendMessage(event) {
   event.preventDefault();
   const text = $("prompt-input").value;
-  if (!text.trim() || !state.session || state.promptBusy || state.modelBusy || state.sessionAction || state.uncertainModels.has(draftKey()) || !state.device?.online) return;
+  if (!text.trim() || !state.session || state.promptBusy || state.modelBusy || state.sessionAction || state.exportBusy || state.uncertainModels.has(draftKey()) || !state.device?.online) return;
   const scope = state.scope;
   const deviceID = state.device.id;
   const key = draftKey();
@@ -962,7 +1065,7 @@ async function sendMessage(event) {
 }
 
 async function abortConversation() {
-  if (!state.session || !state.device?.online) return;
+  if (!state.session || !state.device?.online || state.exportBusy) return;
   const scope = state.scope;
   $("abort-button").disabled = true;
   try {
@@ -980,9 +1083,9 @@ async function abortConversation() {
 function confirmAction(title, description, acceptLabel) {
   return new Promise((resolve) => {
     const dialog = $("confirm-dialog");
-    $("confirm-title").textContent = title;
-    $("confirm-description").textContent = description;
-    $("confirm-accept").textContent = acceptLabel;
+    bindText($("confirm-title"), title);
+    bindText($("confirm-description"), description);
+    bindText($("confirm-accept"), acceptLabel);
     const accept = () => { cleanup(); dialog.close(); resolve(true); };
     const cancel = () => { cleanup(); dialog.close(); resolve(false); };
     const cleanup = () => {
@@ -1001,13 +1104,13 @@ function updatePairingExpiry() {
   if (!state.pairingExpiry) return;
   const remaining = Math.ceil(state.pairingExpiry - Date.now() / 1000);
   if (remaining <= 0) {
-    $("pairing-expiry").textContent = "This code has expired. Generate a new code to continue.";
+    bindText($("pairing-expiry"), "This code has expired. Generate a new code to continue.");
     $("copy-pairing").disabled = true;
     $("pairing-code").value = "";
     clearInterval(state.pairingTimer);
     return;
   }
-  $("pairing-expiry").textContent = "Single use · Expires in " + Math.floor(remaining / 60) + "m " + String(remaining % 60).padStart(2, "0") + "s";
+  bindText($("pairing-expiry"), "Single use · Expires in {time}", { time: Math.floor(remaining / 60).toLocaleString(getLocale()) + ":" + String(remaining % 60).padStart(2, "0") });
 }
 
 async function generatePairingCode() {
@@ -1015,11 +1118,11 @@ async function generatePairingCode() {
   state.pairingBusy = true;
   state.pairingExpiry = 0;
   clearInterval(state.pairingTimer);
-  $("pairing-code").value = "Generating…";
+  $("pairing-code").value = t("Generating…");
   $("copy-pairing").disabled = true;
   $("new-pairing-code").disabled = true;
   notice("pairing-notice");
-  $("pairing-expiry").textContent = "Preparing a one-time code…";
+  bindText($("pairing-expiry"), "Preparing a one-time code…");
   try {
     const payload = await api("/api/pairing-codes", { method: "POST", data: {} });
     if (!$("pairing-dialog").open) return;
@@ -1030,7 +1133,7 @@ async function generatePairingCode() {
     state.pairingTimer = setInterval(updatePairingExpiry, 1000);
   } catch (error) {
     $("pairing-code").value = "";
-    $("pairing-expiry").textContent = "Could not generate a pairing code.";
+    bindText($("pairing-expiry"), "Could not generate a pairing code.");
     handleError(error, "pairing-notice");
   } finally {
     state.pairingBusy = false;
@@ -1052,13 +1155,19 @@ async function loadUsers() {
   for (const user of payload.users || []) {
     const row = node("div", "user-row");
     const info = node("div");
-    info.append(node("p", "user-name", user.username + (user.id === state.me.id ? " · You" : "")));
-    info.append(node("p", "user-meta", (user.is_admin ? "Administrator" : "User") + " · " + (user.active ? "Active" : "Disabled")));
-    const toggle = node("button", "button " + (user.active ? "ghost" : "secondary"), user.active ? "Disable" : "Enable");
+    const name = node("p", "user-name", user.username);
+    if (user.id === state.me.id) name.append(" · ", uiNode("span", "", "You"));
+    const metadata = node("p", "user-meta");
+    metadata.append(uiNode("span", "", user.is_admin ? "Administrator" : "User"), " · ", uiNode("span", "", user.active ? "Active" : "Disabled"));
+    info.append(name, metadata);
+    const toggle = uiNode("button", "button " + (user.active ? "ghost" : "secondary"), user.active ? "Disable" : "Enable");
     toggle.disabled = user.id === state.me.id;
-    if (toggle.disabled) toggle.title = "You cannot disable the account you are using.";
+    if (toggle.disabled) {
+      toggle.dataset.i18nTitle = "You cannot disable the account you are using.";
+      toggle.title = t(toggle.dataset.i18nTitle);
+    }
     toggle.addEventListener("click", async () => {
-      if (user.active && !await confirmAction("Disable this account?", user.username + " will lose access to this server and their connected computers.", "Disable account")) return;
+      if (user.active && !await confirmAction("Disable this account?", message("{username} will lose access to this server and their connected computers.", { username: user.username }), "Disable account")) return;
       toggle.disabled = true;
       try {
         await api("/api/admin/users/" + encodeURIComponent(user.id), { method: "PATCH", data: { active: !user.active } });
@@ -1133,10 +1242,11 @@ async function changePassword(event) {
     return;
   }
   state.passwordBusy = true;
+  cancelExport(false);
   $("password-form").setAttribute("aria-busy", "true");
   for (const control of $("password-form").querySelectorAll("input, button")) control.disabled = true;
   $("close-password").disabled = true;
-  $("password-submit").textContent = "Changing…";
+  bindText($("password-submit"), "Changing…");
   passwordNotice("Changing your password…");
   const resumeEvents = Boolean(state.source);
   state.source?.close();
@@ -1168,7 +1278,7 @@ async function changePassword(event) {
     }
     const message = error.status === 504 || error instanceof TypeError
       ? "The result could not be confirmed. Try signing in with your new password before changing it again."
-      : error.message || "Your password could not be changed. Please try again.";
+      : error.translation || error.message || "Your password could not be changed. Please try again.";
     passwordNotice(message, true);
   } finally {
     if (!navigating) {
@@ -1176,13 +1286,33 @@ async function changePassword(event) {
       $("password-form").removeAttribute("aria-busy");
       for (const control of $("password-form").querySelectorAll("input, button")) control.disabled = false;
       $("close-password").disabled = false;
-      $("password-submit").textContent = "Change password";
+      bindText($("password-submit"), "Change password");
       if (resumeEvents && state.device && !state.device.revoked) startEvents(state.device.id);
     }
   }
 }
 
 function bindEvents() {
+  document.addEventListener("mcb:languagechange", () => {
+    // Translate presentation in place: do not reset selection, drafts, controls
+    // or in-flight operations, and do not request new OpenCode mutations.
+    $("device-count").textContent = state.devices.filter(device => !device.revoked).length.toLocaleString(getLocale());
+    $("session-count").textContent = state.sessions.length.toLocaleString(getLocale()) + (state.sessionCursor ? "+" : "");
+    for (const element of document.querySelectorAll("[data-date-value]")) {
+      element.textContent = dateLabel(JSON.parse(element.dataset.dateValue), element.dataset.dateDetailed === "true");
+    }
+    if ($("sync-status").dataset.i18n === "Updated {time}" && state.lastUpdated) {
+      bindText($("sync-status"), "Updated {time}", { time: new Date(state.lastUpdated).toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
+    }
+    if (state.pairingBusy) $("pairing-code").value = t("Generating…");
+    if (state.pairingExpiry) updatePairingExpiry();
+    if (state.session) renderMessages();
+    if (state.exportBusy) exportProgress(state.exportBusy);
+    else if ($("workspace-notice").dataset.i18n === "Conversation exported: {count} messages." && state.lastExportCount !== null) {
+      bindText($("workspace-notice"), "Conversation exported: {count} messages.", { count: state.lastExportCount.toLocaleString(getLocale()) });
+    }
+    updateComposer();
+  });
   for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => showView(button.dataset.view));
   for (const id of ["add-computer-sidebar", "add-computer-button", "empty-add-button"]) $(id).addEventListener("click", openPairing);
   $("device-select").addEventListener("change", (event) => selectDevice(event.target.value).catch((e) => handleError(e, "workspace-notice")));
@@ -1192,6 +1322,7 @@ function bindEvents() {
   $("older-messages").addEventListener("click", () => loadMessages(true).catch((e) => handleError(e, "workspace-notice")));
   $("new-chat-button").addEventListener("click", createConversation);
   $("refresh-chat-button").addEventListener("click", () => refreshConversation().catch((e) => handleError(e, "workspace-notice")));
+  $("export-session-button").addEventListener("click", exportConversation);
   $("rename-session-button").addEventListener("click", openRenameDialog);
   $("delete-session-button").addEventListener("click", deleteConversation);
   $("rename-form").addEventListener("submit", renameConversation);
@@ -1225,8 +1356,8 @@ function bindEvents() {
   $("copy-pairing").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText($("pairing-code").value);
-      $("copy-pairing").textContent = "Copied";
-      setTimeout(() => { $("copy-pairing").textContent = "Copy"; }, 1800);
+      bindText($("copy-pairing"), "Copied");
+      setTimeout(() => { bindText($("copy-pairing"), "Copy"); }, 1800);
     } catch {
       $("pairing-code").focus();
       $("pairing-code").select();
@@ -1245,6 +1376,7 @@ function bindEvents() {
     input.addEventListener("input", () => input.removeAttribute("aria-invalid"));
   }
   $("logout-button").addEventListener("click", async () => {
+    cancelExport(false);
     $("logout-button").disabled = true;
     try {
       const response = await fetch("/logout", { method: "POST", headers: { "X-CSRF-Token": state.csrf }, credentials: "same-origin", redirect: "follow" });
@@ -1265,11 +1397,13 @@ function bindEvents() {
 
 async function start() {
   bindEvents();
+  statisticsView = createStatisticsView({ api });
   try {
     state.me = await api("/api/me");
     state.csrf = state.me.csrf_token;
-    $("account-name").textContent = state.me.username;
+    rawText($("account-name"), state.me.username);
     $("admin-nav").hidden = !state.me.is_admin;
+    $("statistics-nav").hidden = !state.me.is_admin;
     $("account-button").disabled = false;
     await refreshDevices();
   } catch (error) { handleError(error); }

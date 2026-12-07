@@ -27,11 +27,12 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import db
+from . import db, i18n
 from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, validate_request
+from .statistics import CountingInput, CountingIterable, MeteredSocket, StatisticsStore, validate_export_report
 
 
-__version__ = "0.1.0.dev4"
+__version__ = "0.1.0.dev5"
 
 
 class RateLimiter:
@@ -58,6 +59,7 @@ class RateLimiter:
 
 def create_app(config: dict | None = None) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
+    i18n.install(app)
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("MCB_SECRET_KEY"),
         DATABASE=os.environ.get("MCB_DATABASE", str(Path(app.instance_path) / "bridge.sqlite3")),
@@ -90,6 +92,8 @@ def create_app(config: dict | None = None) -> Flask:
     limiter = RateLimiter()
     app.extensions["bridge"] = bridge
     app.extensions["rate_limiter"] = limiter
+    statistics = StatisticsStore(app.config["DATABASE"])
+    app.extensions["statistics"] = statistics
     dummy_password = generate_password_hash(secrets.token_urlsafe(32))
 
     def error(message: str, status: int = 400):
@@ -127,6 +131,29 @@ def create_app(config: dict | None = None) -> Flask:
     def good_csrf(expected: str | None) -> bool:
         supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
         return isinstance(supplied, str) and isinstance(expected, str) and hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+
+    @app.before_request
+    def measure_request_payload():
+        # Install before guards or form/JSON parsing. Reading is left entirely
+        # to existing handlers, including their content-length/size limits.
+        source = CountingInput(request.environ["wsgi.input"])
+        request.environ["wsgi.input"] = source
+        g.statistics_input = source
+
+    @app.after_request
+    def measure_response_payload(response):
+        # Accepted socket upgrades are measured as complete WS messages below.
+        # Rejected HTTP handshakes remain ordinary HTTP requests/errors.
+        if request.path == "/api/agent/connect" and response.status_code < 400:
+            return response
+        source = g.get("statistics_input")
+        statistics.record(
+            http_requests=1,
+            http_errors=int(response.status_code >= 400),
+            http_received_bytes=source.bytes_read if source is not None else 0,
+        )
+        response.response = CountingIterable(response.response, statistics)
+        return response
 
     @app.before_request
     def request_guards():
@@ -419,6 +446,32 @@ def create_app(config: dict | None = None) -> Flask:
         db.audit("user.created", g.user["id"], user["id"])
         return jsonify(user=user), 201
 
+    @app.get("/api/admin/statistics")
+    @require_admin
+    def admin_statistics():
+        if set(request.args) - {"days"} or len(request.args.getlist("days")) > 1:
+            return error("Only one days parameter is supported.")
+        days = request.args.get("days", "7")
+        if days not in {"7", "30", "90"}:
+            return error("Statistics days must be 7, 30 or 90.")
+        try:
+            return jsonify(statistics.snapshot(int(days), bridge.online))
+        except sqlite3.Error:
+            return error("Statistics are temporarily unavailable.", 503)
+
+    @app.post("/api/devices/<device_id>/exports")
+    @require_user
+    def report_export(device_id):
+        if owned_device(device_id) is None:
+            return error("Device not found.", 404)
+        if not limiter.allow(("export-report", g.user["id"]), 60, 60):
+            return error("Too many export reports. Please try again later.", 429)
+        value = validate_export_report(json_object())
+        # The file was already generated locally in the browser. The report
+        # stays valid if the owner's device disconnected in the meantime.
+        recorded = statistics.export_report(device_id, value)
+        return jsonify(recorded=bool(recorded)), 202
+
     @app.patch("/api/admin/users/<user_id>")
     @require_admin
     def update_user(user_id):
@@ -455,18 +508,24 @@ def create_app(config: dict | None = None) -> Flask:
         device = owned_device(device_id)
         if device is None:
             return error("Device not found.", 404)
-        if device["revoked_at"] is not None:
-            return error("Device access was revoked.", 410)
-        value = validate_request(json_object())
-        result = bridge.request(
-            device_id, value, app.config["RPC_TIMEOUT"],
-            lambda: db.device_authorized(device_id, g.user["id"]) and db.session_user(session.get("sid")) is not None,
-        )
-        # Recheck after the local response. A disabled account must not receive
-        # a response that was pending when an administrator removed access.
-        if not db.device_authorized(device_id, g.user["id"]) or db.session_user(session.get("sid")) is None:
-            return error("Access was revoked while the request was in progress.", 403)
-        return jsonify(result)
+        statistics.record(relay_requests=1)
+        value, result, succeeded = None, None, False
+        try:
+            if device["revoked_at"] is not None:
+                return error("Device access was revoked.", 410)
+            value = validate_request(json_object())
+            result = bridge.request(
+                device_id, value, app.config["RPC_TIMEOUT"],
+                lambda: db.device_authorized(device_id, g.user["id"]) and db.session_user(session.get("sid")) is not None,
+            )
+            # Recheck after the local response. A disabled account must not receive
+            # a response that was pending when an administrator removed access.
+            if not db.device_authorized(device_id, g.user["id"]) or db.session_user(session.get("sid")) is None:
+                return error("Access was revoked while the request was in progress.", 403)
+            succeeded = 200 <= result["status"] < 300
+            return jsonify(result)
+        finally:
+            statistics.relay_finished(device_id, value, result, succeeded)
 
     @app.get("/api/devices/<device_id>/events")
     @require_user
@@ -510,6 +569,7 @@ def create_app(config: dict | None = None) -> Flask:
 
     @sock.route("/api/agent/connect")
     def agent_connect(ws):
+        ws = MeteredSocket(ws, statistics)
         device_id = g.agent["id"]
         connection = None
         try:

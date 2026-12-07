@@ -12,12 +12,15 @@ by the OpenCode team.
 
 ## Development status
 
-The current server development version is `0.1.0.dev4`, with native connector
+The current server development version is `0.1.0.dev5`, with native connector
 `0.1.1`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
 groups conversation activity, displays and selects models, and can rename or
-delete local sessions.
+delete local sessions. It also provides light/dark appearance, English/German
+controls, complete selected-conversation JSON downloads, and reported token
+counts with measured response rates when OpenCode supplies sufficient data.
+Administrators can view persistent server usage and transfer statistics.
 See [validation](docs/VALIDATION.md) for what has actually been executed and
 [the roadmap](docs/ROADMAP.md) for remaining work.
 
@@ -57,6 +60,22 @@ share a response header; reasoning, tool calls and events appear in compact
 expandable activity sections. Running and failed activity stays visible in the
 summary, and the original records remain inspectable.
 
+Use the **Language** and **Appearance** controls on the sign-in page or in the
+application header. English and German translate the interface, dialogs and
+portal notices; conversation text, model names and tool output stay in their
+original language. Appearance offers **System**, **Light** and **Dark**. Choices
+are saved in the browser, and System follows its operating-system appearance.
+Changing these preferences does not require opening a new conversation.
+
+Assistant responses show the output token count reported by OpenCode, with
+reasoning tokens listed separately when available. Rate figures use reported
+output plus reasoning tokens and OpenCode's own timing fields. **Tokens/s**
+uses provider streaming time; **Avg tokens/s** identifies a broader response
+average when precise streaming timestamps are absent. Missing data is shown
+as unavailable or pending, never estimated from the displayed text. Grouped
+responses have expandable individual measurements; see the
+[measurement definitions](docs/OPENCODE_COMPATIBILITY.md#token-counts-and-response-rates).
+
 The model control beside the composer reads available models from the selected
 computer and groups them by provider. OpenCode 2 saves a selection in the local
 session for the next model call. OpenCode 1 applies the selection to messages
@@ -73,19 +92,71 @@ child conversations, including their chat history. There is no undo in the
 bridge. See [OpenCode compatibility](docs/OPENCODE_COMPATIBILITY.md) for API
 differences and the remaining limits of the mirror.
 
+### Export a conversation for analysis
+
+Use **Export JSON** in the conversation header. The browser reads every message
+page for the selected local session, including history that has not been opened
+with **Load earlier messages**. The UTF-8 JSON file preserves original message
+IDs, message parts, tool/reasoning records, and token/timing metadata. It also
+contains the session metadata, project/device identifiers and export timestamps.
+
+The export is a best-effort snapshot while OpenCode may still be working. Its
+metadata records the collection interval and whether session metadata changed
+during the read. It covers the selected session; child sessions are separate
+conversations, and externally referenced attachments or project files are not
+fetched. Data already included in OpenCode's response remains in the JSON.
+
+A download starts only after all pages were read successfully. Cancellation,
+disconnects or an exceeded limit do not create a partial file. Collected source
+data and the final JSON file are each bounded to **128 MiB** in the browser,
+and collection stops at **10,000 pages**;
+the connector's existing **4 MiB** limit on each local HTTP response also applies.
+See [the export format](docs/OPENCODE_COMPATIBILITY.md#json-conversation-export)
+for the schema and consistency fields.
+
+### Server statistics for administrators
+
+Administrators can open **Statistics** to see downloads/uploads, observed
+messages and conversations, accepted web prompts, initiated JSON downloads,
+and current account/computer counts. Choose the last **7, 30 or 90 UTC days**,
+including today; the main counters also show totals since tracking began.
+The daily chart and table use the same period. Account and computer inventory
+shows current state independently of the selected period.
+
+Transfer figures measure application payload bytes actually read or emitted by
+this server. HTTP includes static files, health checks and SSE; connector
+WebSocket payloads have their own breakdown. These figures exclude headers,
+TLS, framing, compression and other containers on the host. They do not measure
+internet billing or confirm receipt by a client.
+
+History counts use each original ID once when it is first observed through the
+bridge. An older message read today is counted today; unopened history is not
+included, and deleting a local conversation does not remove historical counts.
+JSON download totals come from a single browser report after starting a local
+download, so they do not prove that the file was saved. No transcript is sent
+with that report.
+
+Statistics persist as counters and hashed record identifiers in the existing
+SQLite database, without storing chat content or credentials for analytics.
+Capture failures show a warning that totals may be incomplete. The page is
+administrator-only and does not grant access to another user's chats. See
+[the server definitions](server/README.md#administrator-statistics) for details.
+
 ### Upgrade an existing installation
 
-Update the server and rebuild the native connector as version `0.1.1` to enable
-model selection, renaming and deletion. Connector `0.1.0` rejects those newly
-exposed operations, and the browser shows an update hint. Stop the old
-`connect` process before replacing its executable, then start `connect` again
-with the same configuration and local OpenCode password environment variable.
-See the [connector upgrade instructions](client/README.md#upgrade-from-010).
+For `0.1.0.dev5`, update the server and reload the browser. The new appearance,
+language, export, measurement and statistics features need no new connector
+operations, so an already installed **`0.1.1` connector needs no rebuild or
+re-pairing**. There is
+no manual database migration: additive statistics tables are created
+automatically at startup, preserving existing accounts and paired devices.
+Keep the existing database, signing secret and connector configuration.
 
-This update requires no database migration or re-pairing. Keep the existing
-server database, signing secret and connector configuration. Markdown and the
-chat layout are served with the server update; the new local operations also
-require the connector update.
+If the connector is still `0.1.0`, model selection, renaming and deletion from
+the previous update require upgrading it to `0.1.1`. Stop the old `connect`
+process before replacing its executable, then reconnect with the same
+configuration and OpenCode password environment variable. See the
+[connector upgrade instructions](client/README.md#upgrade-from-010).
 
 ## Change your password
 

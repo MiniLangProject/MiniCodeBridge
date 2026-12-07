@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { groupConversation, messageModelLabel, renderConversation } from "../server/minicodebridge/static/chat-view.mjs";
 import { messageInfo } from "../server/minicodebridge/static/opencode.mjs";
+import { getLanguage, setLanguage } from "../server/minicodebridge/static/i18n.mjs";
 
 function record(id, role, parts = [], extra = {}) {
   return { id, role, time: 1780000000000, parts, source: { id, type: role }, ...extra };
@@ -205,4 +206,69 @@ test("standalone events and unrecognized records remain inspectable without assi
   assert.doesNotMatch(container.textContent, /No text has been recorded/);
   renderConversation(container, []);
   assert.match(container.textContent, /conversation is empty/);
+});
+
+test("assistant response usage shows separate reported counts and provider speed without input/cache inflation", t => {
+  const { container } = setup(t);
+  const original = {id: "measured", type: "assistant", model: {id: "smallbrain", providerID: "local"},
+    time: {created: 1000, firstToken: 2000, streamed: 4000, completed: 15000},
+    tokens: {input: 10000, output: 80, reasoning: 20, cache: {read: 50000, write: 0}},
+    content: [{type: "text", text: "**Measured answer**"}]};
+  const before = JSON.stringify(original);
+  renderConversation(container, [record("u", "user", [{type: "text", text: "Continue"}]), messageInfo(original)]);
+  const footer = container.querySelector(".chat-metrics");
+  assert.equal(container.querySelectorAll(".chat-metrics").length, 1);
+  assert.match(footer.textContent, /80 output tokens/);
+  assert.match(footer.textContent, /20 reasoning tokens/);
+  assert.match(footer.textContent, /50 tokens\/s/);
+  assert.match(footer.querySelectorAll(".chat-metric")[2].title, /excludes first-token waiting and tool execution/);
+  assert.doesNotMatch(footer.textContent, /10000|50000/);
+  assert.equal(JSON.stringify(original), before);
+});
+
+test("grouped usage stays compact while each response and fallback timing remain inspectable", t => {
+  const { container } = setup(t);
+  const messages = [
+    messageInfo({id: "new", type: "assistant", tokens: {output: 80, reasoning: 20}, time: {created: 1000, firstToken: 2000, streamed: 4000}, content: [{type: "text", text: "First step"}]}),
+    messageInfo({info: {id: "old", role: "assistant", tokens: {output: 160, reasoning: 40}, time: {created: 5000, completed: 15000}}, parts: [{type: "text", text: "Second step"}]}),
+  ];
+  renderConversation(container, messages);
+  const details = container.querySelector(".chat-metrics-steps");
+  assert.equal(details.open, false);
+  assert.equal(details.querySelector("summary").textContent, "2 model responses");
+  assert.match(container.querySelector(".chat-metrics").textContent, /240 output tokens/);
+  const rows = [...details.querySelectorAll(".chat-metrics-step")];
+  assert.deepEqual(rows.map(row => row.dataset.messageId), ["new", "old"]);
+  assert.match(rows[0].textContent, /50 tokens\/s/);
+  assert.match(rows[1].textContent, /Avg 20 tokens\/s/);
+  assert.match(rows[1].querySelectorAll(".chat-metric")[2].title, /full response duration/);
+  details.open = true;
+  renderConversation(container, messages);
+  assert.equal(container.querySelector(".chat-metrics-steps").open, true);
+});
+
+test("unknown and unfinished usage is explicit, and language changes preserve source text and metric disclosure", t => {
+  const { container } = setup(t);
+  const language = getLanguage();
+  t.after(() => setLanguage(language));
+  const records = [
+    messageInfo({id: "known", type: "assistant", tokens: {output: 1234, reasoning: 10}, time: {created: 1000, firstToken: 2000, streamed: 4000}, content: [{type: "text", text: "Original **English** text\n\n```text\nsource code\n```"}]}),
+    messageInfo({id: "unknown", type: "assistant", time: {created: 5000, completed: 7000}, content: [{type: "text", text: "Another reply"}]}),
+  ];
+  renderConversation(container, records);
+  assert.match(container.querySelector(".chat-metrics").textContent, /1,234 reported output tokens/);
+  assert.match(container.querySelector(".chat-metrics").textContent, /Usage reported for 1 of 2 responses/);
+  container.querySelector(".chat-metrics-steps").open = true;
+  setLanguage("de");
+  renderConversation(container, records);
+  assert.match(container.querySelector(".chat-metrics").textContent, /1\.234 gemeldete Ausgabetokens/);
+  assert.match(container.querySelector(".chat-metrics").textContent, /Tokenverbrauch für 1 von 2 Antworten gemeldet/);
+  assert.match(container.querySelector(".chat-metrics").textContent, /Tokenverbrauch nicht verfügbar/);
+  assert.equal(container.querySelector(".chat-metrics-steps").open, true);
+  assert.equal(container.querySelector(".markdown-body strong").textContent, "English");
+  assert.equal(container.querySelector(".markdown-copy").textContent, "Kopieren");
+  assert.equal(container.querySelector(".chat-copy").getAttribute("aria-label"), "Nachrichtentext kopieren");
+  renderConversation(container, [messageInfo({id: "live", type: "assistant", time: {created: 5000}, tokens: {output: 0, reasoning: 0}, content: []})]);
+  assert.match(container.querySelector(".chat-metrics").textContent, /Tokenverbrauch noch ausstehend/);
+  assert.doesNotMatch(container.querySelector(".chat-metrics").textContent, /0 Ausgabetokens|0 Tokens\/s/);
 });

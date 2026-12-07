@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "minicodebridge"
-version = "0.1.0.dev4"
+version = "0.1.0.dev5"
 description = "A self-hosted Flask portal and native MiniLang bridge to local OpenCode sessions"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -30,7 +30,7 @@ package-dir = {"" = "server"}
 where = ["server"]
 
 [tool.setuptools.package-data]
-minicodebridge = ["templates/*.html", "static/*.css", "static/*.js", "static/*.mjs", "static/vendor/*"]
+minicodebridge = ["templates/*.html", "static/*.css", "static/*.js", "static/*.mjs", "static/vendor/*", "static/locales/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

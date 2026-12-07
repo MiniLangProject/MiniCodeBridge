@@ -9,6 +9,14 @@
 - Native MiniLang HTTP/TLS/WebSocket connector.
 - Existing OpenCode project/session browsing and continuing a conversation.
 - Markdown chat formatting, message/code copying and compact expandable activity.
+- System/light/dark appearance and English/German browser preferences.
+- Complete selected-session JSON export with original records and explicit
+  snapshot scope/consistency metadata.
+- Reported output/reasoning token counts and timing-based response rates, with
+  unavailable/partial measurements identified and per-response details.
+- Administrator-only persistent usage and payload-transfer statistics, with
+  UTC period/lifetime totals, unique first-observed history counts, current
+  inventory and client-reported JSON download initiation.
 - Display of local model choices and the model used by historical responses;
   V2 session model selection and V1 prompt-level overrides.
 - Renaming local conversations and confirmed deletion, including child sessions.
@@ -25,6 +33,7 @@
 - Complete pagination and archived/child-session navigation across supported APIs.
 - Concurrent local/browser interaction and reconnect acceptance against pinned
   real OpenCode versions.
+- Atomic or incremental export support if provided by an upstream snapshot API.
 - Long-running connection and resource-usage verification.
 
 ## 0.3 — Installers and workstation integration
@@ -40,6 +49,7 @@
 - Optional offline read cache with retention controls.
 - Additional access roles and explicit sharing of devices.
 - Optional second-factor authentication and expanded audit views.
+- Statistics retention/reset controls and additional operational measurements.
 
 Milestones describe planned work, not a release schedule. Completed behavior and
 actual test environments are recorded separately in VALIDATION.md.

@@ -58,6 +58,28 @@ CREATE TABLE IF NOT EXISTS audit_events (
     subject_id TEXT,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS statistics_metadata (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    tracking_started_at INTEGER NOT NULL,
+    capture_failures INTEGER NOT NULL DEFAULT 0,
+    last_failure_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS statistics_daily (
+    date TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    value INTEGER NOT NULL,
+    PRIMARY KEY(date,metric)
+);
+CREATE TABLE IF NOT EXISTS statistics_seen (
+    kind TEXT NOT NULL,
+    id_hash TEXT NOT NULL,
+    first_seen INTEGER NOT NULL,
+    PRIMARY KEY(kind,id_hash)
+);
+CREATE TABLE IF NOT EXISTS statistics_export_reports (
+    id_hash TEXT PRIMARY KEY,
+    reported_at INTEGER NOT NULL
+);
 """
 
 
@@ -97,6 +119,10 @@ def initialize() -> None:
     connection = get_db()
     connection.execute("PRAGMA journal_mode = WAL")
     connection.executescript(SCHEMA)
+    connection.execute(
+        "INSERT OR IGNORE INTO statistics_metadata(id,tracking_started_at) VALUES(1,?)",
+        (now(),),
+    )
     if os.name == "posix":
         path.chmod(0o600)
 

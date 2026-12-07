@@ -1,11 +1,15 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev4` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev5` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
-and renames or deletes conversations. The corresponding native connector is
-version `0.1.1` and lives in the same repository.
+and renames or deletes conversations. Appearance and language preferences,
+complete selected-session JSON exports, and reported usage/rate displays are
+implemented in the same interface. An administrator-only statistics page
+reports server usage, payload transfers and current account/computer inventory.
+The native connector remains version
+`0.1.1` and lives in the same repository.
 
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
@@ -100,20 +104,23 @@ successful change replaces the password hash and invalidates all of that user's
 browser sessions and unused pairing codes in one transaction. The browser
 returns to sign-in. Existing paired computers and other users are unaffected.
 
-SQLite is the initial deployment database. PostgreSQL, schema migrations,
-multi-process routing, password recovery, MFA, and production operational
+SQLite is the initial deployment database. PostgreSQL, versioned schema
+migration tooling, multi-process routing, password recovery, MFA, and production operational
 hardening are subsequent work; their presence is not implied by this release.
 
 ### Upgrade from an earlier development version
 
 Keep the existing SQLite database, signing secret and device configuration when
-rebuilding the server container. Version `0.1.0.dev4` requires no database
-migration. Existing accounts and paired-device credentials remain valid.
+rebuilding the server container. Version `0.1.0.dev5` requires no manual database
+migration: startup creates additive statistics tables automatically. Existing
+accounts and paired-device credentials remain valid.
 
-Rebuild and restart each native connector as `0.1.1` for the new model catalog,
-model-change, rename and delete operations. Re-pairing is unnecessary. A
-`0.1.0` connector continues to reject these operations under its older allowlist;
-the browser disables the corresponding controls and shows an update hint.
+The `0.1.0.dev5` appearance, language, export, measurement and statistics features
+need only the server update and a browser reload; they need no new connector
+operations.
+An installed `0.1.1` connector requires no rebuild or re-pairing. Users still on
+`0.1.0` need `0.1.1` for the preceding model catalog, model-change, rename and
+delete additions. The browser explains this restriction for that older version.
 
 ## Browser conversation interface
 
@@ -128,6 +135,22 @@ events are grouped into expandable activity; running and failed activity stays
 visible in its summary. Original message IDs, order and unknown record content
 remain available. Polling preserves open activity sections. This presentation
 does not rewrite the local transcript.
+
+English/German interface controls and System/Light/Dark appearance selectors
+are available on the sign-in page and in the application header. Preferences
+are retained by the browser. German labels, dialogs and portal messages do not
+translate original conversation text, provider/model names or tool output.
+Language changes also update date and number formatting. System appearance
+follows operating-system changes; an explicit Light or Dark selection overrides
+that preference.
+
+Assistant responses show reported output and reasoning tokens. Rates use
+OpenCode timestamps, with a separate label for response averages when provider
+streaming timestamps are unavailable. Incomplete/missing usage is identified,
+and text length or browser polling is never used as a token or rate estimate.
+Expandable per-response details remain available when several assistant
+records share a visual turn. See
+[the exact definitions](../docs/OPENCODE_COMPATIBILITY.md#token-counts-and-response-rates).
 
 The composer shows the selected model and provider, with the last-used model
 reported separately when OpenCode will choose a default. OpenCode 2 model
@@ -144,6 +167,73 @@ will be deleted with their chat history. The bridge provides no undo or backup
 of this data. Rename, model changes and deletion are sent once; an uncertain
 result must be checked against OpenCode before trying again.
 
+**Export JSON** reads the complete selected session through the existing
+authenticated relay, independently of visible pagination. It preserves original
+message metadata and parts, including structured tools, reasoning and reported
+token/timing fields. The browser constructs a local UTF-8 JSON download only
+after collecting every page. The server stores no export copy and no new
+filesystem, provider configuration or credential API is exposed.
+
+Exports cover one session, excluding separate descendant sessions and external
+attachment/project-file contents. Start/end metadata identifies the best-effort
+collection interval and a session-metadata change flag; OpenCode is not frozen
+during the export. Cancelled, failed or oversized collections produce no partial
+download. Collected source data and the final JSON file each have a 128 MiB
+browser ceiling, and collection has a 10,000-page limit. The connector's 4 MiB
+limit per local HTTP response also applies. See
+[the JSON format](../docs/OPENCODE_COMPATIBILITY.md#json-conversation-export).
+
+## Administrator statistics
+
+The **Statistics** page is available only to administrators. It presents server
+payload transfers, observed message/session counts, accepted web prompts,
+browser-reported JSON downloads and current account/computer inventory.
+Aggregates cover all accounts without exposing their conversations, messages,
+device names or credentials. Existing device ownership checks still apply to
+every chat, relay, event and export-report operation.
+
+Select **7, 30 or 90 days**, including today. Daily buckets and period totals use
+UTC; lifetime totals cover the database's recorded tracking interval. The page
+shows when tracking began and when the snapshot was generated, refreshes while
+visible, and formats numbers/dates in the selected interface language. Inventory
+is current rather than historical: active accounts are enabled accounts, and
+active computers are unrevoked devices belonging to enabled accounts. Neither
+count represents live browser sign-ins; online computers reflect live connector
+connections.
+
+**Transfer accounting** measures HTTP request-body bytes actually read by the
+application and response-body chunks emitted by it, including static files,
+health checks and SSE. Accepted WebSocket upgrades are excluded from HTTP
+accounting; complete connector WebSocket application-message payloads are
+counted separately. Downloads are bytes emitted by the server, and uploads are
+bytes read/received by it. HTTP headers, unread request bodies, TLS, protocol
+framing, compression, WebSocket control frames and traffic from other containers
+are excluded. Emitting bytes does not confirm their receipt by a remote client.
+These are application counters, not a host/network billing meter.
+
+**Observed history** deduplicates original session/message IDs in successful
+history and session reads, scoped to the paired device and session. Counts are
+assigned to the day of first observation, so an old message first read today
+is counted today. Unopened history, records without valid original IDs and
+activity not observed through the bridge are not included. Repeated polling
+does not count the same record again, and local deletions do not subtract from
+historical counters. Accepted web prompts count successful local OpenCode
+acknowledgements; they do not mean the response completed.
+
+**JSON downloads** are produced in the browser. After collecting all pages and
+initiating the local download, the browser sends one metadata-only report with its export UUID,
+file size, message count and page count. A duplicate UUID for the same device
+is counted once. This report is not retried automatically, contains no transcript
+or project/session details, and cannot confirm the user saved the file. Reported
+JSON byte totals are separate from server payload transfer totals.
+
+Counters and hashed deduplication identifiers persist in the existing SQLite
+database across restarts. No chat content or credentials are stored for
+statistics; there is currently no reset or automatic retention purge. Capture
+errors do not fail or repeat OpenCode operations. A degradation warning flags
+potentially incomplete totals, with failure metadata persisted on the next
+successful write. A capture gap lost in a process crash cannot be reconstructed.
+
 ## Browser API
 
 Sign in through the HTML form at `/login`. Read `csrf_token` from `GET /api/me`
@@ -159,6 +249,8 @@ also accept a hidden `csrf_token` field. A missing or invalid token is rejected.
 | `POST` | `/api/devices/:id/revoke` | Revoke the device credential and close its live connection |
 | `POST` | `/api/devices/:id/request` | Relay one allowlisted OpenCode operation |
 | `GET` | `/api/devices/:id/events` | SSE `status`, `resync`, and `opencode` events |
+| `POST` | `/api/devices/:id/exports` | Owner-only, CSRF-protected metadata report for an initiated JSON download; `202 {recorded: boolean}` |
+| `GET` | `/api/admin/statistics?days=30` | Administrator-only aggregate snapshot; `days` accepts `7`, `30` or `90` and defaults to `7` when omitted |
 | `GET` | `/api/admin/users` | Administrator-only account list, without hashes |
 | `POST` | `/api/admin/users` | Create `{username, password, is_admin?}` |
 | `PATCH` | `/api/admin/users/:id` | Set `{active: boolean}` |
@@ -168,6 +260,12 @@ automatically gain access to another user's machines, chats, or events.
 Deactivating an account closes its connector connections and invalidates
 pending pairing codes. Reactivating it permits still-unrevoked device
 credentials to connect again. A device revoked separately remains revoked.
+
+The export-report body contains exactly `export_id`, `bytes`, `messages` and
+`pages`. The ID is a canonical UUID; bytes must be `1..134217728`, messages
+`0..2147483647`, and pages `1..10000`, all integer counts. The owned device may
+be offline when reporting. This endpoint neither exports a conversation nor
+uploads a file; it only records the client's initiated-download metadata.
 
 ### Password changes
 

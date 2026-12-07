@@ -5,6 +5,7 @@
  */
 import { Marked } from "./vendor/marked-18.4.0.mjs";
 import createDOMPurify from "./vendor/dompurify-3.5.1.mjs";
+import { t } from "./i18n.mjs";
 
 const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -21,9 +22,9 @@ const parser = new Marked({
     image({ href, text, title }) {
       // The generated anchor is sanitized and its URL is checked before use.
       // Keeping images as links also prevents image trackers or local URL probes.
-      const label = text || "Image";
+      const label = text || t("Image");
       const caption = title ? ` title="${escapeHTML(title)}"` : "";
-      return `<a class="markdown-image" href="${escapeHTML(href)}"${caption}>Image: ${escapeHTML(label)}</a>`;
+      return `<a class="markdown-image" href="${escapeHTML(href)}"${caption}>${escapeHTML(t("Image: {label}", {label}))}</a>`;
     },
     code({ text, lang }) {
       const language = String(lang || "").split(/\s/, 1)[0].slice(0, 64);
@@ -104,8 +105,8 @@ function prepareCode(root) {
     const copy = document.createElement("button");
     copy.type = "button";
     copy.className = "markdown-copy";
-    copy.textContent = "Copy";
-    copy.setAttribute("aria-label", "Copy code");
+    copy.textContent = t("Copy");
+    copy.setAttribute("aria-label", t("Copy code"));
     copy.setAttribute("aria-live", "polite");
     copy.addEventListener("click", async () => {
       copy.disabled = true;
@@ -113,11 +114,11 @@ function prepareCode(root) {
         const clipboard = document.defaultView.navigator.clipboard;
         if (!clipboard?.writeText) throw new Error("Clipboard unavailable");
         await clipboard.writeText(code.textContent);
-        copy.textContent = "Copied";
-        copy.setAttribute("aria-label", "Code copied");
+        copy.textContent = t("Copied");
+        copy.setAttribute("aria-label", t("Code copied"));
       } catch {
-        copy.textContent = "Select code";
-        copy.setAttribute("aria-label", "Select code to copy manually");
+        copy.textContent = t("Select code");
+        copy.setAttribute("aria-label", t("Select code to copy manually"));
         const selection = document.defaultView.getSelection();
         if (selection) {
           const range = document.createRange();
@@ -142,7 +143,7 @@ function prepareTablesAndTasks(root) {
     wrapper.className = "markdown-table-wrap";
     wrapper.tabIndex = 0;
     wrapper.setAttribute("role", "region");
-    wrapper.setAttribute("aria-label", "Table");
+    wrapper.setAttribute("aria-label", t("Table"));
     table.replaceWith(wrapper);
     wrapper.append(table);
     for (const header of table.querySelectorAll("thead th")) header.scope = "col";
@@ -152,7 +153,7 @@ function prepareTablesAndTasks(root) {
     if (checkbox.type !== "checkbox") { checkbox.remove(); continue; }
     checkbox.disabled = true;
     checkbox.tabIndex = -1;
-    checkbox.setAttribute("aria-label", checkbox.checked ? "Completed task" : "Incomplete task");
+    checkbox.setAttribute("aria-label", t(checkbox.checked ? "Completed task" : "Incomplete task"));
     checkbox.closest("li")?.classList.add("markdown-task");
   }
 }

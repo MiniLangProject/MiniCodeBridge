@@ -1,0 +1,30 @@
+<section id="view-statistics" class="management-view statistics-view" aria-labelledby="statistics-title" hidden>
+  <header class="page-heading statistics-heading">
+    <div><p class="eyebrow" data-i18n="ADMINISTRATION">{{ _("ADMINISTRATION") }}</p><h1 id="statistics-title" data-i18n="Statistics">{{ _("Statistics") }}</h1><p class="muted" data-i18n="Usage and transfers for this MiniCodeBridge server.">{{ _("Usage and transfers for this MiniCodeBridge server.") }}</p></div>
+    <div class="statistics-controls"><label for="statistics-days" class="sr-only" data-i18n="Statistics period">{{ _("Statistics period") }}</label><select id="statistics-days"><option value="7" data-i18n="Last 7 days">{{ _("Last 7 days") }}</option><option value="30" selected data-i18n="Last 30 days">{{ _("Last 30 days") }}</option><option value="90" data-i18n="Last 90 days">{{ _("Last 90 days") }}</option></select><button id="statistics-refresh" class="button secondary" data-i18n="Refresh">{{ _("Refresh") }}</button></div>
+  </header>
+  <div class="statistics-body">
+    <div id="statistics-notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <div id="statistics-capture-warning" class="notice notice-warning" role="status" hidden></div>
+    <div class="statistics-meta"><p id="statistics-since" class="muted small"></p><p id="statistics-updated" class="muted small"></p></div>
+    <div id="statistics-content" hidden>
+      <p class="statistics-period muted small" data-i18n="The selected period includes today. Daily totals use UTC.">{{ _("The selected period includes today. Daily totals use UTC.") }}</p>
+      <div id="statistics-cards" class="statistics-cards"></div>
+      <div id="statistics-activity" class="statistics-activity"></div>
+      <section class="panel statistics-traffic" aria-labelledby="statistics-traffic-title">
+        <div class="statistics-section-heading"><h2 id="statistics-traffic-title" data-i18n="Daily transfers">{{ _("Daily transfers") }}</h2><p class="statistics-legend"><span class="download-key" data-i18n="Download">{{ _("Download") }}</span><span class="upload-key" data-i18n="Upload">{{ _("Upload") }}</span></p></div>
+        <div id="statistics-chart" class="statistics-chart"></div>
+        <div class="statistics-table-wrap" tabindex="0" aria-label="{{ _("Transfer totals by channel") }}" data-i18n-aria-label="Transfer totals by channel"><table class="statistics-table"><thead><tr><th scope="col" data-i18n="Channel">{{ _("Channel") }}</th><th scope="col" data-i18n="Download from server">{{ _("Download from server") }}</th><th scope="col" data-i18n="Upload to server">{{ _("Upload to server") }}</th></tr></thead><tbody id="statistics-channels"></tbody></table></div>
+        <p class="statistics-explanation" data-i18n="Application payload bytes read and sent by the server, including HTTP, SSE and connector messages. Headers, TLS, compression and other containers are excluded.">{{ _("Application payload bytes read and sent by the server, including HTTP, SSE and connector messages. Headers, TLS, compression and other containers are excluded.") }}</p>
+      </section>
+      <section class="panel statistics-inventory" aria-labelledby="statistics-inventory-title"><h2 id="statistics-inventory-title" data-i18n="Accounts and computers now">{{ _("Accounts and computers now") }}</h2><div id="statistics-inventory" class="statistics-inventory-grid"></div></section>
+      <details class="panel statistics-daily"><summary data-i18n="Daily numbers">{{ _("Daily numbers") }}</summary><div class="statistics-table-wrap" tabindex="0" aria-label="{{ _("Daily statistics in UTC") }}" data-i18n-aria-label="Daily statistics in UTC"><table class="statistics-table"><thead><tr><th scope="col" data-i18n="Date (UTC)">{{ _("Date (UTC)") }}</th><th scope="col" data-i18n="Download">{{ _("Download") }}</th><th scope="col" data-i18n="Upload">{{ _("Upload") }}</th><th scope="col" data-i18n="Observed messages">{{ _("Observed messages") }}</th><th scope="col" data-i18n="Accepted web prompts">{{ _("Accepted web prompts") }}</th><th scope="col" data-i18n="JSON downloads started">{{ _("JSON downloads started") }}</th></tr></thead><tbody id="statistics-daily"></tbody></table></div></details>
+      <div class="management-note statistics-explanation">
+        <h2 data-i18n="What these numbers mean">{{ _("What these numbers mean") }}</h2>
+        <p data-i18n="Messages are counted once when their history is first read through the bridge. Unopened history and activity before tracking are not included.">{{ _("Messages are counted once when their history is first read through the bridge. Unopened history and activity before tracking are not included.") }}</p>
+        <p data-i18n="JSON downloads are created in the browser. Their reported count and file sizes do not confirm a file was saved, and are separate from server transfer totals.">{{ _("JSON downloads are created in the browser. Their reported count and file sizes do not confirm a file was saved, and are separate from server transfer totals.") }}</p>
+        <p data-i18n="Statistics retain counters and hashed record identifiers. Chat content and credentials are not stored for these statistics.">{{ _("Statistics retain counters and hashed record identifiers. Chat content and credentials are not stored for these statistics.") }}</p>
+      </div>
+    </div>
+  </div>
+</section>
