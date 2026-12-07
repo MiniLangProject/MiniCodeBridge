@@ -10,6 +10,23 @@ The target is **Windows 10 version 1703 or newer, and Windows 11, x64**. The
 native GUI uses the corresponding per-monitor DPI APIs. A GitHub release or
 tag is not published by this packaging workflow.
 
+### Windows field-reading repair build
+
+This build fixes the original 0.1.3 GUI's handling of empty text fields.
+In particular, leaving the optional local password empty no longer turns
+**Speichern** into a generic desktop error. The repaired build still uses
+connector/protocol version 0.1.3/1 and does not require a server update.
+
+Exit the previous tray instance with **Beenden**, extract this package to a
+new directory, and start its `minicodebridge.exe`. For a revoked device, obtain
+a fresh portal pairing code, select **Neu koppeln** if the old configuration
+is loaded, and save. Use **Start** after successful saving if it remains
+stopped. The old revoked portal entry can remain; reusing its name is allowed.
+
+The empty-field regression and re-pairing flow were executed with native
+Linux fixtures, and the Windows binaries were cross-compiled. Actual Windows
+GUI, DPAPI, Schannel and installer execution still require target validation.
+
 These are **unsigned build artifacts and PowerShell setup scripts**. There is
 no signed MSI, Authenticode signing step, automatic updater, or service running
 as SYSTEM. Package hashes describe the files that were built; they do not

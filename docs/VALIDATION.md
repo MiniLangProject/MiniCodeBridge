@@ -4,6 +4,62 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Windows empty-field and revoked-pairing repair — 2026-12-07
+
+This repair is based on `df05dfb4b876259d2b496ab1d25f61eedbaf5a84` and
+retains native connector **0.1.3**, server **0.1.0.dev10** and wire protocol 1.
+It changes the Windows field reader and desktop status presentation. No server
+or local OpenCode data migration is required.
+
+The original `win.text()` returned the result of `decodeUtf16Z()` unchecked.
+The MiniLang 1.3.20 inline conversion passes zero input length to
+`WideCharToMultiByte` for an empty field; the API rejects this and the decoder
+returns `void`. The form then fails on `len(password)` before sending the
+configuration to its worker. Microsoft documents the zero-length failure in
+[WideCharToMultiByte](https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-widechartomultibyte).
+The field reader now returns an explicit empty string for an empty control,
+checks the read length, and rejects invalid nonempty conversion results.
+
+The regression executes the production field-reader body as native Linux
+code, substituting only its Win32 extern library names with a small C fixture.
+Linux's unimplemented UTF-16 conversion also returns failure, which matches
+Windows for the empty-input case; this fixture does not establish nonempty
+Windows Unicode conversion behavior. Before the fix, **6 of 8 checks failed**.
+With the fix, all **8 pass**. A separate Windows test creates real hidden EDIT
+controls and checks empty, cleared, ASCII and Unicode values; it was
+cross-compiled but has not been executed on Windows. `build.py --test` includes
+that test when running on a Windows host.
+
+| Area | Executed result |
+| --- | --- |
+| Native bridge protocol | Passed with the rebuilt Linux connector toolchain |
+| Native desktop IPC protocol | **55 checks passed**, including absent, malformed and bounded connection-error messages |
+| Desktop worker and field reader | **9 tests passed** in 2.51 seconds, including the 8 native field-reader checks |
+| Native TLS/relay and revoked-device re-pairing | **3 tests passed** in 6.70 seconds against the rebuilt Linux artifact |
+| Windows package builder | **11 passed, 3 skipped**; optional PowerShell checks unavailable on this host |
+| Native output | Linux ELF built and executed; Windows x64 console and GUI PE files cross-compiled with subsystem 3 and 2 respectively |
+| Source consistency | `git diff --check` passed |
+
+The two new TLS repair cases revoke an existing device, then register a fresh
+identity using the same display name, both with the original configuration
+present and after it has been renamed. A consumed code fails without changing
+the saved configuration or its backup. A fresh code succeeds, the old token
+remains rejected, and existing local conversations/messages remain unchanged.
+The renamed-configuration case leaves the optional local password empty and
+uses the named environment variable. No configuration secrets appear in worker
+output. All services are local fixtures, not the user's portal or computer.
+
+The desktop now retains a bounded worker connection-error message after process
+exit. An accepted new connection attempt replaces the previous error hint;
+unexpected GUI errors show only a numeric code and a fixed operation label.
+Arbitrary exception text and form contents are not included in that diagnostic.
+
+Compiler: **MiniLang 1.3.20**, commit
+`bf7dec4c9ef2993b37e02e3de82b21d42928d2e2`. The repair package records its
+source commit, build variant, artifact sizes and SHA-256 values in
+`build-info.json`. Actual Windows GUI/DPAPI/Schannel, installer and sign-in
+execution remain unverified here because no Windows runtime is available.
+
 ## Main-conversation lists and legacy proxy migration — 2026-12-07
 
 Server/package **0.1.0.dev10** excludes subagent child sessions from the normal
