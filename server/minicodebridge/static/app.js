@@ -1,4 +1,4 @@
-import { collectionPage, messageInfo, milliseconds, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionInfo, sessionModel, unwrap } from "./opencode.mjs";
+import { collectionPage, isMainSession, messageInfo, milliseconds, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionInfo, sessionModel, unwrap } from "./opencode.mjs";
 import { DeviceRequestQueue } from "./request-queue.mjs";
 import { renderConversation } from "./chat-view.mjs";
 import { collectConversationExport, downloadConversationExport } from "./export.mjs";
@@ -465,15 +465,16 @@ async function selectProject(id) {
   empty("Loading conversations…", message("Reading the conversations in {name}.", { name: projectName(state.project) }));
   await loadSessions();
   if (scope !== state.scope) return;
-  empty(state.sessions.length ? "Choose a conversation." : "Start a conversation.", state.sessions.length ? "Open an existing conversation from the sidebar, or start a new one in this project." : "This project has no conversations yet. Use the + button next to Conversations to create one.");
+  empty(state.sessions.length || state.sessionCursor ? "Choose a conversation." : "Start a conversation.", state.sessions.length ? "Open an existing conversation from the sidebar, or start a new one in this project." : state.sessionCursor ? "No main conversations in the loaded pages. Load more conversations to continue." : "This project has no main conversations yet. Use the + button next to Conversations to create one.");
 }
 
 function renderSessions() {
   const target = $("session-list");
   target.replaceChildren();
   const filter = $("session-search").value.trim().toLocaleLowerCase(getLocale());
-  const visible = state.sessions.filter((session) => session.title.toLocaleLowerCase(getLocale()).includes(filter));
-  $("session-count").textContent = state.sessions.length.toLocaleString(getLocale()) + (state.sessionCursor ? "+" : "");
+  const conversations = state.sessions.filter(isMainSession);
+  const visible = conversations.filter((session) => session.title.toLocaleLowerCase(getLocale()).includes(filter));
+  $("session-count").textContent = conversations.length.toLocaleString(getLocale()) + (state.sessionCursor ? "+" : "");
   $("more-sessions").hidden = !state.sessionCursor;
   if (!visible.length) {
     target.append(uiNode("p", "sidebar-hint", filter ? "No loaded conversations match your search." : state.project ? "No conversations loaded." : "Select a project to browse its conversations."));
@@ -485,7 +486,7 @@ function renderSessions() {
     if (state.session?.id === session.id) item.setAttribute("aria-current", "true");
     item.title = session.title;
     const meta = node("span", "session-meta");
-    meta.append(uiNode("span", "", session.archived ? "Archived" : session.parentID ? "Subconversation" : "Conversation"), dateNode(session.time?.updated || session.time?.created));
+    meta.append(uiNode("span", "", session.archived ? "Archived" : "Conversation"), dateNode(session.time?.updated || session.time?.created));
     item.append(node("span", "session-title", session.title), meta);
     item.addEventListener("click", () => selectSession(session).catch((e) => handleError(e, "workspace-notice")));
     target.append(item);
@@ -500,13 +501,18 @@ async function loadSessions(more = false) {
   state.sessionsBusy = scope;
   $("more-sessions").disabled = true;
   try {
-    const merged = more ? new Map(state.sessions.map((session) => [session.id, session])) : new Map();
+    const merged = more ? new Map(state.sessions.filter(isMainSession).map((session) => [session.id, session])) : new Map();
     let cursor = more ? state.sessionCursor : null;
     const seen = new Set();
     if (cursor) seen.add(cursor);
     const wantedPages = more ? 1 : state.sessionPages;
+    const pageLimit = Math.max(wantedPages, 11);
     let loadedPages = 0;
-    for (let pageIndex = 0; pageIndex < wantedPages; pageIndex += 1) {
+    let foundMainSession = false;
+    let selectedRecord = state.session;
+    // Busy subagents can fill whole source pages. Continue past empty visible
+    // pages, with a bound and the original cursor available through Load more.
+    for (let pageIndex = 0; pageIndex < wantedPages || (!foundMainSession && pageIndex < pageLimit); pageIndex += 1) {
       const response = await relay(operation(state.version, "sessions", {
         projectID: state.project.id, directory: projectDirectory(state.project), cursor,
       }));
@@ -516,7 +522,11 @@ async function loadSessions(more = false) {
       const page = collectionPage(response);
       for (const value of page.items) {
         const session = sessionInfo(value);
-        merged.set(session.id, session);
+        if (session.id === state.session?.id) selectedRecord = session;
+        if (isMainSession(session)) {
+          merged.set(session.id, session);
+          foundMainSession = true;
+        } else merged.delete(session.id);
       }
       loadedPages += 1;
       cursor = page.next;
@@ -527,6 +537,10 @@ async function loadSessions(more = false) {
     state.sessions = [...merged.values()];
     state.sessionCursor = cursor;
     state.sessionPages = more ? state.sessionPages + loadedPages : loadedPages;
+    if (selectedRecord && !isMainSession(selectedRecord)) {
+      clearChildSelection();
+      return;
+    }
     if (state.session) {
       const updated = state.sessions.find((session) => session.id === state.session.id);
       if (updated) { state.session = { ...state.session, ...updated }; rawText($("conversation-title"), updated.title); }
@@ -537,12 +551,24 @@ async function loadSessions(more = false) {
     if (scope !== state.scope || revision !== state.sessionRevision) return;
     throw error;
   } finally {
-    if (state.sessionsBusy === scope) state.sessionsBusy = null;
-    $("more-sessions").disabled = false;
+    if (state.sessionsBusy === scope) {
+      state.sessionsBusy = null;
+      $("more-sessions").disabled = false;
+    } else if (state.sessionsBusy === null) $("more-sessions").disabled = false;
   }
 }
 
+function clearChildSelection() {
+  // Save the old draft and invalidate in-flight history before clearing it.
+  // Never retarget an unsent child-session prompt to another conversation.
+  nextScope();
+  resetConversation();
+  renderSessions();
+  empty("Choose a conversation.", "Subconversations are hidden. Choose a main conversation from the sidebar.");
+}
+
 async function selectSession(session) {
+  if (!isMainSession(session)) return;
   const scope = nextScope();
   state.modelError = "";
   resetConversation();
@@ -860,6 +886,11 @@ async function loadSessionDetails(force = false) {
     if (scope !== state.scope || revision !== state.sessionRevision || state.session?.id !== id) return false;
     // A detail reply may update this record, but may never select another one.
     const current = sessionInfo(response, id);
+    if (!isMainSession(current)) {
+      state.sessions = state.sessions.filter((session) => session.id !== id);
+      clearChildSelection();
+      return false;
+    }
     state.session = current;
     if (state.uncertainModels.delete(key)) state.modelError = "";
     state.sessions = state.sessions.map((session) => session.id === id ? current : session);
@@ -1052,6 +1083,7 @@ async function createConversation() {
     invalidateSessionReads(deviceID, projectID);
     if (scope !== state.scope) return;
     const session = sessionInfo(response);
+    if (!isMainSession(session)) throw new Error("OpenCode returned a subconversation instead of a main conversation. Refresh the list before trying again.");
     state.sessions = [session, ...state.sessions.filter((current) => current.id !== session.id)];
     await selectSession(session);
     $("prompt-input").focus();
@@ -1338,7 +1370,7 @@ function bindEvents() {
     // Translate presentation in place: do not reset selection, drafts, controls
     // or in-flight operations, and do not request new OpenCode mutations.
     $("device-count").textContent = state.devices.filter(device => !device.revoked).length.toLocaleString(getLocale());
-    $("session-count").textContent = state.sessions.length.toLocaleString(getLocale()) + (state.sessionCursor ? "+" : "");
+    $("session-count").textContent = state.sessions.filter(isMainSession).length.toLocaleString(getLocale()) + (state.sessionCursor ? "+" : "");
     for (const element of document.querySelectorAll("[data-date-value]")) {
       element.textContent = dateLabel(JSON.parse(element.dataset.dateValue), element.dataset.dateDetailed === "true");
     }

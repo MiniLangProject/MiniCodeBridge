@@ -124,6 +124,8 @@ try {
   await waitTheme("dark");
   await page.selectOption("#device-select", {label: "Windows workstation"});
   await page.waitForSelector("#session-list .session-item");
+  check(await page.locator("#session-list .session-item").count() === 2 && await page.locator("#session-count").textContent() === "2" && await page.locator("#session-list .session-item").filter({hasText: "Unteraufgabe"}).count() === 0, "only main conversations appear in the sidebar and count");
+  check(Boolean((await fixture()).devices["Windows workstation"].sessions.ses_child), "hiding a child conversation preserves its original OpenCode record");
   await openSession();
   await waitEnabled("#model-select");
   const expandedChatWidth = (await page.locator("#conversation-scroll").boundingBox()).width;
@@ -210,7 +212,7 @@ try {
   await waitText("#model-status", "Session model · Reasoning model");
   check(!await page.locator("#send-button").isDisabled(), "authoritative refresh unblocks sending");
   await mutateFixture({failCatalog: true});
-  await page.locator("#session-list .session-item").filter({hasText: "Unteraufgabe"}).click();
+  await page.locator("#session-list .session-item").filter({hasText: "Zweite Unterhaltung"}).click();
   await waitText("#model-status", "Could not load models");
   check(await page.locator("#model-select").isDisabled(), "failed other-worktree catalog cannot reuse old choices");
   check(await page.locator('#model-select option[value*=chat-deep]').count() === 0, "previous worktree models not offered");
@@ -880,7 +882,7 @@ try {
   await mutateFixture({device: "Older connector", holdSessionFirstPage: false});
   await completedNewList;
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  check(await page.locator("#device-select option:checked").textContent() === "Older connector" && await page.locator("#session-list .session-item").count() === 3 && (await page.locator("#session-list .session-title").allTextContents()).includes("MiniCodeBridge · Überblick"), "finishing a metadata write for the previous computer does not discard the new computer's first source list");
+  check(await page.locator("#device-select option:checked").textContent() === "Older connector" && await page.locator("#session-list .session-item").count() === 2 && (await page.locator("#session-list .session-title").allTextContents()).includes("MiniCodeBridge · Überblick"), "finishing a metadata write for the previous computer does not discard the new computer's first main-conversation list");
 
   await writeFile(join(screenshotDir, "workspace-layout-measurements.json"), JSON.stringify(layoutMeasurements, null, 2));
   check(errors.length === 0, "no browser JavaScript errors: " + errors.join("; "));

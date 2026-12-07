@@ -6,7 +6,7 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev9` with native connector `0.1.3`.
+This document describes server `0.1.0.dev10` with native connector `0.1.3`.
 Upgrade both components for the complete mutation-schema and resource-limit
 security changes. Existing pairing and database records are retained; the wire
 protocol remains version 1. Login-throttle and mutation-audit tables are added
@@ -108,10 +108,23 @@ already have taken effect. Existing device ownership and CSRF checks apply.
 
 ## Pagination and refresh
 
+The conversation sidebar displays only main sessions. A session's `parentID`
+(including the adapter's `parentId` aliases) identifies a child session and
+excludes it from the list, search and displayed count. This is a browser
+presentation rule; it does not delete or alter child sessions in OpenCode or
+change the relay allowlist. An independent fork without a parent relationship
+remains visible, and records are never deduplicated by title.
+
 V2 conversations and history are loaded in pages of 50. The interface exposes
 **Load more conversations** and **Load earlier messages** whenever a further
-cursor is available. The list count includes a `+` while more conversations
-remain. The search field filters conversations already loaded in the browser.
+cursor is available. The list count includes a `+` while more source pages
+remain. The search field filters main conversations already loaded in the
+browser. Pages containing only child sessions are skipped automatically with a
+bounded scan; the remaining cursor stays available through **Load more**.
+Background refresh does not continually increase that automatic scan budget.
+If later list or detail metadata identifies the selected conversation as a
+child, the view clears its selection and preserves any unsent draft under that
+original session ID. It does not redirect that draft to a different conversation.
 
 The selected conversation is refreshed every three seconds while the workspace
 is visible. The loaded conversation pages refresh every 15 seconds, and the

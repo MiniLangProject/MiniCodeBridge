@@ -12,7 +12,7 @@ by the OpenCode team.
 
 ## Development status
 
-The current server development version is `0.1.0.dev9`, with native connector
+The current server development version is `0.1.0.dev10`, with native connector
 `0.1.3`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
@@ -85,6 +85,12 @@ startup is optional. OpenCode itself continues to use its existing endpoint and
 lifecycle.
 
 ## Work with your conversations
+
+The conversation sidebar shows main conversations only. OpenCode child sessions
+created for subagent tasks are excluded from its list, search and count, including
+after automatic refreshes. Their local data remains in OpenCode. Separate main
+conversations keep their original IDs even when they have identical titles or
+fork metadata.
 
 Chat text supports headings, emphasis, lists, task lists, tables, links,
 blockquotes and fenced code. Use **Copy** on a message to copy its visible text
@@ -211,15 +217,16 @@ administrator-only and does not grant access to another user's chats. See
 
 ### Upgrade an existing installation
 
-Update **the server to `0.1.0.dev9` and the connector to `0.1.3`** to receive
-the security corrections and workstation integration. Stop the old `connect` process before replacing its
+Update **the server to `0.1.0.dev10` and the connector to `0.1.3`** to receive
+the security corrections, main-conversation list and workstation integration. Stop the old `connect` process before replacing its
 executable, then reconnect with the same saved configuration and OpenCode
 password environment variable. Existing accounts, paired devices, signing
 secret and database are retained; re-pairing is not required. The wire version
 remains 1. Login-throttle and mutation-audit tables are added automatically.
 
-If the server already runs `0.1.0.dev9`, the tray/service update needs only the
-new connector. Follow the [desktop/service upgrade](client/README.md#upgrade-to-the-desktopservice-connector)
+The main-conversation list fix needs only the server update; an existing `0.1.3`
+connector remains compatible. The tray/service connector also works with server
+`0.1.0.dev9`. Follow the [desktop/service upgrade](client/README.md#upgrade-to-the-desktopservice-connector)
 to retain the same pairing. No repeated admin initialization is required.
 
 Before updating a reverse-proxy deployment, configure **`MCB_TRUSTED_PROXIES`**
@@ -231,6 +238,13 @@ backend network and exact Caddy address. An existing shared-network Caddy whose
 IP changes needs its trusted address updated. Follow the
 [deployment upgrade instructions](installers/server/README.md) for the actual
 proxy topology before recreating the application container.
+
+For installations created by the older existing-Caddy helper, run
+`sudo python3 installers/server/migrate_proxy_trust.py --apply` after checking out
+the reviewed update. It verifies the saved domain's Caddy route and exact proxy
+addresses, then supplements the existing `.env` with a private backup. Running
+without `--apply` previews the values. The helper does not install or restart a
+container; follow it with the existing Compose update command.
 
 Reload the browser after the server update. Free password choice, original
 OpenCode identities, existing UI features and the no-automatic-replay rule are

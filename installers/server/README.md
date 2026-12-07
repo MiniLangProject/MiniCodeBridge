@@ -202,6 +202,43 @@ cause Compose configuration validation to fail before the service is replaced.
 If the proxy's source address later changes, the application fails closed until
 the trust setting is updated; it never broadens trust automatically.
 
+### Migrate a deployment created by the original Caddy installer
+
+The original `deploy_existing_caddy.py` wrote only `MCB_SECRET_KEY` and
+`MCB_PROXY_NETWORK`. Upgrading that installation requires adding the two trust
+settings before Compose can replace the application. After checking out the
+reviewed update, run this on the local Docker host from the repository root:
+
+```sh
+sudo python3 installers/server/migrate_proxy_trust.py --apply
+```
+
+Without `--apply`, the helper previews the discovered values without writing.
+It reads the public URL from `instance/deployment-admin.json`, reads the saved
+Docker network as data, and verifies that exactly one running Caddy on that
+network has the matching hostname route to `minicodebridge:8000`. Caddy's
+existing file configuration is adapted read-only; it is not rewritten or
+reloaded. The helper adds only the proxy's exact IPv4/IPv6 addresses, plus
+loopback for local probes. It does not trust every container on the network.
+
+The original `.env` is privately backed up under `instance/`; replacement is
+atomic, retains the signing secret and unrelated settings, and has mode 0600.
+Credentials are not printed. Existing nonempty conflicting trust settings,
+ambiguous proxies, unrelated routes and unsafe file types are rejected before
+replacement. An unchanged second run makes no new backup. If the original URL
+record is unavailable, supply `--domain YOUR_PUBLIC_HOSTNAME`; if more than one
+proxy is eligible, supply `--proxy-container EXISTING_CADDY`. Both overrides
+still require a verified matching route on the configured network.
+The helper supports the original installer's simple dotenv layout and ordinary
+single-line quoted values. Ambiguous or multiline quoted assignments require
+manual configuration and are left unchanged.
+
+This command only migrates configuration. Continue with the application update
+below; it does not create an administrator, regenerate secrets, change Caddy,
+start containers or delete data.
+
+### Rebuild and replace the application
+
 For an installation using the Docker proxy mode, rebuild and replace only the
 application service:
 

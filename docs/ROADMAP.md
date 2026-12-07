@@ -8,6 +8,8 @@
 - User-owned devices, single-use pairing and token revocation.
 - Native MiniLang HTTP/TLS/WebSocket connector.
 - Existing OpenCode project/session browsing and continuing a conversation.
+- Main-conversation sidebar with subagent child sessions excluded consistently
+  from lists, search, counts and automatic refreshes.
 - Markdown chat formatting, message/code copying and compact expandable activity.
 - Source-backed background-result cards with exact command/output matching,
   raw fallback, reported exit/truncation and explicit test-summary displays.
@@ -34,6 +36,8 @@
 - Bounded relay, projected model catalogs, explicit offline/timeout states and
   no automatic mutation retry.
 - Responsive web interface and Linux server deployment scaffold.
+- Explicit migration of an existing Caddy deployment's missing proxy trust
+  settings, with verified route/address discovery and private backups.
 - Linux connector execution, Windows cross-compilation and documented limits.
 - Native Windows tray, Start/Stop/configuration, portal-state lamp and per-user
   logon startup; portable ZIP and per-user setup scripts.
@@ -45,7 +49,8 @@
 - Continuous native OpenCode event-stream forwarding and snapshot reconciliation.
 - Permission and form replies, attachments and additional native tool formats.
 - Model variant controls and provider configuration UI.
-- Complete pagination and archived/child-session navigation across supported APIs.
+- Complete pagination and archive navigation across supported APIs; child tasks
+  remain excluded from the ordinary conversation list.
 - Concurrent local/browser interaction and reconnect acceptance against pinned
   real OpenCode versions.
 - Atomic or incremental export support if provided by an upstream snapshot API.

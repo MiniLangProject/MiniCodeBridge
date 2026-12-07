@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev9` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev10` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -13,7 +13,7 @@ highlighting use the same original history responses.
 The workspace has compact laptop spacing and automatic phone/tablet drawers,
 touch controls and a bounded, automatically growing composer.
 The native connector remains version
-`0.1.2` and lives in the same repository.
+`0.1.3` and lives in the same repository.
 
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
@@ -149,9 +149,14 @@ Configure `MCB_TRUSTED_PROXIES` and `MCB_TRUSTED_HOSTS` for the actual deploymen
 before upgrading an existing reverse-proxy container. The existing-proxy
 Compose files reject missing values. If an exact Caddy IP later changes, update
 the trusted address instead of broadening trust to a shared network.
+For an original existing-Caddy deployment whose `.env` lacks these settings,
+`sudo python3 installers/server/migrate_proxy_trust.py --apply` verifies the
+stored hostname and current Caddy route, adds the missing values and privately
+backs up the original file. See the [deployment update procedure](../installers/server/README.md#update-an-existing-installation).
 
-Upgrade the connector executable to `0.1.2` for independent mutation validation,
-bounded parsing and transport work, and durable Linux credential installation.
+Upgrade the connector executable to `0.1.3` for independent mutation validation,
+bounded parsing and transport work, desktop/service integration and durable
+Linux credential installation.
 Restart it with the same configuration; re-pairing is not required. Protocol 1
 and the existing UI routes remain compatible. Reload the browser after the
 server update.
@@ -177,6 +182,13 @@ unfinished intents, new mutations fail before dispatch. No new public audit API
 or access to another user's chat is introduced.
 
 ## Browser conversation interface
+
+The conversation list contains main sessions only. A session with a parent ID
+is a child conversation and is excluded from the sidebar, its count and search.
+Automatic refreshes apply the same filter. Existing OpenCode records remain
+unchanged; independent forks without a parent relationship remain main sessions.
+The server update is sufficient for this presentation change; the native
+connector and protocol do not change.
 
 The desktop workspace uses a narrow, collapsible conversation sidebar, compact
 headers and a wider transcript. Only the desktop sidebar preference is persisted
@@ -447,7 +459,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"code":"ONE_TIME_CODE","name":"My workstation","platform":"linux","version":"0.1.2"}
+{"code":"ONE_TIME_CODE","name":"My workstation","platform":"linux","version":"0.1.3"}
 ```
 
 The response is `201 {device_id, device_token}`. The pairing code is consumed
@@ -469,7 +481,7 @@ The server sends:
 The connector must send its hello within 10 seconds:
 
 ```json
-{"type":"hello","protocol":1,"version":"0.1.2","platform":"linux"}
+{"type":"hello","protocol":1,"version":"0.1.3","platform":"linux"}
 ```
 
 The authenticated connector is then available for requests:

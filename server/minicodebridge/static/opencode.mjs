@@ -50,6 +50,11 @@ export function sessionInfo(value, expectedID) {
   };
 }
 
+/** Sidebar membership uses ancestry, never titles or independent fork metadata. */
+export function isMainSession(session) {
+  return Boolean(session && !session.parentID && !session.parentId);
+}
+
 export function milliseconds(value) {
   if (typeof value === "number") return value < 100000000000 ? value * 1000 : value;
   if (typeof value === "string") {

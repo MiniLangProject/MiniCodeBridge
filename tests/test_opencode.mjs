@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectionPage, messageInfo, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionInfo, sessionModel } from "../server/minicodebridge/static/opencode.mjs";
+import { collectionPage, isMainSession, messageInfo, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionInfo, sessionModel } from "../server/minicodebridge/static/opencode.mjs";
 import { DeviceRequestQueue } from "../server/minicodebridge/static/request-queue.mjs";
 
 test("v1 retains the original directory and message parts", () => {
@@ -88,6 +88,21 @@ test("session normalization preserves same-title identities and original fork or
   assert.equal(sessions[2].parentID, "ses_original");
   assert.deepEqual(sessionInfo({ data: fork }, "ses_fork").fork, fork.fork);
   assert.deepEqual(source, snapshot);
+});
+
+test("main-conversation membership hides explicit ancestry without hiding independent forks or guessing from titles", () => {
+  const sessions = [
+    { id: "ses_root", title: "Subagent task", parentID: null },
+    { id: "ses_fork", title: "Shared title", fork: { sessionID: "ses_root" } },
+    { id: "ses_empty", title: "Shared title", parentID: "" },
+    { id: "ses_child", title: "Shared title", parentID: "ses_root" },
+    { id: "ses_grandchild", title: "Shared title", parentID: "ses_child" },
+    { id: "ses_alternate", title: "Shared title", parentId: "ses_root" },
+  ];
+  const snapshot = structuredClone(sessions);
+  assert.deepEqual(sessions.map(value => sessionInfo(value)).filter(isMainSession).map(session => session.id), ["ses_root", "ses_fork", "ses_empty"]);
+  assert.deepEqual(sessions, snapshot);
+  assert.equal(isMainSession(null), false);
 });
 
 test("Windows and Linux project paths are named without changing their identity", () => {

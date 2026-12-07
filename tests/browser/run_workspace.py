@@ -167,7 +167,7 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
         sessions = {
             "ses_primary": {"id": "ses_primary", "title": "MiniCodeBridge · Überblick", "location": {"directory": directory}, "directory": directory, "model": {"id": "chat-fast", "providerID": "local-provider"}, "time": {"created": 1796633400000}},
             "ses_child": {"id": "ses_child", "parentID": "ses_primary", "title": "Unteraufgabe", "location": {"directory": directory + "-worktree"}, "directory": directory + "-worktree"},
-            "ses_other": {"id": "ses_other", "title": "Zweite Unterhaltung", "location": {"directory": directory}, "directory": directory},
+            "ses_other": {"id": "ses_other", "title": "Zweite Unterhaltung", "location": {"directory": directory + "-worktree"}, "directory": directory + "-worktree"},
         }
         entry = {"id": device_id, "version": api_version, "agent": agent_version, "sessions": sessions, "fail": None, "revision": 0}
         devices[label] = entry

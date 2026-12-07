@@ -46,6 +46,8 @@ The flow checks:
   produce partial downloads; export metadata contains no bridge credentials.
 - V2 model mutation and V1 model selection on the next prompt.
 - Session-specific worktree catalogs, including failures without stale choices.
+- Main-conversation lists omit child sessions while retaining their unchanged
+  source records for explicit parent-deletion checks.
 - Unknown model-mutation outcomes: a read reconciles an accepted change, and a
   failed reconciliation blocks the next prompt until a successful refresh.
 - Prefilled rename, cancellation, Unicode and literal HTML-like titles.

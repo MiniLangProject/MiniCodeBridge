@@ -33,7 +33,7 @@ from .proxy import TrustedProxyFix
 from .statistics import CountingInput, CountingIterable, MeteredSocket, StatisticsStore, validate_export_report
 
 
-__version__ = "0.1.0.dev9"
+__version__ = "0.1.0.dev10"
 
 
 class RateLimiter:

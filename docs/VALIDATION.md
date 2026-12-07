@@ -4,6 +4,56 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Main-conversation lists and legacy proxy migration — 2026-12-07
+
+Server/package **0.1.0.dev10** excludes subagent child sessions from the normal
+conversation list and adds an explicit migration helper for the two trust
+settings absent from the original existing-Caddy installer's `.env`. Native
+connector **0.1.3**, protocol 1 and existing device pairing remain unchanged.
+
+| Area | Executed result |
+| --- | --- |
+| Complete JavaScript/DOM suite | **166 passed**, including 11 new adapter/controller regressions |
+| Complete Python suite | **318 passed, 2 initially skipped** in 69.49 seconds; the two native checks require an explicit binary environment variable and were then executed below |
+| Actual native connector integration | **2 passed** in 5.26 seconds with `MCB_NATIVE_CLIENT` set to the existing 0.1.3 Linux artifact; together the runs cover all **320** Python tests |
+| Legacy proxy migration | **39 passed**, included in the Python total; temporary files and simulated Docker responses |
+| Existing deployment security plus migration | **60 passed**, included above |
+| Actual Caddy adaptation | Official **v2.11.9** adapted a temporary legacy site block; the selector accepted its bridge domain and rejected unrelated/unknown domains without starting a server |
+| Production wheel | `0.1.0.dev10` built without downloading build dependencies; **35** packaged static/template files matched source bytes, the three changed browser assets were served byte-identically, and isolated `/healthz` reported `0.1.0.dev10` |
+| Source consistency | `git diff --check` passed |
+
+The production controller is exercised through JSDOM with transport replaced at
+its request boundary. Mixed V1/V2 lists omit children from list/search/count
+while preserving root identities, same-title conversations and independent
+forks. Child-only V2 pages retain their opaque cursors, repeated cursors fail
+without replacing the prior snapshot, and background refresh does not grow the
+automatic scan budget. A selected session later identified as a child is
+cleared with its draft saved under the original ID and outstanding reads
+invalidated. No automatic parent retargeting or upstream deletion occurs.
+
+Migration cases cover read-only preview, original signing-secret preservation,
+private backups, exact IPv4/IPv6 trust, idempotency, quoted single-line values,
+ambiguity, host/upstream separation, conflicting custom settings, file links,
+concurrent edits and changed proxy attachments. Multiline or unterminated dotenv
+quotes are rejected before assignment parsing; apparent trust keys inside a
+secret therefore cannot be rewritten. Caddy `--config=`/`--adapter=` overrides
+and `--resume` are rejected before adapting a potentially different file.
+Errors do not print captured Docker/Caddy configuration or credential values.
+
+The migration helper changes only the verified `.env` and its private backup.
+It does not build, start, stop or reload containers; the operator subsequently
+runs the documented Compose update. It verifies Caddy's specified file
+configuration, not a separately modified in-memory configuration from its admin
+API. Live Docker execution and the user's actual server were not available in
+this validation environment.
+
+The existing Chromium acceptance fixture now checks hidden child rows and
+unchanged source records, and uses an independent root conversation for its
+separate-worktree model-catalog case. Those browser assertions were updated but
+not executed: Chromium is unavailable here. The 166 JavaScript/DOM checks and
+packaged Flask smoke above were executed. Python emitted only the existing
+AnyIO/pytest deprecation warning.
+
 ## Native Windows tray and Linux user service — 2026-12-07
 
 Connector **0.1.3** adds a native Windows notification-area application,
