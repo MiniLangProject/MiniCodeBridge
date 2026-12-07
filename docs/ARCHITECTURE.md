@@ -118,6 +118,33 @@ The server is Python/Flask. The connector is MiniLang source compiled separately
 for Windows x64 and Linux x64. System integration (configuration paths, credential
 storage, autostart and installers) is kept separate from bridge protocol logic.
 
+Connector 0.1.3 shares its CLI/network/configuration implementation in
+`bridge.agent`. The Windows GUI executable spawns itself as a native worker;
+its window procedure only handles user interaction, bounded status reads and
+process supervision. Configuration loading and pairing also run in workers,
+so an unavailable custom filesystem path or a network request cannot occupy
+the window thread. Workers belong to a kill-on-close Job before they are
+resumed. Closing the GUI or pressing Stop closes only that owned worker.
+
+Windows parent/worker communication uses inherited anonymous pipes. Status,
+safe configuration snapshots and configuration results use explicit bounded
+prefixes; prose output cannot turn the lamp green. The worker emits connected
+only after a valid authenticated protocol welcome. Passwords and pairing codes
+use bounded stdin JSON, never command-line arguments. Before preloading stdin,
+the parent verifies the actual fresh-pipe receiving capacity and rejects an
+insufficient buffer; the child is resumed only after the write completes. The
+optional local password remains in the same per-user DPAPI-protected store,
+with a nonempty selected environment variable taking priority. The snapshot
+contains no password or device credential. Native Windows configuration reads
+check the encrypted file size on the opened handle before allocating a buffer.
+
+Linux systemd integration directly executes the native CLI as the existing
+OpenCode user. The user unit and protected environment file are separate from
+pairing and conversation storage. Startup at user-manager login is optional;
+lingering and the original OpenCode service lifecycle remain host decisions.
+Neither workstation integration adds a listening port or changes the portal's
+authorization, operation allowlist or no-replay semantics.
+
 References:
 
 - https://opencode.ai/docs/troubleshooting

@@ -390,7 +390,7 @@ function request(url, method, path, data, authorization, caFile)
   // The synchronous relay must return to WebSocket Ping/Pong processing promptly.
   // An absolute I/O deadline prevents a peer from extending it with small reads.
   stream.deadline = clock.ticks() + 10000
-  wire = method + " " + path + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: MiniCodeBridge/0.1.2\r\n"
+  wire = method + " " + path + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: MiniCodeBridge/0.1.3\r\n"
   if len(authorization) > 0 then wire = wire + "Authorization: " + authorization + "\r\n" end if
   wire = wire + "Content-Type: application/json\r\nContent-Length: " + len(bytes(data)) + "\r\n\r\n" + data
   dataBytes = bytes(wire); at = 0

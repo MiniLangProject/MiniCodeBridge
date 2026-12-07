@@ -17,6 +17,10 @@ extern function protect(input as bytes, description as wstr, entropy as ptr, res
 extern function unprotect(input as bytes, description as ptr, entropy as ptr, reserved as ptr, prompt as ptr, flags as u32, output as bytes) from "crypt32.dll" symbol "CryptUnprotectData" returns bool
 extern function releaseMemory(pointer as ptr) from "kernel32.dll" symbol "LocalFree" returns ptr
 extern function atomicMove(source as wstr, destination as wstr, flags as u32) from "kernel32.dll" symbol "MoveFileExW" returns bool
+extern function openCredential(path as wstr, access as u32, sharing as u32, security as ptr, creation as u32, flags as u32, template as ptr) from "kernel32.dll" symbol "CreateFileW" returns ptr
+extern function credentialSize(file as ptr, output as bytes) from "kernel32.dll" symbol "GetFileSizeEx" returns bool
+extern function readCredential(file as ptr, output as ptr, count as u32, actual as bytes, overlapped as ptr) from "kernel32.dll" symbol "ReadFile" returns bool
+extern function closeCredential(file as ptr) from "kernel32.dll" symbol "CloseHandle" returns bool
 #else
 extern function makeDirectory(path as cstr, mode as u32) from "libc.so.6" symbol "mkdir" returns i32
 extern function openFile(path as cstr, flags as i32, mode as u32) from "libc.so.6" symbol "open" returns i32
@@ -133,8 +137,24 @@ end function
 
 function load(path)
 #if TARGET_OS == "windows"
-  text = fs.readAllText(path)
-  if len(text) > 100000 or not strings.startsWith(text, "MCB-DPAPI-1\n") then return error(715, "expected DPAPI-protected configuration") end if
+  // Inspect and read through one handle, with the size bound before allocation.
+  // FILE_SHARE_READ excludes concurrent writes/replacement while loading.
+  file = openCredential(path, 2147483648, 1, 0, 3, 128, 0)
+  if file == -1 or file == 0 then return error(715, "cannot open protected configuration") end if
+  sizeBytes = bytes(8, 0)
+  if not credentialSize(file, sizeBytes) then closeCredential(file); return error(715, "cannot inspect protected configuration") end if
+  size = http.get64(sizeBytes, 0)
+  if size < 12 or size > 100000 then closeCredential(file); return error(715, "invalid protected configuration size") end if
+  raw = bytes(size, 0); at = 0; actual = bytes(4, 0)
+  while at < size
+    if not readCredential(file, nativeBytesPtr(raw) + at, size - at, actual, 0) then closeCredential(file); return error(715, "cannot read protected configuration") end if
+    count = buffers.readU32LE(actual, 0)
+    if count <= 0 or count > size - at then closeCredential(file); return error(715, "incomplete protected configuration") end if
+    at = at + count
+  end while
+  closeCredential(file)
+  text = decode(raw)
+  if not strings.startsWith(text, "MCB-DPAPI-1\n") then return error(715, "expected DPAPI-protected configuration") end if
   data = base64.fromBase64(strings.substr(text, 12, len(text) - 12))
   if typeof(data) != "bytes" then return error(715, "invalid encrypted configuration") end if
   return decode(protectBytes(data, true))

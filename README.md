@@ -13,7 +13,7 @@ by the OpenCode team.
 ## Development status
 
 The current server development version is `0.1.0.dev9`, with native connector
-`0.1.2`. It includes account management, self-service password changes, device
+`0.1.3`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
 groups conversation activity, displays and selects models, and can rename or
@@ -36,9 +36,12 @@ and parsing work, and records content-free mutation outcomes. The
 [renewed security review](docs/SECURITY_REVIEW_2026-12-07.md) distinguishes
 confirmed issues, fixes, remaining trust assumptions and execution coverage.
 
-Native installers and a production release will follow after the connector has
-been exercised on both target operating systems. There are no default accounts,
-embedded passwords or preconfigured remote endpoints.
+The connector now includes a native Windows tray application with Start/Stop,
+configuration, a red/green connection lamp and per-user sign-in startup, plus a
+Linux systemd user service. Portable Windows packaging and per-user setup scripts
+are provided. Signed releases and actual Windows deployment acceptance remain
+separate milestones. There are no default accounts, embedded passwords or
+preconfigured remote endpoints.
 
 ## Repository layout
 
@@ -46,7 +49,7 @@ embedded passwords or preconfigured remote endpoints.
 | --- | --- |
 | [`server/`](server/) | Flask application, account/device storage, web interface and relay |
 | [`client/`](client/) | Native MiniLang connector, build scripts and client documentation |
-| [`installers/`](installers/) | Server deployment files and future client packaging |
+| [`installers/`](installers/) | Server deployment, Windows portable/per-user setup and Linux user-service installation |
 | [`docs/`](docs/) | Architecture, wire protocol, roadmap and verification results |
 | [`tests/`](tests/) | Server authorization and relay integration checks |
 
@@ -62,6 +65,24 @@ embedded passwords or preconfigured remote endpoints.
 The computer must be awake and connected to execute work. Browser disconnection
 does not intentionally cancel already accepted OpenCode work. An uncertain
 request outcome must be reconciled with the local session before resending it.
+
+### Workstation integration
+
+On Windows, start **`minicodebridge.exe`**. It connects automatically and remains
+in the notification area. Right-click for **Start**, **Stop**, **Konfiguration**
+or **Beenden**; the lamp is green only after the portal confirms the connection,
+and red otherwise. Closing/minimizing the settings window keeps the application
+in the tray. The configuration window supports first pairing, preserved existing
+pairing, an optional DPAPI-protected local password and startup at user sign-in.
+See [Windows setup](installers/windows/README.md) and
+[tray operation](client/README.md#windows-tray-application).
+
+On Linux, use the [systemd user-service installer](installers/linux/README.md),
+then `systemctl --user start minicodebridge-agent.service` or
+`systemctl --user stop minicodebridge-agent.service`. The service runs under the
+same ordinary account as OpenCode and retains the existing pairing. Login
+startup is optional. OpenCode itself continues to use its existing endpoint and
+lifecycle.
 
 ## Work with your conversations
 
@@ -190,12 +211,16 @@ administrator-only and does not grant access to another user's chats. See
 
 ### Upgrade an existing installation
 
-Update **both the server to `0.1.0.dev9` and the connector to `0.1.2`** to receive
-all security corrections. Stop the old `connect` process before replacing its
+Update **the server to `0.1.0.dev9` and the connector to `0.1.3`** to receive
+the security corrections and workstation integration. Stop the old `connect` process before replacing its
 executable, then reconnect with the same saved configuration and OpenCode
 password environment variable. Existing accounts, paired devices, signing
 secret and database are retained; re-pairing is not required. The wire version
 remains 1. Login-throttle and mutation-audit tables are added automatically.
+
+If the server already runs `0.1.0.dev9`, the tray/service update needs only the
+new connector. Follow the [desktop/service upgrade](client/README.md#upgrade-to-the-desktopservice-connector)
+to retain the same pairing. No repeated admin initialization is required.
 
 Before updating a reverse-proxy deployment, configure **`MCB_TRUSTED_PROXIES`**
 with the actual proxy source addresses/CIDRs and **`MCB_TRUSTED_HOSTS`** with the

@@ -1,0 +1,23 @@
+# MiniCodeBridge managed systemd user service, format 1.
+[Unit]
+Description=MiniCodeBridge native connector
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=@EXEC_START@
+EnvironmentFile=@ENVIRONMENT_FILE@
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+KillMode=control-group
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=minicodebridge-agent
+
+[Install]
+WantedBy=default.target

@@ -4,7 +4,7 @@ This component is written in MiniLang and targets **Windows x64** and **Linux x6
 
 ## Current functionality
 
-Current native connector version: **`0.1.2`**, wire protocol **1**.
+Current native connector version: **`0.1.3`**, wire protocol **1**.
 
 - Register with a short-lived portal pairing code over HTTPS.
 - Keep an authenticated, outbound WSS connection to the portal.
@@ -14,8 +14,10 @@ Current native connector version: **`0.1.2`**, wire protocol **1**.
 - Validate server certificates and hostnames, mask client WebSocket frames, handle fragmented text frames and Ping/Pong, bound input sizes, and reconnect with backoff.
 - Store pairing credentials in an owner-only file on Linux and with per-user Windows DPAPI encryption on Windows.
 - Read the local OpenCode password from an environment variable; do not send it to the portal.
+- Run a native Windows notification-area application with Start/Stop, configuration, automatic connection at launch, optional sign-in startup, and a red/green connection lamp.
+- Run the Linux connector as a startable/stoppable systemd user service with optional login startup.
 
-**This is the initial RPC connector.** Native forwarding of OpenCode's SSE event stream, automatic background-service discovery, permission/question interactions, installers, and a tray UI are later milestones. The web application currently refreshes through RPC. Do not describe this version as complete OpenCode feature parity or token-by-token streaming.
+Native forwarding of OpenCode's SSE event stream, automatic background-service discovery, and permission/question interactions remain later milestones. The web application currently refreshes through RPC. Do not describe this version as complete OpenCode feature parity or token-by-token streaming.
 
 ## Build
 
@@ -31,9 +33,116 @@ Alternatively use a native compiler:
 python3 build.py --compiler /path/to/mlc --stdlib /path/to/compiler-package --target all --test
 ```
 
-`--stdlib` is the directory containing `std/`. Outputs are `build/minicodebridge-agent`, `build/minicodebridge-agent.exe`, and a `build-info.json` manifest with compiler revision and SHA-256 values. On Windows run the same helper with `python` or use `build.ps1`. Cross-compilation of a Windows executable is not a Windows runtime test.
+`--stdlib` is the directory containing `std/`. Outputs are:
+
+| File | Purpose |
+| --- | --- |
+| `build/minicodebridge-agent` | Linux native command-line connector and service process |
+| `build/minicodebridge-agent.exe` | Windows native command-line connector |
+| `build/minicodebridge.exe` | Windows native GUI/tray application; no console window |
+| `build/build-info.json` | Compiler revision, artifact roles, sizes and SHA-256 values |
+
+`--test` also builds and executes the native connector and desktop IPC protocol checks on the host. On Windows run the same helper with `python` or use `build.ps1`. Cross-compilation of a Windows executable is not a Windows runtime test.
 
 Linux TLS/crypto uses `libssl.so.3` and `libcrypto.so.3`, along with the system CA store. Windows uses Schannel and BCrypt. TLS 1.2 is the minimum, with stronger versions negotiated where available. CPU architectures other than x64 and musl distributions are outside this first target matrix.
+
+## Windows tray application
+
+Run **`minicodebridge.exe`** on Windows 10 version 1703 or newer, or Windows 11,
+x64. It uses native Windows controls and the same MiniLang connector code as
+the console application. Existing pairing is loaded from the same per-user
+DPAPI configuration; stop a previously launched console `connect` process
+before using the tray. The tray contains its own worker, so the console EXE is
+optional for GUI operation.
+
+An existing valid configuration starts the connection automatically and leaves
+the window hidden in the notification area. A fresh installation opens the
+configuration window. The native bridge icon has a small status lamp:
+
+- **Green:** the portal has accepted the authenticated WebSocket and sent its
+  valid protocol welcome.
+- **Red:** stopped, connecting, reconnecting, disconnected, or an error. Process
+  exit also clears the green state. A silent network loss is detected by the
+  existing bounded transport timeout, not instantly at physical disconnection.
+
+The lamp reports the portal connection; local OpenCode availability is checked
+when a request reaches it. The tooltip and window also show the state in text.
+Right-click the icon for **Start**, **Stop**, **Konfiguration**, and **Beenden**.
+Double-click or keyboard activation opens configuration. Closing, minimizing,
+or pressing Escape hides that window while the tray remains active. **Beenden**
+exits both the tray and its owned connection worker. **Stop** disconnects the
+bridge until Start is selected; local OpenCode work already accepted can
+continue under OpenCode's normal lifecycle.
+
+The configuration window edits the portal HTTPS URL, the existing loopback
+OpenCode URL, a device name used at pairing, and the password environment
+variable name. A one-use portal pairing code is needed for initial pairing.
+Ordinary edits keep the device identity/token. Changing portals or intentionally
+replacing a pairing requires **Neu koppeln** and a fresh code. Revoke an old
+device registration separately when replacing it.
+
+The optional local password field saves a fallback in the existing **per-user
+DPAPI-encrypted configuration**. A nonempty value in the selected environment
+variable takes precedence. Leave the password field empty to retain a saved
+password, or explicitly select its deletion checkbox. This makes sign-in
+startup possible without first opening a terminal to export a password. No
+local OpenCode password or device token appears in worker command lines or is
+sent to the portal. The pairing code and password travel to the configuration
+worker through private inherited pipes. The field contents are cleared after
+submission; the GUI snapshot contains only a `password_saved` boolean.
+
+Saving stops the active worker, applies the change, then reconnects only after
+confirmed success if the connection was previously started. Errors and a
+configuration-worker timeout leave the connection stopped. The UI remains
+available while the worker performs network requests. An owned Windows Job
+closes the worker when the GUI exits; no process-name-wide termination is used.
+
+**Bei Windows-Anmeldung starten** controls startup after this user signs in.
+The per-user installer enables it by default; a portable copy can enable it in
+the window. Moving a portable EXE requires updating that setting. The GUI
+allows one instance per Windows user. `--config` accepts an absolute drive or
+UNC file path and retains it in that instance's startup command.
+
+See [Windows packaging and installation](../installers/windows/README.md) for
+the portable ZIP, per-user setup, upgrades and removal. Windows execution is a
+separate acceptance step from the Linux-hosted cross-compilation checks.
+
+## Linux user service
+
+Install and manage the connector with your existing Linux/OpenCode account:
+
+```sh
+./installers/linux/install.sh --binary "$PWD/client/build/minicodebridge-agent"
+systemctl --user start minicodebridge-agent.service
+systemctl --user stop minicodebridge-agent.service
+systemctl --user restart minicodebridge-agent.service
+systemctl --user status minicodebridge-agent.service
+journalctl --user -u minicodebridge-agent.service -f
+```
+
+Run the installation command from the repository root. Pair the device first
+if no configuration exists. Put a required local OpenCode password in the
+installer's protected `service.env` file; a terminal-only environment setting
+is not reliably inherited by the user manager. Enable login startup with
+`systemctl --user enable minicodebridge-agent.service`, optionally with `--now`.
+The installer leaves a first installation stopped unless `--start` is passed.
+Manual Stop remains stopped; a failed process can restart automatically.
+Pairing, passwords and OpenCode data are preserved on uninstall.
+
+See [Linux installation and operations](../installers/linux/README.md) for
+custom paths, the environment-file syntax and optional lingering for service
+operation after logout. Neither the installer nor this change enables lingering
+on the user's behalf.
+
+## Upgrade to the desktop/service connector
+
+Connector **0.1.3** works with server **0.1.0.dev9** and the existing protocol 1.
+Stop the old connector, replace the binaries, and use the same OS account and
+configuration. On Windows start `minicodebridge.exe`; on Linux install the user
+service or continue using the CLI. Existing 0.1.0–0.1.2 configurations load
+without re-pairing. The optional saved password and device display name are
+additive local fields; normal configuration edits preserve existing device
+credentials and deployment CA settings.
 
 ## Security upgrade from 0.1.0 or 0.1.1
 

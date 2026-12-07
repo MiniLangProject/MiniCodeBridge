@@ -6,7 +6,7 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev9` with native connector `0.1.2`.
+This document describes server `0.1.0.dev9` with native connector `0.1.3`.
 Upgrade both components for the complete mutation-schema and resource-limit
 security changes. Existing pairing and database records are retained; the wire
 protocol remains version 1. Login-throttle and mutation-audit tables are added
@@ -14,6 +14,13 @@ automatically. Rich activity, appearance, language, JSON export, measurement and
 administrator statistics keep their existing routes and original data.
 Reverse-proxy deployments need explicit trusted proxy addresses/hosts before
 upgrading; see [deployment instructions](../installers/server/README.md).
+
+Connector `0.1.3` adds a Windows tray/configuration application and a Linux user
+service. They keep the same explicit OpenCode endpoint, pairing and original
+session identity. They do not start a second OpenCode backend or expand the
+allowed operations listed below. A saved local password in the desktop's
+protected configuration is an optional fallback for its selected environment
+variable; neither local password source is forwarded to the portal.
 
 The browser probes `GET /api/info` for OpenCode 2. If the route is absent, it
 checks the legacy `GET /global/health` endpoint and uses the OpenCode 1 adapter.

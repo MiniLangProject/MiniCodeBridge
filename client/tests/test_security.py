@@ -106,7 +106,7 @@ class NativeSecurity(unittest.TestCase):
                 portal.shutdown()
                 thread.join()
 
-    def run_peer(self, exchange, *, opencode_port=1, welcome=True, timeout=12):
+    def run_peer(self, exchange, *, opencode_port=1, welcome=True, timeout=12, extra_args=()):
         failures = []
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -151,7 +151,7 @@ class NativeSecurity(unittest.TestCase):
                 }))
                 config.chmod(0o600)
                 started = time.monotonic()
-                result = subprocess.run([os.environ["MCB_NATIVE_CLIENT"], "connect", "--config", str(config), "--once"],
+                result = subprocess.run([os.environ["MCB_NATIVE_CLIENT"], "connect", "--config", str(config), "--once", *extra_args],
                                         capture_output=True, text=True, timeout=timeout + 3)
                 duration = time.monotonic() - started
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

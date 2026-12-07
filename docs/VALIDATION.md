@@ -4,6 +4,81 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Native Windows tray and Linux user service — 2026-12-07
+
+Connector **0.1.3** adds a native Windows notification-area application,
+configuration and per-user sign-in startup, plus Linux systemd user-service
+installation and portable package builders. It retains server **0.1.0.dev9**,
+wire protocol 1 and existing pairing. The CLI and tray worker share
+`client/src/bridge/agent.ml`; desktop-specific Win32 code is under
+`client/src/desktop/`.
+
+| Area | Executed result |
+| --- | --- |
+| Complete server/Python suite | **281 passed** in 76.87 seconds, including the new actual native desktop-configuration/TLS integration |
+| Final native TLS integration rerun | **2 passed** in 5.46 seconds against the final Linux artifact: existing relay/revocation coverage plus saved-password precedence and explicit re-pairing |
+| Final connector/installer/package unittest suite | **62 passed, 4 explicitly skipped**, 66 total in 23.69 seconds |
+| Native bridge protocol executable | Built and executed successfully |
+| Native desktop protocol executable | **46 checks passed**, including quoting, Unicode/absolute Windows paths, strict status/configuration results and safe snapshots |
+| Linux service installer | **22 passed**, included in the unittest total; temporary home, fake service commands and actual systemd **257.13** user-unit parsing |
+| Windows ZIP builder | **11 passed**, included above; exact membership, hashes, deterministic archive, wrong architecture/subsystem and tampering rejection |
+| Linux tar.gz builder | **13 passed**, included above; exact membership/permissions, deterministic archive, ELF/manifest/path/tampering rejection |
+| Native builds | Linux ELF executed; Windows CLI and tray cross-compiled; PE subsystem **3** and **2** respectively |
+| Actual distribution archives | Every payload checksum verified; extracted Linux binary executed `--version` and reported **0.1.3** |
+
+The eight new native desktop-worker checks execute real binaries, covering
+configuration edits without identity/token replacement, saved-password
+keep/set/clear, malformed/oversized input, private-file permissions, legacy
+configuration loading, and a connection lamp event only after the actual
+WebSocket welcome. A controlled peer that closes before sending welcome, or
+offers an incompatible protocol, never produces a connected event.
+
+The actual TLS integration uses the same protected configuration and verifies
+that a nonempty selected environment variable overrides a saved local password.
+It then removes that environment value and confirms authenticated local HTTP
+using the saved fallback. Ordinary edits preserve the device ID/token and CA;
+explicit re-pairing with a fresh code creates a new identity. No credentials
+appear in worker output or safe configuration snapshots. These are controlled
+local services, not the user's OpenCode installation.
+
+Independent Win32 source review identified and corrected synchronous UNC/DPAPI
+loading on the window thread, reliance on an advisory pipe size, unchecked zero
+registered-message IDs, and icon AND-mask alignment. Snapshots now run in an
+owned worker. Setup input is preloaded only after the actual empty-pipe capacity
+is verified; the child joins its kill-on-close Job before it is resumed. The
+re-review found the identified source issues resolved. The bounded input,
+non-secret snapshot, explicit identity replacement and no-replay boundaries
+remain independently enforced in the shared connector.
+
+Compiler: **MiniLang 1.3.20**, commit
+`bf7dec4c9ef2993b37e02e3de82b21d42928d2e2`. Exact artifact sizes and hashes are
+recorded in [build-info-0.1.3.json](build-info-0.1.3.json). The Windows tray is a
+native GUI executable with only Windows system-DLL imports; its worker is the
+same executable, and the optional console executable is separate. The running
+application needs no Python, Node.js or .NET runtime. PowerShell/.NET are used
+by the optional Windows setup scripts only.
+
+**Target execution limits:** no Windows runtime, Wine or PowerShell is available
+on this host. Therefore the actual tray/window, Explorer restart, DPI changes,
+Windows DPAPI/Schannel, sign-in startup, installer/uninstaller and shutdown
+helper have **not** been executed here. Three optional PowerShell parser/helper
+checks are explicitly skipped. The fourth skipped check is the existing
+Linux `strace` durability observation because this host forbids syscall tracing.
+An actual Linux host user manager was not started or changed: service lifecycle
+commands are tested through fixtures, and the real systemd parser verifies the
+unit. Neither host lingering nor startup settings were modified.
+
+No browser code changed in this workstation update; its previous browser
+validation record is retained below. Target acceptance procedures accompany
+the [Windows package](../installers/windows/README.md#validation-and-release-acceptance)
+and [Linux service](../installers/linux/README.md#validation-and-current-limits).
+
+Relevant primary Win32 references used for the native interface review:
+[notification data](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw),
+[anonymous pipe behavior](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-createpipe),
+[actual pipe capacity](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-getnamedpipeinfo),
+and [bitmap scanline alignment](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-createbitmap).
+
 ## Renewed security review and corrections — 2026-12-07
 
 Reviewed baseline: `b0c4a750584abfb154e4a38181c37cd35f02133c`, including the

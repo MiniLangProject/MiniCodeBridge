@@ -1,7 +1,7 @@
 # Bridge protocol v1
 
 This document defines the connector wire contract used by server
-`0.1.0.dev9` and native connector `0.1.2`. All internet-facing
+`0.1.0.dev9` and native connector `0.1.3`. All internet-facing
 requests use HTTPS and WSS with certificate and hostname verification. Explicit
 loopback HTTP is allowed only for development.
 
@@ -11,6 +11,12 @@ and adds parsing/transport resource protections. Upgrade its executable and
 restart `connect` with the same saved configuration. The wire format remains
 protocol 1; re-pairing and token rotation are not required. The server creates
 additional login-throttle and content-free audit tables automatically.
+
+Connector `0.1.3` adds workstation integration without changing this network
+protocol. The Windows tray owns a native worker and receives bounded local
+status/configuration messages through anonymous pipes; those messages are not
+portal RPC operations. Linux uses the same connector as a systemd user service.
+The green tray state is emitted only after the protocol welcome below.
 
 ## Pairing
 
@@ -26,7 +32,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"code":"<one-time-code>","name":"Workstation","platform":"linux-x64","version":"0.1.2"}
+{"code":"<one-time-code>","name":"Workstation","platform":"linux-x64","version":"0.1.3"}
 ```
 
 The response contains `device_id` and `device_token`. Persist the token in
@@ -39,7 +45,7 @@ Connect to `/api/agent/connect` using WebSocket with
 placed in URLs. A connector identifies the protocol after connecting:
 
 ```json
-{"type":"hello","protocol":1,"version":"0.1.2","platform":"linux-x64"}
+{"type":"hello","protocol":1,"version":"0.1.3","platform":"linux-x64"}
 ```
 
 The authenticated hello refreshes the paired device's version and platform
@@ -264,7 +270,7 @@ for a writer. A later revocation cannot undo a mutation already admitted or
 accepted upstream; transport uncertainty still requires reading local state.
 Mutation intent and outcome are audited without request bodies or query values.
 
-Connector `0.1.2` accepts at most 4096 data fragments per WebSocket message,
+Connectors `0.1.2` and later accept at most 4096 data fragments per WebSocket message,
 subject to the existing 8 MiB complete-message bound. Once a frame begins, an
 absolute 15-second deadline bounds that frame and any continuation sequence;
 interleaved control frames do not extend it. Idle waiting remains separate.

@@ -252,7 +252,7 @@ def test_native_tls_pairing_existing_chat_prompt_and_revocation(tmp_path):
                 _wait_for(lambda: browser.get("/api/devices").json()["devices"][0]["online"])
                 upgraded = browser.get("/api/devices").json()["devices"][0]
                 assert upgraded["id"] == device["id"]
-                assert upgraded["version"] == "0.1.2" and upgraded["platform"] == "linux-x64"
+                assert upgraded["version"] == "0.1.3" and upgraded["platform"] == "linux-x64"
                 # Exercise idle Ping/Pong before sending any application RPC.
                 time.sleep(1.2)
 

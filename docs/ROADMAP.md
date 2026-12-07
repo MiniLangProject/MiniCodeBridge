@@ -35,6 +35,10 @@
   no automatic mutation retry.
 - Responsive web interface and Linux server deployment scaffold.
 - Linux connector execution, Windows cross-compilation and documented limits.
+- Native Windows tray, Start/Stop/configuration, portal-state lamp and per-user
+  logon startup; portable ZIP and per-user setup scripts.
+- Linux systemd user service with explicit start/stop, protected environment
+  configuration, optional login startup and data-preserving uninstall.
 
 ## 0.2 — Complete live session interaction
 
@@ -49,9 +53,9 @@
 
 ## 0.3 — Installers and workstation integration
 
-- Windows installer, per-user autostart and tray controls.
-- Linux packages, systemd user unit and desktop integration.
-- Platform-specific credential storage and migration.
+- Execute the implemented Windows tray/setup/autostart/DPAPI flows on Windows.
+- Signed Windows installer and Linux distribution packages/desktop integration.
+- Additional credential migration and managed deployment integration.
 - Signed/reproducible releases, checksums and documented update/uninstall behavior.
 
 ## Later
