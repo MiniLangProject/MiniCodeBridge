@@ -64,6 +64,7 @@ struct Desktop
   resultSeen = false
   resultOk = false
   resultMessage = ""
+  connectionError = ""
   pendingAutostart = false
   configStarted = 0
   snapshotValue = void
@@ -249,6 +250,10 @@ function startConnection()
   if typeof(result) == "error" then uiState.desired = false; return fail(result.message, true) end if
   uiState.child = result
   uiState.mode = "connect"
+  uiState.connectionError = ""
+  // A new accepted attempt replaces the old failure hint. Failed launches
+  // retain their actual error instead of appearing to have started.
+  win.setText(uiState.controls[113], "Die gespeicherte Kopplung wird mit dem Portal verbunden.")
   setStatus("connecting", "Verbindung wird aufgebaut")
   return true
 end function
@@ -321,10 +326,24 @@ function tick()
   end if
   for each event in events
     if event[0] == "state" and not uiState.busy then
-      if event[1] == "connected" then setStatus("connected", "Verbunden")
-      else if event[1] == "connecting" then setStatus("connecting", "Verbindung wird aufgebaut")
-      else if event[1] == "disconnected" then setStatus("disconnected", "Getrennt – erneuter Verbindungsversuch")
-      else setStatus("error", "Verbindungsfehler") end if
+      if event[1] == "connected" then
+        uiState.connectionError = ""
+        setStatus("connected", "Verbunden")
+        win.setText(uiState.controls[113], "Die Verbindung wurde vom Portal bestätigt.")
+      else if event[1] == "connecting" then
+        uiState.connectionError = ""
+        setStatus("connecting", "Verbindung wird aufgebaut")
+        win.setText(uiState.controls[113], "Die gespeicherte Kopplung wird mit dem Portal verbunden.")
+      else if event[1] == "disconnected" then
+        setStatus("disconnected", "Getrennt – erneuter Verbindungsversuch")
+        win.setText(uiState.controls[113], "Die Verbindung wurde unterbrochen. Der Connector versucht sie erneut aufzubauen.")
+      else
+        uiState.connectionError = event[2]
+        if len(uiState.connectionError) == 0 then uiState.connectionError = "Die Verbindung zum Portal ist fehlgeschlagen." end if
+        setStatus("error", "Verbindungsfehler")
+        // Defer opening the window until the failed worker has been closed.
+        win.setText(uiState.controls[113], uiState.connectionError)
+      end if
     else if event[0] == "result" and uiState.mode == "config" then
       uiState.resultSeen = true; uiState.resultOk = event[1]; uiState.resultMessage = event[2]
     else if event[0] == "snapshot" and uiState.mode == "snapshot" then
@@ -338,7 +357,13 @@ function tick()
     else if uiState.mode == "config" then finishConfiguration(code)
     else
       uiState.desired = false
-      setStatus("disconnected", "Verbindung beendet – Start zum Wiederverbinden")
+      if code != 0 or len(uiState.connectionError) > 0 then
+        message = uiState.connectionError
+        if len(message) == 0 then message = "Der Connector wurde mit Fehlercode " + code + " beendet. Start versucht die Verbindung erneut." end if
+        fail(message, true)
+      else
+        setStatus("disconnected", "Verbindung beendet – Start zum Wiederverbinden")
+      end if
     end if
   end if
   return true
@@ -458,7 +483,18 @@ function windowProcedure(window, message, wparam, lparam)
       uiState.online = false
       if typeof(uiState.child) != "void" then worker.close(uiState.child); uiState.child = void end if
       uiState.busy = false; uiState.desired = false
-      fail("Die Desktop-Oberfläche hat einen Fehler erkannt. Verbindung wurde gestoppt.", true)
+      operation = "Oberfläche"
+      if message == 273 then
+        id = wparam & 65535
+        if id == ID_SAVE then operation = "Speichern"
+        else if id == ID_START then operation = "Start"
+        else if id == ID_STOP then operation = "Stop" end if
+      else if message == 275 then operation = "Status aktualisieren" end if
+      code = "unbekannt"
+      if typeof(result.code) == "int" then code = "" + result.code end if
+      // Runtime messages can contain input values. Expose only a numeric code
+      // and an operation chosen here, never the form or exception contents.
+      fail("Desktop-Fehler (Code " + code + ", " + operation + "). Verbindung wurde gestoppt.", true)
     end if
     return 0
   end if

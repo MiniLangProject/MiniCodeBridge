@@ -109,6 +109,29 @@ See [Windows packaging and installation](../installers/windows/README.md) for
 the portable ZIP, per-user setup, upgrades and removal. Windows execution is a
 separate acceptance step from the Linux-hosted cross-compilation checks.
 
+### Repairing a revoked pairing and empty-field errors
+
+A revoked portal entry remains visible and cannot connect again. A fresh
+one-use code creates a new device identity; the new device may use the same
+name. The old entry does not prevent registration and does not need to be
+removed from the database.
+
+The original Windows 0.1.3 GUI could report a generic desktop error when
+**Speichern** read an empty field, including the optional local password.
+The UTF-16 decoder returned `void` for empty input and the form failed before
+sending its configuration to the worker. Renaming the configuration file or
+changing the computer name could not fix that input-reading defect.
+The field-reading repair explicitly returns an empty string and validates
+nonempty conversion results. An empty password continues to retain the saved
+password; its deletion checkbox remains an explicit separate choice.
+
+Exit the old application through **Beenden** before replacing its executable.
+Start the repaired build, obtain a fresh portal code, and select **Neu koppeln**
+when an old configuration is still present. Save first; once saving succeeds,
+select **Start** if the connection is stopped. A fresh configuration does not
+require the re-pair checkbox. Existing OpenCode projects and history are not
+part of this pairing operation.
+
 ## Linux user service
 
 Install and manage the connector with your existing Linux/OpenCode account:

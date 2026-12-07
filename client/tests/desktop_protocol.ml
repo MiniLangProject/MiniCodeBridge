@@ -32,8 +32,21 @@ function main(args)
   expect(ipc.startupCommand("C:\\Apps\\mcb.exe", "C:\\other.json", "C:\\cfg.json") == "\"C:\\Apps\\mcb.exe\" --config \"C:\\other.json\"", "custom config retained at logon")
   for each state in ["connected", "connecting", "disconnected", "error"]
     event = ipc.event("MCB_STATE {\"state\":\"" + state + "\"}")
-    expect(typeof(event) == "array" and event[0] == "state" and event[1] == state, "explicit state accepted: " + state)
+    expect(typeof(event) == "array" and event[0] == "state" and event[1] == state and event[2] == "", "explicit state without optional message accepted: " + state)
   end for
+  failed = ipc.event("MCB_STATE {\"state\":\"error\",\"message\":\"WebSocket upgrade rejected (HTTP 401)\"}")
+  expect(failed[0] == "state" and failed[1] == "error" and failed[2] == "WebSocket upgrade rejected (HTTP 401)", "terminal connection reason retained")
+  projected = ipc.event("MCB_STATE {\"state\":\"error\",\"message\":\"Connection rejected\",\"device_token\":\"never-send\",\"local_password\":\"private\"}")
+  expect(len(projected) == 3 and projected[2] == "Connection rejected", "state event does not retain unrelated credentials")
+  for each invalid in ["null", "false", "401", "[]", "{}"]
+    expect(typeof(ipc.event("MCB_STATE {\"state\":\"error\",\"message\":" + invalid + "}")) == "void", "present state message must be a string")
+  end for
+  bounded = ""
+  while len(bounded) < 1024
+    bounded = bounded + "x"
+  end while
+  expect(ipc.event("MCB_STATE {\"state\":\"error\",\"message\":\"" + bounded + "\"}")[2] == bounded, "state message at bound accepted")
+  expect(typeof(ipc.event("MCB_STATE {\"state\":\"error\",\"message\":\"" + bounded + "x\"}")) == "void", "state message above bound rejected")
   for each line in ["Connected. Relaying allowed requests.", "MCB_STATE {\"state\":\"online\"}", "MCB_STATE {\"state\":true}", "MCB_STATE {\"state\":\"connected\",\"state\":\"disconnected\"}", "MCB_STATE {\"state\":\"connected\"}trailing", "MCB_STATE []", "MCB_RESULT {\"ok\":1,\"message\":\"yes\"}", "MCB_RESULT {\"ok\":true}", "MCB_RESULT {\"ok\":false,\"message\":false}", "MCB_STATE {\"state\":"]
     expect(typeof(ipc.event(line)) == "void", "untrusted/invalid event ignored")
   end for

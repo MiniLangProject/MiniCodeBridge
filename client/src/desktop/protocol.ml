@@ -82,7 +82,15 @@ function event(line)
   if kind == "state" then
     state = json.get(object, "state")
     if state != "connected" and state != "connecting" and state != "disconnected" and state != "error" then return end if
-    return [kind, state]
+    message = ""
+    for each key in object.keys
+      if key == "message" then
+        message = json.get(object, key)
+        if typeof(message) != "string" or len(message) > 1024 then return end if
+      end if
+    end for
+    // Keep only the bounded display message, never unrelated worker fields.
+    return [kind, state, message]
   end if
   ok = json.get(object, "ok"); message = json.get(object, "message")
   if typeof(ok) != "bool" or typeof(message) != "string" or len(message) > 1024 then return end if

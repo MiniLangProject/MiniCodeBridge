@@ -74,7 +74,10 @@ def build() -> None:
         if platform.machine().lower() not in {"x86_64", "amd64"}:
             parser.error("native tests require an x64 host")
         host_target = "windows-x64" if os.name == "nt" else "linux-x64"
-        for source in ("protocol", "desktop_protocol", "monitoring"):
+        tests = ["protocol", "desktop_protocol", "monitoring"]
+        if host_target == "windows-x64":
+            tests.append("desktop_text")
+        for source in tests:
             test = output_dir / (source + "-tests" + (".exe" if os.name == "nt" else ""))
             subprocess.run(command + [str(root / "tests" / (source + ".ml")), str(test), "--target", host_target,
                                       "-I", str(stdlib), "-I", str(root / "src")], check=True)

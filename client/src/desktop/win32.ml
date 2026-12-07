@@ -98,9 +98,17 @@ end function
 function text(window)
   count = getTextLength(window)
   if count < 0 or count > 4096 then return error(717, "Text field is too long") end if
+  // MiniLang 1.3.20's inline decode16Z calls WideCharToMultiByte with a zero
+  // input length for empty fields. Windows rejects that call, returning void
+  // instead of "". Optional password/code fields must remain valid strings.
+  if count == 0 then return "" end if
   data = bytes((count + 1) * 2, 0)
-  getText(window, data, count + 1)
-  return buffers.decodeUtf16Z(data)
+  copied = getText(window, data, count + 1)
+  if copied < 0 or copied > count then return error(717, "Cannot read native text field") end if
+  if copied == 0 then return "" end if
+  value = buffers.decodeUtf16Z(data)
+  if typeof(value) != "string" then return error(717, "Cannot decode native text field") end if
+  return value
 end function
 
 function executablePath()
