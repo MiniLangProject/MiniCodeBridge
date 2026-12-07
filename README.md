@@ -12,8 +12,8 @@ by the OpenCode team.
 
 ## Development status
 
-The current server development version is `0.1.0.dev10`, with native connector
-`0.1.3`. It includes account management, self-service password changes, device
+The current server development version is `0.1.0.dev11`, with native connector
+`0.1.4`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
 groups conversation activity, displays and selects models, and can rename or
@@ -21,6 +21,12 @@ delete local sessions. It also provides light/dark appearance, English/German
 controls, complete selected-conversation JSON downloads, and reported token
 counts with measured response rates when OpenCode supplies sufficient data.
 Administrators can view persistent server usage and transfer statistics.
+Every account can also view its own computers' active OpenCode agents, their
+projects and states, host CPU usage, available RAM and free space on volumes
+used by active agents. Computer statistics retain a bounded seven-day history.
+The main-conversation sidebar displays live activity independently of the
+selected chat. OpenCode 2 automations can be inspected, paused and resumed;
+their definitions remain read-only.
 Native background results, structured tool output, supplied file patches and
 highlighted source blocks have dedicated reading views with original data
 available for inspection.
@@ -211,22 +217,40 @@ with that report.
 
 Statistics persist as counters and hashed record identifiers in the existing
 SQLite database, without storing chat content or credentials for analytics.
-Capture failures show a warning that totals may be incomplete. The page is
-administrator-only and does not grant access to another user's chats. See
+Capture failures show a warning that totals may be incomplete. These server
+aggregates are administrator-only and do not grant access to another user's chats. See
 [the server definitions](server/README.md#administrator-statistics) for details.
+
+### Computer activity and history
+
+Every signed-in user can inspect their own paired computers under **Computers**:
+the number of active OpenCode sessions, their project directories and source
+states, CPU usage, available RAM and available space on the volumes where
+those sessions work. Child agents are included in this inventory while the
+ordinary conversation sidebar continues to show main sessions only.
+
+The computer section of **Statistics** charts these figures for the last hour,
+24 hours or seven days. Recording continues while the connector is online,
+without an open browser. Unavailable, incomplete and stale samples are labelled;
+a disconnected computer does not produce artificial zero measurements. Upgrade
+the connector to `0.1.4` to enable collection. See
+[measurement details](docs/OPENCODE_COMPATIBILITY.md#computer-monitoring).
 
 ### Upgrade an existing installation
 
-Update **the server to `0.1.0.dev10` and the connector to `0.1.3`** to receive
-the security corrections, main-conversation list and workstation integration. Stop the old `connect` process before replacing its
+Update **the server to `0.1.0.dev11` and the connector to `0.1.4`** for
+computer monitoring and automation controls, alongside the earlier security
+corrections and workstation integration. Stop the old `connect` process before replacing its
 executable, then reconnect with the same saved configuration and OpenCode
 password environment variable. Existing accounts, paired devices, signing
 secret and database are retained; re-pairing is not required. The wire version
-remains 1. Login-throttle and mutation-audit tables are added automatically.
+remains 1. The additive monitoring tables are created automatically.
 
-The main-conversation list fix needs only the server update; an existing `0.1.3`
-connector remains compatible. The tray/service connector also works with server
-`0.1.0.dev9`. Follow the [desktop/service upgrade](client/README.md#upgrade-to-the-desktopservice-connector)
+The main-conversation list and its activity indicators need only the server
+update; an existing `0.1.3` connector remains compatible. Computer monitoring
+and automation controls require connector `0.1.4`; an upgrade hint appears for
+older versions. The newer connector also works with older protocol-1 servers,
+which do not request monitoring samples. Follow the [desktop/service upgrade](client/README.md#upgrade-to-the-desktopservice-connector)
 to retain the same pairing. No repeated admin initialization is required.
 
 Before updating a reverse-proxy deployment, configure **`MCB_TRUSTED_PROXIES`**

@@ -87,6 +87,28 @@ CREATE TABLE IF NOT EXISTS statistics_export_reports (
     id_hash TEXT PRIMARY KEY,
     reported_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS monitoring_metadata (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    capture_degraded INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO monitoring_metadata(id) VALUES(1);
+CREATE TABLE IF NOT EXISTS monitoring_latest (
+    device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+    received_at INTEGER NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS monitoring_latest_expiry ON monitoring_latest(received_at);
+CREATE TABLE IF NOT EXISTS monitoring_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    timestamp INTEGER NOT NULL,
+    minute INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    payload_bytes INTEGER NOT NULL,
+    UNIQUE(device_id,minute)
+);
+CREATE INDEX IF NOT EXISTS monitoring_history_device ON monitoring_history(device_id,timestamp);
+CREATE INDEX IF NOT EXISTS monitoring_history_expiry ON monitoring_history(timestamp,id);
 """
 
 

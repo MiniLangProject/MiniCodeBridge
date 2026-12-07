@@ -115,6 +115,9 @@ def _validate_mutation_body(path, document):
     elif path.endswith(("/abort", "/interrupt")):
         if document is not None and document != {}:
             raise ValueError("Stopping a session accepts no options in its body.")
+    elif path.startswith("/api/experimental/automation/"):
+        if document is not None and document != {}:
+            raise ValueError("Pausing or resuming an automation accepts no options in its body.")
     elif path.endswith("/model"):
         if not isinstance(document, dict) or set(document) != {"model"} or not _model_reference(document["model"]):
             raise ValueError("A model reference with id, providerID and optional variant is required.")
@@ -163,21 +166,26 @@ def validate_request(value: object) -> dict:
     ):
         raise ValueError("Only canonical relative OpenCode paths are allowed.")
     session_id = r"[A-Za-z0-9_-]{1,128}"
+    automation_base = "/api/experimental/automation"
+    automation_id = r"aut_[A-Za-z0-9_-]{1,124}"
+    automation = parsed.path == automation_base or parsed.path.startswith(automation_base + "/")
     allowed = False
     if method == "GET":
         allowed = parsed.path in {
             "/api/info", "/global/health", "/api/project", "/project",
             "/api/session", "/session", "/session/status", "/api/session/active",
-            "/api/model", "/provider",
+            "/api/model", "/provider", automation_base,
         } or bool(re.fullmatch(
             rf"/(?:api/)?session/{session_id}(?:/(?:message|children|todo|diff))?",
             parsed.path,
-        ))
+        )) or bool(re.fullmatch(rf"{automation_base}/{automation_id}", parsed.path))
     elif method == "POST":
         allowed = parsed.path in {"/api/session", "/session"} or bool(re.fullmatch(
             rf"/api/session/{session_id}/(?:prompt|interrupt|model)", parsed.path
         )) or bool(re.fullmatch(
             rf"/session/{session_id}/(?:message|prompt_async|abort)", parsed.path
+        )) or bool(re.fullmatch(
+            rf"{automation_base}/{automation_id}/(?:pause|resume)", parsed.path
         ))
     elif method in {"PATCH", "DELETE"}:
         allowed = bool(re.fullmatch(rf"/(?:api/)?session/{session_id}", parsed.path))
@@ -189,7 +197,9 @@ def validate_request(value: object) -> dict:
         "directory", "location[directory]", "project", "cursor", "limit",
         "order", "search", "parentID", "archived", "resume",
     }
-    if parsed.path == "/api/model":
+    if automation:
+        allowed_query = {"directory", "sessionID"} if method == "GET" and parsed.path == automation_base else set()
+    elif parsed.path == "/api/model":
         allowed_query = {"location[directory]"}
     elif parsed.path == "/provider":
         allowed_query = {"directory"}
@@ -212,6 +222,10 @@ def validate_request(value: object) -> dict:
             raise ValueError("Unsupported query parameter.")
         if any(ord(c) < 32 or ord(c) == 127 for c in item):
             raise ValueError("Control characters are not allowed in query values.")
+        if automation and key == "directory" and not _bounded_text(item, 4096):
+            raise ValueError("Automation directory must be nonempty and at most 4096 UTF-8 bytes.")
+        if automation and key == "sessionID" and not re.fullmatch(r"ses[A-Za-z0-9_-]{0,125}", item):
+            raise ValueError("Invalid automation session filter.")
         if key == "limit" and (not item.isascii() or not item.isdigit() or not 1 <= int(item) <= 500):
             raise ValueError("limit must be between 1 and 500.")
         if key == "order" and item not in {"asc", "desc"}:

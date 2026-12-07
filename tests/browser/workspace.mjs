@@ -369,7 +369,7 @@ try {
   check(v1prompt.path.includes("directory="), "v1 mutation directory scoped");
 
   // Statistics use aggregates from these real bridge requests, never user chats.
-  check(await page.locator("#statistics-nav").isHidden(), "ordinary users do not see administrator statistics navigation");
+  check(await page.locator("#statistics-nav").isVisible() && await page.locator("#server-statistics").isHidden(), "ordinary users can open their computer statistics while administrator aggregates stay hidden");
   check((await context.request.get(base + "/api/admin/statistics?days=30")).status() === 403, "ordinary users cannot access the statistics API directly");
   const adminContext = await browser.newContext({viewport: {width: 1440, height: 1100}, locale: "en-GB", timezoneId: "Europe/Berlin", colorScheme: "light"});
   adminPage = await adminContext.newPage();

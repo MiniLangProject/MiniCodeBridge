@@ -54,7 +54,7 @@ function connect(url, token, caFile)
   if typeof(expected) == "error" then return expected end if
   stream = try(http.open(url, caFile))
   if typeof(stream) == "error" then return stream end if
-  request = "GET /api/agent/connect HTTP/1.1\r\nHost: " + url.authority + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer " + token + "\r\nUser-Agent: MiniCodeBridge/0.1.3\r\n\r\n"
+  request = "GET /api/agent/connect HTTP/1.1\r\nHost: " + url.authority + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer " + token + "\r\nUser-Agent: MiniCodeBridge/0.1.4\r\n\r\n"
   sent = try(http.send(stream, bytes(request)))
   if typeof(sent) == "error" or sent != len(bytes(request)) then http.close(stream); return error(712, "WebSocket upgrade send failed") end if
   response = try(http.head(stream))

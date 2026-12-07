@@ -10,6 +10,13 @@
 - Existing OpenCode project/session browsing and continuing a conversation.
 - Main-conversation sidebar with subagent child sessions excluded consistently
   from lists, search, counts and automatic refreshes.
+- Live activity badges independent of selected chat, with scoped V1 status,
+  global V2 status and explicit unknown/stale state.
+- Inspection of OpenCode 2 automations and confirmed pause/resume of existing
+  schedules without mutation replay or definition replacement.
+- Owner-only computer monitoring for active agent sessions/projects/states,
+  host CPU, available RAM and active working volumes, with bounded seven-day
+  history and explicit incomplete/stale measurements.
 - Markdown chat formatting, message/code copying and compact expandable activity.
 - Source-backed background-result cards with exact command/output matching,
   raw fallback, reported exit/truncation and explicit test-summary displays.

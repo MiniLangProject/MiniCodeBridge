@@ -9,6 +9,7 @@ import sys
 import subprocess
 import tempfile
 import threading
+import time
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -43,6 +44,32 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
         "DATABASE": str(Path(temporary) / "test.sqlite3"),
         "ALLOW_HTTP": True, "TESTING": True, "RPC_TIMEOUT": 3,
     })
+
+    def monitoring_fixture(entry, *, stale=False):
+        """Use the production store; these are invented, content-free samples."""
+        sample = {
+            "cpu_percent": 37, "memory_total_bytes": 32 * 1024**3,
+            "memory_available_bytes": 12 * 1024**3,
+            "agents_available": True, "agents_complete": True, "agent_total": 3,
+            "agents": [
+                {"id": "ses_primary", "project_id": "project-demo", "directory": directory,
+                 "name": "Main fixture agent", "state": "running", "parent_id": None},
+                {"id": "ses_child", "project_id": "project-demo", "directory": directory + "-worktree",
+                 "name": "Child fixture agent", "state": "busy", "parent_id": "ses_primary"},
+                {"id": "ses_retry", "project_id": "project-second", "directory": "K:\\Projects\\Other",
+                 "name": "Retry fixture agent", "state": "retry", "parent_id": None},
+            ],
+            "volumes": [{"id": "fixture-volume-k", "path": "K:\\", "total_bytes": 1024**4,
+                         "available_bytes": 512 * 1024**3}], "errors": [],
+        }
+        stamp = int(time.time()) - (120 if stale else 0)
+        for offset in range(20, -1, -1):
+            if offset in {9, 10, 11}:
+                continue  # An explicit sampling gap must not become zero.
+            value = deepcopy(sample)
+            value["cpu_percent"] = 37 if offset == 0 else 20 + offset % 5 * 9
+            value["memory_available_bytes"] += offset * 64 * 1024**2
+            assert app.extensions["monitoring"].record(entry["id"], value, timestamp=stamp - offset * 60)
     @app.get("/_fixture")
     def fixture_state():
         return jsonify(devices=devices, records=records, rich_fixture={"command": rich_command, "output": rich_output, "patch": rich_patch})
@@ -57,7 +84,7 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
             item["revision"] += 1
         if "model" in value:
             item["sessions"]["ses_primary"]["model"] = value["model"]
-        for key in ("postMode", "failDetail", "failCatalog", "long_history", "failHistoryPage", "holdHistoryPage", "session_pages", "malformedDetailID"):
+        for key in ("postMode", "failDetail", "failCatalog", "long_history", "failHistoryPage", "holdHistoryPage", "session_pages", "malformedDetailID", "activity"):
             if key in value:
                 item[key] = value[key]
         if "holdHistoryPage" in value:
@@ -88,6 +115,8 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
             gate.clear() if value["holdModelWrite"] else gate.set()
         if value.get("session_event"):
             app.extensions["bridge"].publish(item["id"], "opencode", {"type": "session.updated", "sessionID": "ses_rename"})
+        if value.get("monitoring"):
+            monitoring_fixture(item, stale=bool(value.get("monitoring_stale")))
         return jsonify(ok=True)
 
     with app.app_context():
@@ -160,7 +189,7 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
     history_gates = {}
     session_gates = {}
     model_gates = {}
-    for label, api_version, agent_version in (("Windows workstation", 2, "0.1.1"), ("Linux legacy API", 1, "0.1.1"), ("Older connector", 2, "0.1.0")):
+    for label, api_version, agent_version in (("Windows workstation", 2, "0.1.4"), ("Linux legacy API", 1, "0.1.4"), ("Older connector", 2, "0.1.0")):
         code = client.post("/api/pairing-codes", headers=headers, json={}).json["code"]
         paired = app.test_client().post("/api/agent/register", json={"code": code, "name": label, "platform": "windows" if api_version == 2 else "linux", "version": agent_version}).json
         device_id = paired["device_id"]
@@ -169,7 +198,14 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
             "ses_child": {"id": "ses_child", "parentID": "ses_primary", "title": "Unteraufgabe", "location": {"directory": directory + "-worktree"}, "directory": directory + "-worktree"},
             "ses_other": {"id": "ses_other", "title": "Zweite Unterhaltung", "location": {"directory": directory + "-worktree"}, "directory": directory + "-worktree"},
         }
-        entry = {"id": device_id, "version": api_version, "agent": agent_version, "sessions": sessions, "fail": None, "revision": 0}
+        stamp = int(time.time() * 1000)
+        automation = {"id": "aut_fixture", "name": "Evening project check", "projectID": "project-demo", "directory": directory,
+                      "trigger": {"type": "cron", "cron": "0 19 * * 1-5"}, "tz": "Europe/Berlin",
+                      "action": {"type": "prompt", "prompt": "Inspect this fixture project. <img src=x onerror=alert(1)>", "to": {"session": "ses_primary"}},
+                      "status": "active", "runCount": 3, "time": {"created": stamp - 86400000, "updated": stamp},
+                      "nextDueAt": stamp + 3600000, "lastRunAt": stamp - 86400000, "lastOutcome": "fired"}
+        entry = {"id": device_id, "version": api_version, "agent": agent_version, "sessions": sessions, "fail": None, "revision": 0,
+                 "activity": {}, "automations": {automation["id"]: automation}}
         devices[label] = entry
         history_gate = threading.Event()
         history_gate.set()
@@ -199,6 +235,29 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                 status, payload = (200, {"version": "2.4.1"}) if entry["version"] == 2 else (404, {})
             elif path == "/global/health":
                 payload = {"healthy": True}
+            elif path == "/api/session/active":
+                payload = {"data": deepcopy(entry["activity"])}
+            elif path == "/session/status":
+                scoped = query.get("directory", [""])[0]
+                payload = {sid: value for sid, value in entry["activity"].items()
+                           if entry["sessions"].get(sid, {}).get("directory") == scoped}
+            elif path.startswith("/api/experimental/automation"):
+                parts = path.split("/")
+                automation = entry["automations"].get(parts[4]) if len(parts) > 4 else None
+                if entry["version"] != 2:
+                    status, payload = 404, {"error": "Automation API unavailable"}
+                elif len(parts) == 4 and method == "GET":
+                    payload = {"data": list(entry["automations"].values())}
+                elif automation is None:
+                    status, payload = 404, {"error": "Automation not found"}
+                elif len(parts) == 6 and method == "POST" and parts[5] in {"pause", "resume"}:
+                    automation["status"] = "paused" if parts[5] == "pause" else "active"
+                    automation["time"]["updated"] = int(time.time() * 1000)
+                    payload = {"data": deepcopy(automation)}
+                elif len(parts) == 5 and method == "GET":
+                    payload = {"data": deepcopy(automation)}
+                else:
+                    status, payload = 404, {"error": "Unsupported fixture operation"}
             elif path == prefix + "/project":
                 payload = [{"id": "project-demo", "name": "MiniCodeBridge", "canonical": directory, "worktree": directory}]
             elif path in ("/api/model", "/provider"):

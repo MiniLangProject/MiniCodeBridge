@@ -4,6 +4,96 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Chat activity, automations and computer monitoring — 2026-12-07
+
+Server/package **0.1.0.dev11** and native connector **0.1.4** add independent
+main-chat activity indicators, OpenCode 2 automation inspection and confirmed
+pause/resume, and owned-computer resource/agent monitoring with bounded history.
+Protocol 1, existing pairing and original project/session identities remain
+unchanged. Automation definitions remain read-only; creation, replacement,
+deletion and run-now are not exposed.
+
+| Area | Executed result |
+| --- | --- |
+| Complete server/Python suite | **464 passed**, zero skipped, in 87.66 seconds, including actual Linux connector TLS integration |
+| Final monitoring backend run | **64 passed** after the last native/backend UTF-8 label alignment; includes authenticated WebSocket capture, persistence, owner isolation and offline staleness |
+| Complete JavaScript/DOM suite | **227 passed**, zero failed or skipped; real application integration plus activity, automation, monitoring, chart gaps and localization |
+| Production wheel | `0.1.0.dev11` built offline; **41** static/template and **10** Python files matched source bytes, **37** static resources were served byte-identically, and isolated authentication, owned monitoring/history, administrator isolation and German application smoke passed |
+| Complete connector/installer/package unittest gate | **70 passed, 4 explicitly skipped**, 74 total in 37.923 seconds; includes seven live native monitoring scenarios and the independent native automation gate |
+| Final native TLS/desktop integration rerun | **2 passed**, separately in 3.52 and 2.04 seconds against the final Linux artifact, including persisted monitoring/history and preserved configuration/password behavior |
+| Final native protocol executables | Bridge protocol passed, **46 desktop checks** passed, and the new monitoring/actual-host-metric executable passed |
+| Final native builds | Linux ELF executed; Windows x64 CLI/tray cross-compiled and PE console/GUI subsystems checked; final Linux SHA-256 exactly matches the complete client-gate binary |
+| Distribution archives | Windows ZIP and Linux tar.gz membership and every payload checksum verified; the extracted Linux executable reported **0.1.4** |
+| Source consistency | `git diff --check`, Python syntax compilation and JavaScript module syntax checks passed |
+
+Activity tests cover both the directory-scoped V1 status map and global V2
+active map, stale/unknown results, delayed scope changes, coalesced background
+requests and preservation of the selected chat. Main lists still hide child
+sessions. The computer inventory includes active children under their original
+IDs and labels their source project and reported execution state.
+
+Automation checks exercise the independent server and native operation
+allowlists, owner/CSRF checks, fresh detail reads, confirmation, pause/resume
+audit categories and uncertain outcomes. A possibly accepted POST is never
+replayed; an optional read-only reconciliation cannot create a second write.
+Detail focus and output scroll positions survive ordinary device refreshes.
+
+Monitoring checks cover nonce/connection binding, version gating, revoked and
+replaced connections, strict telemetry schemas and UTF-8 byte limits, bounded
+retention and downsampling, capture failures and stale states. The actual Linux
+collector is exercised against controlled local OpenCode peers while using
+real host CPU, available memory and filesystem capacity. Fixtures cover
+original parent/child identities, worktrees, bounded metadata, large active
+maps, invalid metadata and delayed HTTP reads. A slow local API returns control
+to the connector rather than triggering mutations.
+
+The production UI modules run under JSDOM with controlled transport. Current
+computer selection is independent of the workspace and preserves its draft.
+Statistics tests cover project/state and volume filters, actual timestamps,
+unknown values, missing buckets and sample expiry even while refresh is
+pending. Ordinary users can view only their owned computers; server-wide
+statistics remain restricted to administrators. History excludes per-agent
+session IDs, titles and transcript content.
+
+Native review also corrected subsecond Linux socket timeouts: the pinned
+standard library's timeval conversion did not accept a fractional-second
+remainder. A connector-local integer seconds/microseconds helper preserves the
+remaining request budget without modifying the compiler or its standard
+library. The monitored HTTP path and existing relay path share that fix.
+
+Windows hosts with multiple processor groups use a persistent PDH total-CPU
+query without changing the worker's thread affinity. The first collection is
+unknown; later values require successful API and counter-data status, and the
+query closes on errors or disconnect. This branch received independent source
+review against Microsoft's [processor-group behavior](https://learn.microsoft.com/en-us/windows/win32/procthread/processor-groups),
+[language-neutral counter API](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhaddenglishcounterw)
+and [formatted counter values](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhgetformattedcountervalue).
+Actual multi-group Windows execution remains unverified.
+
+**Execution limits:** the Linux connector and controlled TLS/HTTP/WebSocket
+peers were executed. No Windows runtime, Wine or PowerShell is available here,
+so Windows binaries are cross-compiled and structurally checked, not executed
+on Windows. The installed Chromium command has no browser binary behind it;
+the updated browser fixture was not run. Existing historical Chromium results
+below do not establish acceptance of this update. No user OpenCode installation
+or production Docker server was accessed.
+
+The four native unittest skips are the existing unavailable syscall-tracing
+observation and three PowerShell-only checks. Python emitted the existing
+AnyIO/pytest deprecation warning. No failed assertion was treated as a skip.
+
+OpenCode 1 exposes directory-scoped status, so incomplete worktree discovery is
+explicit and cannot be reported as a complete global zero. Known network or
+unsupported filesystem scopes remain unavailable. Filesystem driver calls do
+not have a hard end-to-end wall-clock limit, even though OpenCode HTTP work is
+bounded. First CPU samples are unknown, and collection failures remain
+unknown/stale rather than fabricated zeros.
+
+Compiler: **MiniLang 1.3.20**, commit
+`bf7dec4c9ef2993b37e02e3de82b21d42928d2e2`. Final artifact sizes and hashes are
+recorded in [build-info-0.1.4.json](build-info-0.1.4.json). Existing pairing and
+configuration are retained by the Windows and Linux package upgrade paths.
+
 ## Main-conversation lists and legacy proxy migration — 2026-12-07
 
 Server/package **0.1.0.dev10** excludes subagent child sessions from the normal
@@ -658,6 +748,7 @@ SSE overflow resynchronization, origin checks and explicit proxy handling.
 - Flask **3.1.3**, Flask-Sock **0.7.0**.
 - Initial native sizes and SHA-256 values: [build-info-0.1.0.json](build-info-0.1.0.json).
 - Updated connector sizes and SHA-256 values: [build-info-0.1.1.json](build-info-0.1.1.json).
+- Current connector/tray sizes and SHA-256 values: [build-info-0.1.4.json](build-info-0.1.4.json).
 
 The build outputs are not committed and are not installer releases. They can be
 recreated with the pinned compiler and `client/build.py`.
@@ -689,15 +780,17 @@ server-only success must not be reported as a native end-to-end pass.
 
 ## Not yet verified
 
-- The updated `0.1.1` Windows executable has **not** been executed in this
-  verification environment. Schannel/DPAPI and installation need an updated
-  native Windows acceptance run.
+- The current `0.1.4` Windows CLI/tray executables have **not** been executed in
+  this verification environment. Schannel/DPAPI, host metrics, desktop behavior
+  and installation need a native Windows acceptance run.
 - The new features have **not** been independently exercised against the user's
   installed OpenCode service. V1/V2 adapters use documented contracts and
   controlled responses; real-version acceptance remains a milestone.
-- Chromium desktop/mobile-size checks now pass. Safari, Firefox and physical
+- Historical Chromium desktop/mobile-size checks passed as recorded above;
+  Chromium was unavailable for the latest update. Safari, Firefox and physical
   mobile-device acceptance have not been performed.
 - Docker/Caddy configuration is supplied; this environment had no Docker engine,
   so a full container deployment and public certificate provisioning were not run.
 - Native OpenCode event forwarding, complete permission/form interactions and
-  installers remain planned work; see the compatibility document and roadmap.
+  signed release installers remain planned work; native tray/user-service
+  packages are implemented. See the compatibility document and roadmap.

@@ -13,6 +13,8 @@
   <script type="module" src="{{ url_for('static', filename='app.js') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='statistics.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='automations.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='monitoring.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='code-view.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='activity.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='workspace-layout.css') }}">
@@ -26,6 +28,7 @@
     <nav class="main-nav" aria-label="{{ _("Main navigation") }}" data-i18n-aria-label="Main navigation">
       <button class="nav-button active" data-view="workspace" aria-current="page" data-i18n="Workspace">{{ _("Workspace") }}</button>
       <button class="nav-button" data-view="devices"><span data-i18n="Computers">{{ _("Computers") }}</span> <span id="device-count" class="count">0</span></button>
+      <button class="nav-button" data-view="automations" data-i18n="Automations">{{ _("Automations") }}</button>
       <button class="nav-button" data-view="admin" id="admin-nav" hidden data-i18n="Users">{{ _("Users") }}</button>
       <button class="nav-button" data-view="statistics" id="statistics-nav" hidden data-i18n="Statistics">{{ _("Statistics") }}</button>
       <button class="nav-button" id="account-button" aria-haspopup="dialog" aria-controls="password-dialog" disabled data-i18n="Account">{{ _("Account") }}</button>
@@ -108,7 +111,28 @@
     <section id="view-devices" class="management-view" aria-labelledby="computers-title" hidden>
       <header class="page-heading"><div><p class="eyebrow" data-i18n="YOUR CONNECTIONS">{{ _("YOUR CONNECTIONS") }}</p><h1 id="computers-title" data-i18n="Computers">{{ _("Computers") }}</h1><p class="muted" data-i18n="Choose where your OpenCode work happens.">{{ _("Choose where your OpenCode work happens.") }}</p></div><button id="add-computer-button" class="button primary"><span data-i18n="Add computer">{{ _("Add computer") }}</span> <span aria-hidden="true">+</span></button></header>
       <div id="devices-grid" class="devices-grid"></div>
+      <section id="monitoring-current" class="panel monitor-current" aria-labelledby="monitoring-title">
+        <header class="monitor-section-heading"><div><h2 id="monitoring-title" data-i18n="Computer monitoring">{{ _("Computer monitoring") }}</h2><p class="muted small" data-i18n="Host resources and active OpenCode agents, including child conversations.">{{ _("Host resources and active OpenCode agents, including child conversations.") }}</p></div><button id="monitoring-refresh" type="button" class="button ghost" disabled data-i18n="Refresh">{{ _("Refresh") }}</button></header>
+        <div class="monitor-controls"><label for="monitoring-device" data-i18n="Computer">{{ _("Computer") }}</label><select id="monitoring-device"><option value="" data-i18n="Select a computer">{{ _("Select a computer") }}</option></select></div>
+        <div id="monitoring-notice" class="notice" role="status" aria-live="polite" hidden></div><p id="monitoring-updated" class="muted small" hidden></p>
+        <div id="monitoring-current-data"></div>
+      </section>
       <div class="management-note"><h2 data-i18n="One connection, your existing workspace.">{{ _("One connection, your existing workspace.") }}</h2><p data-i18n="Run the MiniCodeBridge connector under the same user account as OpenCode. A computer must be online and connected before you can open or continue its conversations.">{{ _("Run the MiniCodeBridge connector under the same user account as OpenCode. A computer must be online and connected before you can open or continue its conversations.") }}</p></div>
+    </section>
+    <section id="view-automations" class="management-view automations-view" aria-labelledby="automations-title" hidden>
+      <header class="page-heading automations-heading"><div><p class="eyebrow" data-i18n="SCHEDULED WORK">{{ _("SCHEDULED WORK") }}</p><h1 id="automations-title" data-i18n="Automations">{{ _("Automations") }}</h1><p class="muted" data-i18n="View the automations on your computer and pause or resume their schedules.">{{ _("View the automations on your computer and pause or resume their schedules.") }}</p></div><button id="automations-refresh" type="button" class="button ghost" disabled data-i18n="Refresh">{{ _("Refresh") }}</button></header>
+      <div class="automations-toolbar">
+        <div><label for="automations-device" data-i18n="Computer">{{ _("Computer") }}</label><select id="automations-device"><option value="" data-i18n="Select a computer">{{ _("Select a computer") }}</option></select></div>
+        <div class="automations-search-field"><label for="automations-search" data-i18n="Search automations">{{ _("Search automations") }}</label><input id="automations-search" type="search" placeholder="{{ _("Name or directory…") }}" data-i18n-placeholder="Name or directory…" disabled></div>
+        <div><label for="automations-filter" data-i18n="Scheduling status">{{ _("Scheduling status") }}</label><select id="automations-filter" disabled><option value="" data-i18n="All statuses">{{ _("All statuses") }}</option><option value="active" data-i18n="Schedule enabled">{{ _("Schedule enabled") }}</option><option value="paused" data-i18n="Paused">{{ _("Paused") }}</option><option value="done" data-i18n="Completed">{{ _("Completed") }}</option></select></div>
+      </div>
+      <p class="automations-definition-note muted" data-i18n="Definitions are read-only here: OpenCode currently provides no API for changing an existing automation's name, schedule or action.">{{ _("Definitions are read-only here: OpenCode currently provides no API for changing an existing automation's name, schedule or action.") }}</p>
+      <div id="automations-notice" class="notice" role="status" aria-live="polite" tabindex="0" hidden></div>
+      <p id="automations-updated" class="automations-updated muted" hidden></p>
+      <div class="automations-layout">
+        <section class="panel automations-list-panel" aria-labelledby="automations-list-title"><h2 id="automations-list-title" data-i18n="On this computer">{{ _("On this computer") }}</h2><p id="automations-count" class="muted small"></p><ul id="automations-list" class="automations-list" aria-label="{{ _("Automations") }}" data-i18n-aria-label="Automations"></ul><button id="automations-more" type="button" class="button ghost wide" hidden data-i18n="Show more automations">{{ _("Show more automations") }}</button></section>
+        <article id="automations-detail" class="panel automations-detail" aria-label="{{ _("Automation details") }}" data-i18n-aria-label="Automation details"></article>
+      </div>
     </section>
     <section id="view-admin" class="management-view" aria-labelledby="users-title" hidden>
       <header class="page-heading"><div><p class="eyebrow" data-i18n="ADMINISTRATION">{{ _("ADMINISTRATION") }}</p><h1 id="users-title" data-i18n="Users">{{ _("Users") }}</h1><p class="muted" data-i18n="Manage who can sign in to this MiniCodeBridge server.">{{ _("Manage who can sign in to this MiniCodeBridge server.") }}</p></div></header>

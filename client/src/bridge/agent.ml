@@ -6,6 +6,7 @@ import bridge.websocket as ws
 import bridge.storage as storage
 import bridge.policy as policy
 import bridge.catalog as catalog
+import bridge.monitoring as monitoring
 import std.encoding.base64 as base64
 import std.process as process
 import std.platform as platform
@@ -14,7 +15,7 @@ import std.fs as fs
 import std.time as clock
 import std.bytes as buffers
 
-const VERSION = "0.1.3"
+const VERSION = "0.1.4"
 
 struct Arguments
   command
@@ -168,7 +169,7 @@ function responseEnvelope(id, status, body)
   return "{\"type\":\"response\",\"id\":" + json.quote(id) + ",\"status\":" + status + ",\"body\":" + json.quote(body) + "}"
 end function
 
-function handleRequest(connection, config, message)
+function handleRequest(connection, config, message, monitor = void)
   id = json.get(message, "id")
   if not policy.identifier(id) then return error(716, "invalid request identifier") end if
   method = json.get(message, "method"); path = json.get(message, "path"); body = json.get(message, "body")
@@ -182,6 +183,7 @@ function handleRequest(connection, config, message)
   if typeof(result) == "error" then
     return ws.sendText(connection, responseEnvelope(id, 502, "{\"error\":\"local_request_failed\",\"delivery\":\"unknown\",\"message\":\"Refresh the local session before retrying a mutation.\"}"))
   end if
+  try(monitoring.observe(monitor, method, path, result))
   catalogVersion = policy.catalogVersion(method, path)
   if catalogVersion > 0 then
     if result.status == 200 then
@@ -197,12 +199,22 @@ function handleRequest(connection, config, message)
   return ws.sendText(connection, envelope)
 end function
 
+function handleMonitor(connection, config, message, monitor)
+  if not monitoring.validRequest(message) then return error(716, "invalid monitoring command") end if
+  auth = try(authorization(config.passwordEnv, config.localPassword))
+  if typeof(auth) != "string" then auth = void end if
+  sample = monitoring.sample(monitor, config.opencode, auth)
+  envelope = "{\"type\":\"telemetry\",\"id\":" + json.quote(json.get(message, "id")) + ",\"sample\":" + sample + "}"
+  if len(envelope) > 98304 then return error(716, "monitoring sample exceeds limit") end if
+  return ws.sendText(connection, envelope)
+end function
+
 function stateEvent(args, state, message = "")
   if args.statusEvents then print "MCB_STATE {\"state\":" + json.quote(state) + ",\"message\":" + json.quote(message) + "}" end if
   return 0
 end function
 
-function session(connection, config, args)
+function session(connection, config, args, monitor)
   hello = "{\"type\":\"hello\",\"protocol\":1,\"version\":" + json.quote(VERSION) + ",\"platform\":" + json.quote(platform.operatingSystem() + "-x64") + "}"
   ws.sendText(connection, hello)
   first = json.parse(ws.receiveText(connection))
@@ -212,7 +224,8 @@ function session(connection, config, args)
   while true
     message = json.parse(ws.receiveText(connection))
     kind = json.get(message, "type")
-    if kind == "request" then handleRequest(connection, config, message)
+    if kind == "request" then handleRequest(connection, config, message, monitor)
+    else if kind == "monitor" then handleMonitor(connection, config, message, monitor)
     else if kind == "ping" then ws.sendText(connection, "{\"type\":\"heartbeat\"}")
     else return error(716, "unknown bridge message type") end if
   end while
@@ -229,7 +242,9 @@ function connect(args)
       result = connection
     else
       delay = 1000
-      result = try(session(connection, config, args))
+      monitor = monitoring.newState()
+      result = try(session(connection, config, args, monitor))
+      monitoring.close(monitor)
       http.close(connection)
     end if
     if typeof(result) == "error" then

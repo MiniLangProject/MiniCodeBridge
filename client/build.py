@@ -66,7 +66,7 @@ def build() -> None:
         temporary.replace(output)
         artifacts.append({"file": name, "target": target, "role": role, "bytes": len(raw),
                           "sha256": hashlib.sha256(raw).hexdigest()})
-    info = {"project": "MiniCodeBridge", "version": "0.1.3", "compiler": version,
+    info = {"project": "MiniCodeBridge", "version": "0.1.4", "compiler": version,
             "compiler_commit": revision.stdout.strip() if revision.returncode == 0 else None,
             "artifacts": artifacts}
     (output_dir / "build-info.json").write_text(json.dumps(info, indent=2) + "\n")
@@ -74,7 +74,7 @@ def build() -> None:
         if platform.machine().lower() not in {"x86_64", "amd64"}:
             parser.error("native tests require an x64 host")
         host_target = "windows-x64" if os.name == "nt" else "linux-x64"
-        for source in ("protocol", "desktop_protocol"):
+        for source in ("protocol", "desktop_protocol", "monitoring"):
             test = output_dir / (source + "-tests" + (".exe" if os.name == "nt" else ""))
             subprocess.run(command + [str(root / "tests" / (source + ".ml")), str(test), "--target", host_target,
                                       "-I", str(stdlib), "-I", str(root / "src")], check=True)

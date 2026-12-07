@@ -4,8 +4,17 @@ This optional check starts the actual Flask application on an ephemeral loopback
 port with a temporary database and controlled connector responses. Playwright
 drives the production templates and browser modules through sign-in, appearance
 and language settings, chat rendering, exports, model selection, rename and
-deletion, plus administrator statistics and rich tool/background activity. It never uses an existing
-database, device token, user account, or local OpenCode service.
+deletion, plus statistics and rich tool/background activity. Ordinary users can
+open statistics for their own computers; server-wide statistics remain an
+administrator-only section. The fixture never uses an existing database, device
+token, user account, or local OpenCode service.
+
+The activity, automation and monitoring fixture changes for server
+`0.1.0.dev11` and connector `0.1.4` have not been executed in Chromium in the
+current environment: no working Chromium installation is available here.
+The capabilities and assertions described below are implemented test inputs
+and scripted checks, not a claim of a completed browser run. See
+[`docs/VALIDATION.md`](../../docs/VALIDATION.md) for executed validation results.
 
 Install the Python development dependencies and the pinned Node development
 dependencies from the repository root, then install Playwright's browser:
@@ -27,7 +36,7 @@ path. `MCB_BROWSER_ARGS` can contain a JSON array of extra launch arguments for
 special test environments. Screenshots are temporary by default. To retain them,
 set `MCB_BROWSER_SCREENSHOT_DIR` to a directory outside the repository.
 
-The flow checks:
+The scripted flow includes assertions for:
 
 - Markdown, grouped activity, original model badges and code copying.
 - System, light and dark appearance, including live system-theme changes and
@@ -53,10 +62,12 @@ The flow checks:
 - Prefilled rename, cancellation, Unicode and literal HTML-like titles.
 - Deletion confirmation, cancellation, child removal and unrelated sessions.
 - Upgrade guidance for an older connector, with ordinary chat still readable.
-- Statistics are hidden from ordinary users and the API refuses their direct
-  requests. A separate administrator signs in and reads the real temporary
-  server's account/device inventory, HTTP payload counters, observed record
-  counts and the accepted prompt count.
+- Statistics navigation is available to ordinary users for their own computer
+  history. The server-wide statistics section stays hidden, and direct requests
+  to `/api/admin/statistics` remain forbidden. A separate administrator signs in
+  and reads the real temporary server's account/device inventory, HTTP payload
+  counters, observed record counts and the accepted prompt count. Administrator
+  access does not grant access to another user's computer monitoring.
 - Only the successful export contributes one download, sixty records, two pages
   and the exact downloaded UTF-8 byte count. Failed and cancelled exports do not
   contribute. Statistics contain aggregates without original chat records.
@@ -114,12 +125,41 @@ The flow checks:
 - A delayed metadata write for one computer does not discard another computer's
   fresh first session list after switching workspaces.
 
+## Activity, automation and monitoring fixture inputs
+
+The controlled connector fixture also provides these inputs for the new
+management views and live sidebar indicators:
+
+- An independently controllable activity map. OpenCode 2 returns it through
+  `/api/session/active`; the OpenCode 1 `/session/status` response includes only
+  sessions belonging to the requested directory. Main and child source sessions
+  remain distinct.
+- An existing OpenCode 2 automation with a cron schedule, resolved time zone,
+  original recipient and run metadata. Its prompt contains literal HTML-like
+  text for inert rendering checks. List/detail requests read the same original
+  fixture ID; pause/resume changes its status. The legacy OpenCode fixture reports the
+  automation API as unavailable; it does not emulate definition editing or
+  execution of scheduled jobs.
+- Invented host monitoring samples written through the production monitoring
+  store. The fixture helper can seed CPU and available RAM, main and child
+  agents in `running`, `busy` and `retry` states, multiple source projects, and
+  available volume capacity. It deliberately omits several sampling minutes,
+  and can make the latest sample stale. These inputs support checking current
+  values, owner-scoped history, project/state series and visible reporting gaps.
+
+These are fixture capabilities. Their presence does not establish that every
+new UI interaction has a Chromium assertion or has been exercised on a real
+OpenCode installation. The focused JavaScript/DOM tests cover the new
+controllers and data adapters separately; native monitoring validation uses
+the connector tests described in the validation record.
+
 The rich activity fixture contains invented messages, commands, filenames and
 logs. It is enabled after the export/statistics assertions so that its records do
 not alter their expected counts. Responsive checks run afterwards and verify that
-navigation introduces no additional prompts or source mutations. They retain the
-143 existing feature and rich-activity assertions and add 65 responsive checks.
-The isolated identity/rename cases add 25 further assertions, for 233 in total.
+navigation introduces no additional prompts or source mutations. The flow also
+contains isolated identity/rename cases. Its final JSON output reports the
+number of checks completed by an actual run; fixture additions alone do not
+increase an executed-check count.
 The completed administrator/touch contexts close before these cases so their
 background queues do not compete for the same device's single pending slot.
 Native dialog tests allow focus to move temporarily

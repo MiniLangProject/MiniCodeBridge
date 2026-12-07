@@ -119,7 +119,20 @@ h3 { font-size: 1rem; font-weight: 620; }
 .session-item:hover { background: #182637; }
 .session-item.active { background: #203839; border-color: #315451; color: #e6fff7; }
 .session-title { display: block; font-size: .82rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.session-title-row > .session-title { flex: 1 1 auto; min-width: 0; }
+.session-activity { position: relative; display: inline-block; flex: 0 0 14px; width: 14px; height: 14px; color: var(--faint); }
+.session-activity::before, .session-activity::after { position: absolute; box-sizing: border-box; }
+.session-activity[data-activity="busy"] { color: var(--accent); }
+.session-activity[data-activity="busy"]::before { content: ""; inset: 1px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: session-working .9s linear infinite; }
+.session-activity[data-activity="retry"] { color: #ebc375; }
+.session-activity[data-activity="retry"]::before { content: ""; inset: 1px; border: 1.5px solid currentColor; border-radius: 50%; }
+.session-activity[data-activity="retry"]::after { content: ""; left: 6px; top: 3px; width: 4px; height: 4px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; }
+.session-activity[data-activity="unknown"]::before { content: "?"; inset: 1px; display: grid; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-size: 9px; font-weight: 650; line-height: 1; }
+:root[data-theme="light"] .session-activity[data-activity="retry"] { color: #875b0b; }
+@keyframes session-working { to { transform: rotate(360deg); } }
 .session-meta { display: flex; justify-content: space-between; gap: 7px; color: var(--faint); font-size: .65rem; margin-top: 4px; }
+.session-title-row + .session-meta { margin-inline-start: 21px; }
 .session-item.active .session-meta { color: #9dbbb6; }
 .sidebar-hint { font-size: .79rem; color: var(--faint); padding: 20px 11px; line-height: 1.7; }
 .load-more { font-size: .75rem; margin: 8px 12px; }
@@ -306,4 +319,5 @@ h3 { font-size: 1rem; font-weight: 620; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+  .session-activity[data-activity="busy"]::before { animation: none; }
 }

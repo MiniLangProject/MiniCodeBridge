@@ -6,7 +6,7 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev10` with native connector `0.1.3`.
+This document describes server `0.1.0.dev11` with native connector `0.1.4`.
 Upgrade both components for the complete mutation-schema and resource-limit
 security changes. Existing pairing and database records are retained; the wire
 protocol remains version 1. Login-throttle and mutation-audit tables are added
@@ -33,6 +33,7 @@ silently select a different API version.
 | Projects | `GET /project` | `GET /api/project?archived=true` |
 | Sessions | `GET /session?directory=…` | `GET /api/session?project=…` |
 | Session state | `GET /session/{id}?directory=…` | `GET /api/session/{id}` |
+| Live activity | `GET /session/status?directory=…` | `GET /api/session/active` |
 | History | `GET /session/{id}/message?directory=…` | `GET /api/session/{id}/message` |
 | Models | `GET /provider?directory=…` | `GET /api/model?location[directory]=…` |
 | Create session | `POST /session?directory=…` | `POST /api/session`, body includes `location.directory` |
@@ -41,6 +42,8 @@ silently select a different API version.
 | Rename | `PATCH /session/{id}?directory=…`, body `{title}` | `PATCH /api/session/{id}`, body `{title}` |
 | Delete session and descendants | `DELETE /session/{id}?directory=…` | `DELETE /api/session/{id}` |
 | Stop execution | `POST /session/{id}/abort?directory=…` | `POST /api/session/{id}/interrupt?resume=false` |
+| Automations | Unavailable | `GET /api/experimental/automation` and `GET /api/experimental/automation/{id}` |
+| Pause / resume automation | Unavailable | `POST /api/experimental/automation/{id}/pause` or `/resume` |
 
 The V2 prompt body uses an optional `msg_…` message ID. The documented API
 returns the original item when the same ID is repeated. The bridge never
@@ -56,6 +59,95 @@ model selections. Permission changes, file/agent attachments, tool/system
 overrides and arbitrary delivery controls are rejected on both server and
 connector. Interrupt supports only optional `resume=false`. See the exact
 [mutation schemas](PROTOCOL.md#creation-prompts-and-stopping).
+
+## Conversation activity
+
+The sidebar keeps child sessions out of the normal chat list and marks live
+activity on the remaining original main-session IDs. Badges are updated
+independently of the selected conversation, about every four seconds while the
+workspace is visible. Busy/running and retry have separate labelled indicators;
+idle leaves a quiet reserved slot and unknown has a distinct neutral indicator.
+Reduced-motion preferences disable animation without removing state labels.
+
+OpenCode 1 returns a raw ID-to-status map for the exact queried directory. A
+successful snapshot permits an absent ID to be treated as idle only in that
+directory. The browser rotates through at most four loaded worktree directories
+per polling pass. OpenCode 2 returns a global `data` map with `running` entries.
+Missing IDs are idle only after a complete, validated successful response.
+Status metadata in historical session records does not replace these snapshots.
+
+Snapshots expire after 20 seconds. Failure, malformed data, disconnection,
+changed computer/API/project scope or unsupported status endpoints produce
+unknown state, not a stale busy spinner or a false idle. A child's activity
+does not imply that its parent is active. Prompt/stop acknowledgements trigger
+a fresh read and never imply execution completion.
+
+## Automations
+
+The management page reads the authoritative full automation list from
+`/api/experimental/automation`. It has an independent computer selector, local
+name/directory/status filtering and bounded visible pagination. The source
+record supplies the schedule, resolved `tz`, action, recipient, status,
+run count and optional next/last-run, expiry, result/output and running fields.
+Prompt/code/shell content is displayed as inert text. `active` means scheduling
+is enabled; it does not mean an agent is executing now. The optional `running`
+field concerns an in-process action and is not a complete prompt-execution map.
+
+Only **Pause** and **Resume** are writable. Each action rereads the selected
+original ID, confirms its consequence and sends one POST. A late response
+cannot switch computers or overwrite a newer scope. Uncertain delivery causes
+at most one read-only reconciliation, never another POST. Pausing future
+scheduling does not retract work already accepted. Resuming an overdue
+one-shot schedule or event watch can dispatch work immediately.
+
+The upstream API currently exposes no update operation for existing
+definitions and no paused state at creation. This release therefore does not
+offer definition editing, create/delete replacement, run-now, or new schedules.
+An older connector needs `0.1.4`; an OpenCode service without the experimental
+automation routes is explicitly reported as unsupported, not as an empty list.
+
+Reference contracts: [OpenCode OpenAPI](https://opencode.ai/docs/openapi.json),
+[automation protocol](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/src/groups/automation.ts),
+[automation schema](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/automation.ts),
+and [implementation](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/automation.ts).
+These describe the retrieved upstream development API, not an acceptance claim
+for every installed OpenCode release.
+
+## Computer monitoring
+
+**Computers** reports the connector host's CPU usage and available RAM, plus
+active OpenCode execution sessions grouped by source project and state. Both
+main and child agents count here; configured agent profiles and idle chats do
+not. Volumes are queried only for working directories belonging to active
+sessions. Multiple agents on the same volume do not duplicate its free-space
+measurement. These host figures are not per-agent process accounting.
+
+OpenCode 2's global active map permits a known overall count even while bounded
+session-metadata reads are still resolving some project/directory labels.
+OpenCode 1 exposes per-directory status. Discovery cannot prove that no
+external worktree is active; incomplete scope is marked and its total remains
+unknown when enumeration is not complete. Every sample identifies coverage
+and partial results. Source credentials and transcript text remain local.
+
+The server requests samples about every 15 seconds even without an open
+browser. Latest values older than 45 seconds, offline values and collection
+failures are labelled. **Statistics** contains owned-computer CPU, RAM, active
+agent/project counts and active-volume history for one hour, 24 hours or seven
+days. Actual sample timestamps and gaps remain visible. Seven-day retention
+and global storage ceilings can shorten a busy installation's available
+history. Older connector versions retain normal chat support and receive an
+upgrade notice for these metrics.
+
+CPU is measured between native OS snapshots, so the first value is unavailable.
+Available RAM and filesystem capacity describe the view available to the
+connector's operating-system account. Unsupported resource scopes, missing
+directories, permissions and bounded metadata work are reported explicitly.
+Known network filesystems and unrecognized filesystem types are not included
+in the free-space measurements. Native filesystem calls can still be delayed
+by an operating-system driver or a path redirected through a mount or link;
+the local HTTP budget is not a hard deadline for those kernel operations.
+For numeric bounds and privacy of historical summaries see
+[Computer monitoring](PROTOCOL.md#computer-monitoring).
 
 ## Model display and selection
 

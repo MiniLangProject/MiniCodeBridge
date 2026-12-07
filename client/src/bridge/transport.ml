@@ -133,7 +133,9 @@ function connectAddress(address, milliseconds)
 #if TARGET_OS == "windows"
     writeSet = bytes(16, 0); writeSet[0] = 1; put64(writeSet, 8, socket)
     errorSet = slice(writeSet, 0, 16)
-    timeout = bytes(8, 0); timeout[0] = milliseconds div 1000
+    timeout = bytes(8, 0)
+    buffers.writeU32LE(timeout, 0, milliseconds div 1000)
+    buffers.writeU32LE(timeout, 4, (milliseconds % 1000) * 1000)
     ready = selectSocket(0, 0, writeSet, errorSet, timeout)
     level = 65535; option = 0x1007
 #else
@@ -159,13 +161,15 @@ function connectAddress(address, milliseconds)
   return socket
 end function
 
-function connectTcp(host, port)
+function connectTcp(host, port, budget = 0)
   if net.init() == false then return fail("network initialization failed") end if
   hints = bytes(48, 0)
   hints[4] = 2; hints[8] = 1; hints[12] = 6
   output = bytes(8, 0)
   lookup = host; milliseconds = 10000
   if loopback(host) then lookup = "127.0.0.1"; milliseconds = 3000 end if
+  deadline = 0
+  if budget > 0 then deadline = clock.ticks() + budget end if
   if resolve(lookup, str(port), hints, output) != 0 then return fail("DNS resolution failed") end if
   first = get64(output, 0); current = first
   result = try(fail("no reachable IPv4 address"))
@@ -179,6 +183,10 @@ function connectTcp(host, port)
 #endif
     if buffers.readU32LE(entry, 4) == 2 and addressPointer != 0 then
       address = bytes(16, 0); copyNative(address, addressPointer, 16)
+      if deadline > 0 then
+        milliseconds = deadline - clock.ticks()
+        if milliseconds <= 0 then break end if
+      end if
       result = try(connectAddress(address, milliseconds))
       if typeof(result) != "error" then break end if
       attempts = attempts + 1
@@ -189,8 +197,8 @@ function connectTcp(host, port)
   return result
 end function
 
-function open(url, caFile)
-  socket = try(connectTcp(url.host, url.port))
+function open(url, caFile, budget = 0)
+  socket = try(connectTcp(url.host, url.port, budget))
   if typeof(socket) == "error" then return socket end if
   secure = void
   if url.scheme == "https" then
@@ -211,12 +219,32 @@ function close(stream)
   net.close(stream.socket); stream.socket = -1
 end function
 
+function budgetTimeout(socket, milliseconds, reading)
+  if typeof(milliseconds) != "int" or milliseconds < 1 or milliseconds > 5000 then return fail("invalid socket time budget") end if
+#if TARGET_OS == "windows"
+  if reading then return net.setReceiveTimeout(socket, milliseconds) end if
+  return net.setSendTimeout(socket, milliseconds)
+#else
+  // The pinned stdlib's Linux timeout writer divides milliseconds with '/'.
+  // For a subsecond budget that produces a fraction, not an integer timeval.
+  // Encode the native seconds/microseconds fields explicitly without rounding
+  // up the deadline or changing the compiler/stdlib for installed users.
+  value = bytes(16, 0)
+  put64(value, 0, milliseconds div 1000)
+  put64(value, 8, (milliseconds % 1000) * 1000)
+  option = 21
+  if reading then option = 20 end if
+  if net.setsockopt(socket, 1, option, value, len(value)) != 0 then return fail("cannot configure socket time budget") end if
+  return true
+#endif
+end function
+
 function send(stream, data)
   if stream.deadline > 0 then
     remaining = stream.deadline - clock.ticks()
     if remaining <= 0 then return fail("HTTP request deadline exceeded") end if
     if remaining > 5000 then remaining = 5000 end if
-    net.setSendTimeout(stream.socket, remaining)
+    budgetTimeout(stream.socket, remaining, false)
   end if
   if typeof(stream.secure) != "void" then return tls.sendAll(stream.secure, data) end if
   return net.tcpSendAll(stream.socket, data)
@@ -227,7 +255,7 @@ function rawRead(stream, count)
     remaining = stream.deadline - clock.ticks()
     if remaining <= 0 then return fail("HTTP request deadline exceeded") end if
     if remaining > 5000 then remaining = 5000 end if
-    net.setReceiveTimeout(stream.socket, remaining)
+    budgetTimeout(stream.socket, remaining, true)
   end if
   if typeof(stream.secure) != "void" then return tls.receive(stream.secure, count) end if
   return net.tcpRecv(stream.socket, count)
@@ -379,18 +407,23 @@ function body(stream, response)
   end while
 end function
 
-function request(url, method, path, data, authorization, caFile)
+function request(url, method, path, data, authorization, caFile, budget = 0)
   if method != "GET" and method != "POST" and method != "PATCH" and method != "DELETE" then return fail("unsupported HTTP method") end if
   if not safeHeader(path) or not strings.startsWith(path, "/") or strings.startsWith(path, "//") then return fail("invalid request path") end if
   if not safeHeader(authorization) then return fail("invalid authorization header") end if
   if typeof(data) == "void" then data = "" end if
   if typeof(data) != "string" or len(data) > MAX_BODY then return fail("invalid HTTP request body") end if
-  stream = try(open(url, caFile))
+  if typeof(budget) != "int" or budget < 0 or budget > 10000 then return fail("invalid HTTP time budget") end if
+  deadline = clock.ticks() + budget
+  stream = try(open(url, caFile, budget))
   if typeof(stream) == "error" then return stream end if
   // The synchronous relay must return to WebSocket Ping/Pong processing promptly.
   // An absolute I/O deadline prevents a peer from extending it with small reads.
   stream.deadline = clock.ticks() + 10000
-  wire = method + " " + path + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: MiniCodeBridge/0.1.3\r\n"
+  // Monitoring shares one small absolute connect+I/O budget. Ordinary relay
+  // callers omit it and retain their existing connection and I/O deadlines.
+  if budget > 0 then stream.deadline = deadline end if
+  wire = method + " " + path + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: MiniCodeBridge/0.1.4\r\n"
   if len(authorization) > 0 then wire = wire + "Authorization: " + authorization + "\r\n" end if
   wire = wire + "Content-Type: application/json\r\nContent-Length: " + len(bytes(data)) + "\r\n\r\n" + data
   dataBytes = bytes(wire); at = 0
