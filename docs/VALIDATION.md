@@ -4,10 +4,42 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Free password choice — 2026-12-07
+
+Server/package version `0.1.0.dev3` removes the password length and reuse rules
+introduced in the original password-change implementation. Every entry point
+accepts a freely chosen, nonempty valid Unicode password: account creation,
+password changes, sign-in and the `create-admin` command. General HTTP request
+limits remain in place. No database or connector migration is required.
+
+| Area | Result |
+| --- | --- |
+| Full Python regression suite | **82 passed**, zero skipped; includes the existing real native Linux connector integration |
+| JavaScript OpenCode adapters and request queue | **7 passed** |
+| Password form and live Flask HTTP flow | **27 assertions passed** using jsdom and the actual application module, templates, cookies and API |
+| Source/module checks | JavaScript module syntax and `git diff --check` passed |
+
+New regressions cover one-character and whitespace passwords, Unicode, reuse
+of the current password, creating accounts and administrators, and subsequent
+sign-in and password changes. A password of 2048 emoji is accepted in full;
+its truncated prefix cannot authenticate. Empty, malformed and mismatched
+inputs remain rejected. Existing session-revocation, CSRF, isolation and
+transactional race/rollback checks continue to pass.
+
+The form/HTTP checks also exercised short, reused and long passwords through
+the real API, sign-in afterward, rate-limit errors, duplicate-submit blocking,
+field clearing and a concurrent stale-session response. This remains a DOM
+check with a dialog shim, not a visual browser test. The native regression
+reused the existing Linux connector. The same upstream AnyIO deprecation
+warning remained; no Docker engine was available for running the new image.
+
 ## Password-change update — 2026-12-07
 
 Server/package version `0.1.0.dev2` adds self-service password changes without a
 database migration or connector protocol change.
+
+Its original password-choice restrictions were superseded by `0.1.0.dev3`
+above; the following is the historical verification record for `0.1.0.dev2`.
 
 | Area | Result |
 | --- | --- |

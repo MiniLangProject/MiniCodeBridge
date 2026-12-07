@@ -13,6 +13,13 @@ from test_server import PASSWORD, app, attach, pair, sign_in
 
 
 NEW_PASSWORD = "  Grüße-new-password-🌍  "
+PASSWORD_CHOICES = [
+    pytest.param("x", id="one-character"),
+    pytest.param(" ", id="one-space"),
+    pytest.param("🌍", id="one-unicode-character"),
+    pytest.param("🌍" * 2048, id="long-unicode"),
+    pytest.param(PASSWORD, id="existing-password"),
+]
 
 
 def password_body(**changes):
@@ -93,15 +100,15 @@ def test_password_change_requires_login_and_matching_csrf(app):
 @pytest.mark.parametrize("changes", [
     {"current_password": "incorrect-password"},
     {"current_password": ""},
-    {"current_password": "x" * 1025},
     {"current_password": None},
-    {"new_password": "x" * 11, "confirm_password": "x" * 11},
-    {"new_password": "x" * 1025, "confirm_password": "x" * 1025},
+    {"current_password": "invalid-unicode-\ud800"},
+    {"new_password": "", "confirm_password": ""},
     {"new_password": 123456789012},
+    {"new_password": None},
+    {"confirm_password": ""},
     {"confirm_password": "different-confirmation"},
     {"confirm_password": [NEW_PASSWORD]},
-    {"confirm_password": "x" * 1025},
-    {"new_password": PASSWORD, "confirm_password": PASSWORD},
+    {"confirm_password": "invalid-unicode-\ud800"},
     {"new_password": "invalid-unicode-\ud800", "confirm_password": "invalid-unicode-\ud800"},
     {"user_id": "bob"},
 ])
@@ -124,8 +131,8 @@ def test_password_change_requires_all_three_named_fields(app, body):
     assert client.get("/api/me").status_code == 200
 
 
-@pytest.mark.parametrize("new_password", [" " + "🌍" * 10 + " ", "🌍" * 1024])
-def test_password_length_boundaries_count_unicode_characters(app, new_password):
+@pytest.mark.parametrize("new_password", PASSWORD_CHOICES)
+def test_password_change_accepts_unrestricted_choices_and_reuse(app, new_password):
     client, headers, _ = sign_in(app)
     response = client.post("/api/me/password", headers=headers, json=password_body(
         new_password=new_password, confirm_password=new_password,
@@ -133,6 +140,74 @@ def test_password_length_boundaries_count_unicode_characters(app, new_password):
     assert response.status_code == 200
     fresh, response = password_login(app, "alice", new_password)
     assert response.status_code == 302 and fresh.get("/api/me").status_code == 200
+    fresh_headers = {"X-CSRF-Token": fresh.get("/api/me").json["csrf_token"]}
+    response = fresh.post("/api/me/password", headers=fresh_headers, json=password_body(
+        current_password=new_password, new_password=new_password, confirm_password=new_password,
+    ))
+    assert response.status_code == 200
+    assert fresh.get("/api/me").status_code == 401
+    assert password_login(app, "alice", new_password)[1].status_code == 302
+    if len(new_password) > 1024:
+        assert password_login(app, "alice", new_password[:1024])[1].status_code == 401
+
+
+@pytest.mark.parametrize("password", PASSWORD_CHOICES)
+def test_created_password_can_log_in_and_be_changed_without_truncation(app, password):
+    admin, admin_headers, _ = sign_in(app, "admin")
+    response = admin.post("/api/admin/users", headers=admin_headers, json={
+        "username": "chosen-password", "password": password,
+    })
+    assert response.status_code == 201
+    client, response = password_login(app, "chosen-password", password)
+    assert response.status_code == 302
+    me = client.get("/api/me").json
+    response = client.post("/api/me/password", headers={"X-CSRF-Token": me["csrf_token"]}, json=password_body(
+        current_password=password,
+    ))
+    assert response.status_code == 200
+    assert password_login(app, "chosen-password", NEW_PASSWORD)[1].status_code == 302
+    assert password_login(app, "chosen-password", password)[1].status_code == 401
+
+
+@pytest.mark.parametrize("password_fields", [
+    {}, {"password": ""}, {"password": None}, {"password": 123},
+    {"password": []}, {"password": "invalid-unicode-\ud800"},
+])
+def test_user_creation_requires_a_nonempty_valid_string(app, password_fields):
+    admin, headers, _ = sign_in(app, "admin")
+    response = admin.post("/api/admin/users", headers=headers, json={
+        "username": "invalid-password", **password_fields,
+    })
+    assert response.status_code == 400
+    with app.app_context():
+        assert db.get_db().execute("SELECT 1 FROM users WHERE username='invalid-password'").fetchone() is None
+
+
+@pytest.mark.parametrize("password_fields", [{}, {"password": ""}])
+def test_login_requires_an_entered_password(app, password_fields):
+    client = app.test_client()
+    client.get("/login")
+    with client.session_transaction() as state:
+        csrf = state["login_csrf"]
+    response = client.post("/login", data={"username": "alice", "csrf_token": csrf, **password_fields})
+    assert response.status_code == 401
+    assert client.get("/api/me").status_code == 401
+
+
+@pytest.mark.parametrize("password", [pytest.param("x", id="one-character"), pytest.param("🌍" * 2048, id="long-unicode")])
+def test_create_admin_accepts_free_password_choice(app, monkeypatch, password):
+    prompts = []
+
+    def answer_password(prompt):
+        prompts.append(prompt)
+        return password
+
+    monkeypatch.setattr(minicodebridge.getpass, "getpass", answer_password)
+    result = app.test_cli_runner().invoke(args=["create-admin", "--username", "chosen-admin"])
+    assert result.exit_code == 0, result.output
+    assert prompts == ["Password: ", "Repeat password: "]
+    client, response = password_login(app, "chosen-admin", password)
+    assert response.status_code == 302 and client.get("/api/me").json["is_admin"] is True
 
 
 def test_password_attempt_limit_is_shared_across_user_sessions(app):

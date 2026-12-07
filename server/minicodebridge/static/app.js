@@ -854,22 +854,16 @@ async function changePassword(event) {
   const current = $("current-account-password").value;
   const password = $("new-account-password").value;
   const confirmation = $("confirm-account-password").value;
-  // Match Python's Unicode character count. HTML maxlength counts UTF-16
-  // units, so the inputs allow space for 1024 supplementary characters.
-  if (!current || [...current].length > 1024) {
-    passwordNotice("Enter your current password (up to 1024 characters).", true, "current-account-password");
+  if (!current) {
+    passwordNotice("Enter your current password.", true, "current-account-password");
     return;
   }
-  if ([...password].length < 12 || [...password].length > 1024) {
-    passwordNotice("Your new password must contain 12–1024 characters.", true, "new-account-password");
+  if (!password) {
+    passwordNotice("Enter a new password.", true, "new-account-password");
     return;
   }
   if (password !== confirmation) {
     passwordNotice("The new passwords do not match. Enter the same password twice.", true, "confirm-account-password");
-    return;
-  }
-  if (password === current) {
-    passwordNotice("Choose a password different from your current password.", true, "new-account-password");
     return;
   }
   state.passwordBusy = true;

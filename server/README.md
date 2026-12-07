@@ -26,7 +26,8 @@ The development server listens on `127.0.0.1:5000`. `create-admin` asks for the
 password twice without echoing it. It does not accept a password as a command
 line argument. There is no default account and no public sign-up endpoint.
 Usernames have 3–64 ASCII letters, digits, dots, underscores or hyphens;
-passwords have 12–1024 characters.
+passwords are freely chosen nonempty strings. There are no password-specific
+length, complexity, or reuse rules; whitespace and Unicode are preserved.
 
 `MCB_ALLOW_HTTP=1` is an explicit development setting. Unencrypted requests are
 then accepted only from loopback addresses. The native connector has its own
@@ -86,7 +87,8 @@ all of that user's browser sessions. A signed cookie copied before logout
 cannot revive the deleted session.
 
 Every signed-in user can open **Account → Change password**, enter the current
-password and confirm a different new password of 12–1024 characters. A
+password and confirm their chosen password. Short passwords and reuse of the
+current password are allowed; an empty password is rejected. A
 successful change replaces the password hash and invalidates all of that user's
 browser sessions and unused pairing codes in one transaction. The browser
 returns to sign-in. Existing paired computers and other users are unaffected.
@@ -125,8 +127,11 @@ credentials to connect again. A device revoked separately remains revoked.
 `POST /api/me/password` requires the existing authenticated session and
 `X-CSRF-Token`. Send a JSON object with exactly `current_password`,
 `new_password`, and `confirm_password`, all strings. The current password must
-be correct; the new password must differ, contain 12–1024 Unicode characters,
-and match its confirmation. Whitespace is preserved.
+be correct; the chosen password must be nonempty and match its confirmation.
+Short passwords, the current password, and passwords longer than 1024 characters
+are accepted. Whitespace and Unicode are preserved without truncation. These
+same rules apply to account creation and sign-in; the application's general
+HTTP request size limits still apply.
 
 Success returns `200 {"changed": true, "reauthenticate": true}` and clears the
 current login session. All browser sessions belonging to that user, including
@@ -140,7 +145,7 @@ per-user limit permits five attempts in ten minutes, with `429` beyond that
 limit. Hashing occurs outside a short write transaction. The transaction
 rechecks the session and password before committing. Login and pairing-code
 issuance likewise recheck their state so that an already running request cannot
-issue a new session from the old password or a pairing code from a revoked
+issue a new session from a stale credential check or a pairing code from a revoked
 session after the password change completes.
 
 ### OpenCode requests

@@ -114,8 +114,8 @@ mcb_compose up -d
 mcb_compose ps
 ```
 
-The admin command asks for a password twice without echoing it. Use at least
-12 characters. Run it once per new username; for an existing installation,
+The admin command asks for a freely chosen, nonempty password twice without
+echoing it. Run it once per new username; for an existing installation,
 keep its accounts and skip this initialization step.
 
 The Compose project is named `minicodebridge`. The named volume `bridge-data`
@@ -156,7 +156,7 @@ connector connections briefly disconnect when the application is replaced and
 reconnect with their existing credentials. Verify `/healthz` and `/login`
 afterward; the health response includes the running server version.
 
-The password-change update in `0.1.0.dev2` requires no database migration or
+The password updates through `0.1.0.dev3` require no database migration or
 connector update. Do not rerun the fresh-install helper, regenerate the secret,
 create the admin again, or remove the database volume as part of this update.
 

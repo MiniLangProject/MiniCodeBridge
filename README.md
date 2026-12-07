@@ -12,7 +12,7 @@ by the OpenCode team.
 
 ## Development status
 
-The current development version is `0.1.0.dev2`. It includes account management,
+The current development version is `0.1.0.dev3`. It includes account management,
 self-service password changes, device pairing and revocation, an authenticated
 WebSocket relay, and browsing and continuing existing local OpenCode sessions.
 See [validation](docs/VALIDATION.md) for what has actually been executed and
@@ -48,8 +48,10 @@ request outcome must be reconciled with the local session before resending it.
 ## Change your password
 
 After signing in, select **Account** in the top navigation to open **Change
-password**. Enter your current password and the new password twice. The new
-password must be different and contain 12–1024 characters.
+password**. Enter your current password and the password you want twice. You
+choose your password freely: short passwords and reusing the current password
+are allowed. A password must be entered, and the two entries must match exactly.
+The same free choice applies when an administrator creates an account.
 
 A successful change signs you out of every browser. Sign in again with your
 new password. Unused pairing codes are invalidated; already paired computers

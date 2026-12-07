@@ -31,7 +31,7 @@ from . import db
 from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, validate_request
 
 
-__version__ = "0.1.0.dev2"
+__version__ = "0.1.0.dev3"
 
 
 class RateLimiter:
@@ -211,9 +211,12 @@ def create_app(config: dict | None = None) -> Flask:
                 username = request.form.get("username", "")
                 password = request.form.get("password", "")
                 user = None
-                if len(username) <= 64 and len(password) <= 1024:
+                if len(username) <= 64:
                     user = db.get_db().execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-                matches = check_password_hash(user["password_hash"] if user else dummy_password, password[:1024])
+                try:
+                    matches = bool(password) and check_password_hash(user["password_hash"] if user else dummy_password, password)
+                except UnicodeEncodeError:
+                    matches = False
                 if user and user["active"] and matches:
                     sid = secrets.token_urlsafe(32)
                     csrf = secrets.token_urlsafe(32)
@@ -279,14 +282,12 @@ def create_app(config: dict | None = None) -> Flask:
         confirmation = value["confirm_password"]
         if not all(isinstance(item, str) for item in (current_password, new_password, confirmation)):
             return error("Passwords must be strings.")
-        if not 1 <= len(current_password) <= 1024:
-            return error("Enter your current password (at most 1024 characters).")
-        if not 12 <= len(new_password) <= 1024:
-            return error("The new password must contain 12–1024 characters.")
-        if len(confirmation) > 1024:
-            return error("Password confirmation must contain at most 1024 characters.")
+        if not current_password:
+            return error("Enter your current password.")
+        if not new_password:
+            return error("Enter a new password.")
         try:
-            current_bytes = current_password.encode("utf-8")
+            current_password.encode("utf-8")
             new_bytes = new_password.encode("utf-8")
             confirmation_bytes = confirmation.encode("utf-8")
         except UnicodeEncodeError:
@@ -296,8 +297,6 @@ def create_app(config: dict | None = None) -> Flask:
         observed_hash = g.user["password_hash"]
         if not check_password_hash(observed_hash, current_password):
             return error("Your current password is incorrect.")
-        if hmac.compare_digest(current_bytes, new_bytes):
-            return error("Choose a new password different from your current password.")
         password_hash = generate_password_hash(new_password)
         connection = db.get_db()
         with connection:
@@ -566,9 +565,13 @@ def create_app(config: dict | None = None) -> Flask:
     @click.option("--username", prompt=True, help="Administrator username (3–64 ASCII characters).")
     def create_admin(username):
         """Create an administrator without putting a password in shell history."""
-        password = getpass.getpass("Password (at least 12 characters): ")
+        password = getpass.getpass("Password: ")
         confirmation = getpass.getpass("Repeat password: ")
-        if not hmac.compare_digest(password.encode("utf-8"), confirmation.encode("utf-8")):
+        try:
+            matches = hmac.compare_digest(password.encode("utf-8"), confirmation.encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise click.ClickException("Passwords must contain valid Unicode characters.") from exc
+        if not matches:
             raise click.ClickException("Passwords do not match.")
         try:
             user = db.create_user(username, password, True)

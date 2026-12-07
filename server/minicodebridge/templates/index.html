@@ -70,7 +70,7 @@
     </section>
     <section id="view-admin" class="management-view" aria-labelledby="users-title" hidden>
       <header class="page-heading"><div><p class="eyebrow">ADMINISTRATION</p><h1 id="users-title">Users</h1><p class="muted">Manage who can sign in to this MiniCodeBridge server.</p></div></header>
-      <div class="admin-layout"><section class="panel"><h2>Accounts</h2><div id="users-list" class="users-list"><p class="muted">Loading accounts…</p></div></section><section class="panel"><h2>Create account</h2><form id="create-user-form" class="stack-form"><label for="new-username">Username</label><input id="new-username" autocomplete="off" minlength="3" maxlength="64" required><p class="field-hint">3–64 letters, digits, dots, underscores or hyphens.</p><label for="new-password">Initial password</label><input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required><p class="field-hint">Use at least 12 characters.</p><label for="new-role">Role</label><select id="new-role"><option value="user">User</option><option value="admin">Administrator</option></select><button class="button primary wide" type="submit">Create account</button></form></section></div>
+      <div class="admin-layout"><section class="panel"><h2>Accounts</h2><div id="users-list" class="users-list"><p class="muted">Loading accounts…</p></div></section><section class="panel"><h2>Create account</h2><form id="create-user-form" class="stack-form"><label for="new-username">Username</label><input id="new-username" autocomplete="off" minlength="3" maxlength="64" required><p class="field-hint">3–64 letters, digits, dots, underscores or hyphens.</p><label for="new-password">Initial password</label><input id="new-password" type="password" autocomplete="new-password" required><label for="new-role">Role</label><select id="new-role"><option value="user">User</option><option value="admin">Administrator</option></select><button class="button primary wide" type="submit">Create account</button></form></section></div>
     </section>
   </main>
   <dialog id="password-dialog" class="modal password-modal" aria-labelledby="password-title" aria-describedby="password-description">
@@ -80,12 +80,11 @@
       <label for="password-username">Username</label>
       <input id="password-username" name="username" type="text" autocomplete="username" readonly>
       <label for="current-account-password">Current password</label>
-      <input id="current-account-password" name="current_password" type="password" autocomplete="current-password" maxlength="2048" aria-describedby="password-notice" required>
+      <input id="current-account-password" name="current_password" type="password" autocomplete="current-password" aria-describedby="password-notice" required>
       <label for="new-account-password">New password</label>
-      <input id="new-account-password" name="new_password" type="password" autocomplete="new-password" maxlength="2048" aria-describedby="password-policy password-notice" required>
-      <p id="password-policy" class="field-hint">Use 12–1024 characters, different from your current password.</p>
+      <input id="new-account-password" name="new_password" type="password" autocomplete="new-password" aria-describedby="password-notice" required>
       <label for="confirm-account-password">Repeat new password</label>
-      <input id="confirm-account-password" name="confirm_password" type="password" autocomplete="new-password" maxlength="2048" aria-describedby="password-notice" required>
+      <input id="confirm-account-password" name="confirm_password" type="password" autocomplete="new-password" aria-describedby="password-notice" required>
       <div id="password-notice" class="notice" role="status" aria-live="polite" tabindex="-1" hidden></div>
       <div class="password-actions"><button type="button" class="button ghost" id="password-cancel">Cancel</button><button type="submit" class="button primary" id="password-submit">Change password</button></div>
     </form>

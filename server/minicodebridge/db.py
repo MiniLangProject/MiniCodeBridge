@@ -111,8 +111,12 @@ def audit(action: str, actor_id: str | None = None, subject_id: str | None = Non
 def create_user(username: str, password: str, is_admin: bool = False) -> dict:
     if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9._-]{3,64}", username):
         raise ValueError("Username must contain 3–64 letters, digits, dots, underscores or hyphens.")
-    if not isinstance(password, str) or not 12 <= len(password) <= 1024:
-        raise ValueError("Password must contain 12–1024 characters.")
+    if not isinstance(password, str) or not password:
+        raise ValueError("A nonempty password is required.")
+    try:
+        password.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("Passwords must contain valid Unicode characters.") from exc
     if not isinstance(is_admin, bool):
         raise ValueError("is_admin must be a boolean.")
     user_id = uuid.uuid4().hex
