@@ -21,6 +21,7 @@ let workspaceLayout;
 let pairingFocusTarget;
 const state = {
   me: null, csrf: "", view: "workspace", devices: [], device: null, projects: [], project: null,
+  revokedDeviceIDs: new Set(),
   sessions: [], session: null, version: 0, sessionCursor: null, messageCursor: null,
   sessionPages: 1, messagePages: 1, sessionRevision: 0, projectsBusy: null,
   messages: new Map(), drafts: new Map(), scope: 0, readAbort: new AbortController(),
@@ -374,7 +375,7 @@ function updateManagementActivity() {
   const enabled = Boolean(state.me) && !state.passwordBusy;
   statisticsView?.setActive(enabled && state.me.is_admin && state.view === "statistics");
   automationsView?.setActive(enabled && state.view === "automations");
-  monitoringView?.setActive(enabled && ["devices", "statistics"].includes(state.view) ? state.view : null);
+  monitoringView?.setActive(enabled && state.view === "statistics" ? "statistics" : null);
 }
 
 function showView(view) {
@@ -411,61 +412,65 @@ function updateDeviceStatus() {
   else if (!current.online || current.revoked) bindText($("sync-status"), label);
 }
 
+function availableDevices(values = state.devices) {
+  return values.filter(device => device && typeof device.id === "string" && !device.revoked && !state.revokedDeviceIDs.has(device.id));
+}
+
 function renderDevices() {
-  automationsView?.setDevices(state.devices, state.device?.id);
-  monitoringView?.setDevices(state.devices, state.device?.id);
-  $("device-count").textContent = state.devices.filter((d) => !d.revoked).length.toLocaleString(getLocale());
+  const devices = availableDevices();
+  automationsView?.setDevices(devices, state.device?.id);
+  monitoringView?.setDevices(devices, state.device?.id);
+  $("device-count").textContent = devices.length.toLocaleString(getLocale());
   const select = $("device-select");
   select.replaceChildren(uiOption("Select a computer", ""));
-  for (const device of state.devices.filter((d) => !d.revoked)) {
+  for (const device of devices) {
     select.add(device.online ? new Option(device.name, device.id) : uiOption("{name} · Offline", device.id, { name: device.name }));
   }
-  select.value = state.device && !state.device.revoked ? state.device.id : "";
+  select.value = devices.some(device => device.id === state.device?.id) ? state.device.id : "";
   updateDeviceStatus();
   const grid = $("devices-grid");
   grid.replaceChildren();
-  if (!state.devices.length) {
+  if (!devices.length) {
     const card = node("div", "device-empty");
     card.append(uiNode("h2", "", "Your first computer belongs here."), uiNode("p", "", "Add a computer and pair its MiniLang connector to this account."));
     grid.append(card);
     return;
   }
-  for (const device of state.devices) {
+  for (const device of devices) {
     const card = node("article", "device-card");
+    card.dataset.deviceId = device.id;
     const heading = node("div", "device-card-header");
     const name = node("div");
     name.append(node("h2", "", device.name), device.platform ? node("p", "device-platform", device.platform) : uiNode("p", "device-platform", "Platform not reported"));
-    const label = device.revoked ? "Revoked" : device.online ? "Online" : "Offline";
-    const badge = uiNode("span", "status-pill " + (device.revoked ? "revoked" : device.online ? "online" : ""), label);
+    const label = device.online ? "Online" : "Offline";
+    const badge = uiNode("span", "status-pill " + (device.online ? "online" : ""), label);
     heading.append(name, badge);
     const details = node("dl", "device-details");
     details.append(uiNode("dt", "", "Last connected"), dateNode(device.last_seen, true));
     const actions = node("div", "device-card-actions");
     const open = uiNode("button", "button secondary", "Open workspace");
-    open.disabled = !device.online || device.revoked;
+    open.type = "button";
+    open.disabled = !device.online;
     open.addEventListener("click", () => { showView("workspace"); selectDevice(device.id).catch((e) => handleError(e, "workspace-notice")); });
     actions.append(open);
-    if (!device.revoked) {
-      const inspect = uiNode("button", "button secondary", "Computer details");
-      inspect.addEventListener("click", () => {
-        showView("devices");
-        monitoringView?.selectDevice(device.id);
-      });
-      actions.append(inspect);
-    }
-    if (!device.revoked) {
-      const revoke = uiNode("button", "button ghost", "Revoke");
-      revoke.addEventListener("click", async () => {
-        const approved = await confirmAction("Revoke computer access?", message("The connector on {name} will be disconnected. It will need a new pairing code to connect again.", { name: device.name }), "Revoke access");
-        if (!approved) return;
-        revoke.disabled = true;
-        try {
-          await api("/api/devices/" + encodeURIComponent(device.id) + "/revoke", { method: "POST", data: {} });
-          await refreshDevices();
-        } catch (error) { revoke.disabled = false; handleError(error); }
-      });
-      actions.append(revoke);
-    }
+    const revoke = uiNode("button", "button ghost", "Remove");
+    revoke.type = "button";
+    revoke.addEventListener("click", async () => {
+      const approved = await confirmAction("Remove computer?", message("{name} will be removed from this account and its connector disconnected. A new pairing code will be required to connect it again.", { name: device.name }), "Remove");
+      if (!approved) return;
+      revoke.disabled = true;
+      try {
+        await api("/api/devices/" + encodeURIComponent(device.id) + "/revoke", { method: "POST", data: {} });
+        // A list request started before revocation may still be in flight.
+        // Do not let its old row restore a card or any computer selector.
+        state.revokedDeviceIDs.add(device.id);
+        state.devices = availableDevices();
+        if (state.device?.id === device.id) await selectDevice("");
+        else renderDevices();
+        await refreshDevices();
+      } catch (error) { revoke.disabled = false; handleError(error); }
+    });
+    actions.append(revoke);
     card.append(heading, details, renderMonitoringSummary(device, { document }), actions);
     grid.append(card);
   }
@@ -478,8 +483,17 @@ async function refreshDevices() {
     const payload = await api("/api/devices");
     if (state.passwordBusy) return;
     const old = state.device;
-    state.devices = Array.isArray(payload.devices) ? payload.devices : [];
-    if (old) state.device = state.devices.find((device) => device.id === old.id) || null;
+    const devices = Array.isArray(payload.devices) ? payload.devices : [];
+    for (const device of devices) if (device?.revoked && typeof device.id === "string") state.revokedDeviceIDs.add(device.id);
+    state.devices = availableDevices(devices);
+    const selected = old ? state.devices.find(device => device.id === old.id) : null;
+    if (old && !selected) {
+      // Clear a removed device through the ordinary selection boundary, which
+      // saves its draft before clearing identity and cancels outstanding reads.
+      await selectDevice("");
+      return;
+    }
+    if (old) state.device = selected;
     renderDevices();
     if (old && (!state.device || state.device.revoked || !state.device.online) && old.online) {
       resetSessionActivity();
@@ -553,7 +567,7 @@ async function selectDevice(id) {
   const scope = nextScope();
   state.source?.close();
   state.source = null;
-  state.device = state.devices.find((device) => device.id === id && !device.revoked) || null;
+  state.device = availableDevices().find(device => device.id === id) || null;
   state.project = null;
   state.projects = [];
   state.sessions = [];
@@ -1597,7 +1611,7 @@ function bindEvents() {
   document.addEventListener("mcb:languagechange", () => {
     // Translate presentation in place: do not reset selection, drafts, controls
     // or in-flight operations, and do not request new OpenCode mutations.
-    $("device-count").textContent = state.devices.filter(device => !device.revoked).length.toLocaleString(getLocale());
+    $("device-count").textContent = availableDevices().length.toLocaleString(getLocale());
     $("session-count").textContent = state.sessions.filter(isMainSession).length.toLocaleString(getLocale()) + (state.sessionCursor ? "+" : "");
     for (const element of document.querySelectorAll("[data-date-value]")) {
       element.textContent = dateLabel(JSON.parse(element.dataset.dateValue), element.dataset.dateDetailed === "true");

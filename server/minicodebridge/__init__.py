@@ -34,7 +34,7 @@ from .proxy import TrustedProxyFix
 from .statistics import CountingInput, CountingIterable, MeteredSocket, StatisticsStore, validate_export_report
 
 
-__version__ = "0.1.0.dev11"
+__version__ = "0.1.0.dev12"
 
 
 class RateLimiter:
@@ -431,8 +431,11 @@ def create_app(config: dict | None = None) -> Flask:
     @app.get("/api/devices")
     @require_user
     def devices():
+        # Revocation removes a computer from the ordinary directory. Retain
+        # its database identity for token rejection, audit and stored history.
         rows = db.get_db().execute(
-            "SELECT * FROM devices WHERE user_id=? ORDER BY created_at DESC, id", (g.user["id"],)
+            """SELECT * FROM devices WHERE user_id=? AND revoked_at IS NULL
+               ORDER BY created_at DESC, id""", (g.user["id"],)
         ).fetchall()
         return jsonify(devices=[{
             "id": row["id"], "name": row["name"], "platform": row["platform"],

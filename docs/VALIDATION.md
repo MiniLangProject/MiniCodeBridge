@@ -4,6 +4,45 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Compact computer views and directory cleanup — 2026-12-07
+
+Server/package **0.1.0.dev12** presents current resource summaries inside the
+computer cards and keeps computer history in **Statistics**, removing the
+separate current-details panel and selector. Revoked computers are omitted
+from the ordinary owner directory, cards, counts and management selectors.
+Offline computers with valid pairing remain available. Database identities,
+revocation enforcement, audit records and retained monitoring history remain
+intact; no database purge or migration is required.
+
+| Area | Executed result |
+| --- | --- |
+| Focused backend and native integration suite | **244 passed** in 40.59 seconds: server, monitoring, bridge security, statistics and actual Linux connector TLS integration |
+| Complete JavaScript/DOM suite | **231 passed**, including compact card/history behavior and revoked-device removal |
+| Native re-pairing regressions | **2 passed** against the `0.1.0.dev12` server: replacement of a revoked identity and fresh pairing after renaming its configuration, using the original display name |
+| Production wheel | All **51** package files matched worktree bytes: **10** Python files, **4** templates and **37** static resources. Every static resource was served byte-identically from the extracted wheel |
+| Isolated package smoke | Imported only the extracted package; `/healthz` reported `0.1.0.dev12`; login, authenticated English/German application rendering, an empty owner directory and denial of administrator statistics to an ordinary user passed |
+| Source consistency | `git diff --check` passed |
+
+Backend regressions cover already-revoked entries after a server restart,
+same-name re-pairing with a new ID/token, rejected old credentials, owner
+isolation, unchanged audit/history records, and cancellation of pending RPCs
+when a live computer is revoked. Native re-pairing preserves existing local
+session/message data and exercises an empty optional password with environment
+authentication. Those native checks run on Linux, not Windows.
+
+The production controller and monitoring views execute under JSDOM with
+controlled transport. Cases cover removal from every management selector,
+preserved workspace drafts, stale list/detail responses that cannot restore a
+removed computer, independently selected history, unknown/stale measurements
+and localization. Computer cards do not issue separate detail requests.
+
+**Execution limits:** no full browser or visual-layout acceptance was completed.
+The cloud browser could not reach the local preview, and a usable local
+Chromium binary was unavailable. JSDOM and Flask template rendering do not
+establish visual correctness. The packaged smoke used temporary local files
+and accounts; no user's production deployment or OpenCode installation was
+accessed. Python emitted the existing AnyIO/pytest deprecation warning.
+
 ## Windows empty-field and revoked-pairing repair — 2026-12-07
 
 This repair was reproduced on `df05dfb4b876259d2b496ab1d25f61eedbaf5a84`

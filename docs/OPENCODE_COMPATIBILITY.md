@@ -6,7 +6,7 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev11` with native connector `0.1.4`.
+This document describes server `0.1.0.dev12` with native connector `0.1.4`.
 Upgrade both components for the complete mutation-schema and resource-limit
 security changes. Existing pairing and database records are retained; the wire
 protocol remains version 1. Login-throttle and mutation-audit tables are added
@@ -115,10 +115,11 @@ for every installed OpenCode release.
 
 ## Computer monitoring
 
-**Computers** reports the connector host's CPU usage and available RAM, plus
-active OpenCode execution sessions grouped by source project and state. Both
-main and child agents count here; configured agent profiles and idle chats do
-not. Volumes are queried only for working directories belonging to active
+**Computers** reports the connector host's CPU usage, available RAM and active
+OpenCode execution count as compact figures on each computer card. Project/state
+and volume series remain in the owned-computer **Statistics** history, below
+server statistics when the latter are available. Both main and child agents
+count here; configured agent profiles and idle chats do not. Volumes are queried only for working directories belonging to active
 sessions. Multiple agents on the same volume do not duplicate its free-space
 measurement. These host figures are not per-agent process accounting.
 

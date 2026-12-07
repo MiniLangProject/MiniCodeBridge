@@ -215,12 +215,52 @@ def test_revocation_disconnects_an_existing_agent_and_wakes_pending_rpc(app):
         with pytest.raises(BridgeError, match="revoked"):
             future.result(timeout=1)
     assert socket.closed
-    assert client.get("/api/devices").json["devices"][0]["revoked"] is True
+    assert client.get("/api/devices").json == {"devices": []}
     assert client.get(f"/api/devices/{device_id}/events").status_code == 410
     with app.app_context():
         assert db.agent_device(paired["device_token"]) is None
         with pytest.raises(BridgeError):
             app.extensions["bridge"].attach(AgentConnection(device_id, FakeSocket()), lambda: db.device_authorized(device_id))
+
+
+def test_device_directory_excludes_prior_revocations_without_reviving_same_name_pairing(app):
+    owner, headers, _ = sign_in(app)
+    old = pair(app, owner, headers, "NILSPC1")
+    offline = pair(app, owner, headers, "Offline computer")
+    assert owner.post(f"/api/devices/{old['device_id']}/revoke", headers=headers).status_code == 200
+    with app.app_context():
+        tombstone = dict(db.get_db().execute("SELECT * FROM devices WHERE id=?", (old["device_id"],)).fetchone())
+        audits = [dict(row) for row in db.get_db().execute("SELECT * FROM audit_events WHERE subject_id=?", (old["device_id"],))]
+
+    # Existing databases already contain revoked entries. A server restart
+    # must hide them without a migration or a second deletion by the owner.
+    restarted = create_app(dict(app.config))
+    owner, headers, _ = sign_in(restarted)
+    visible = owner.get("/api/devices").json["devices"]
+    assert [item["id"] for item in visible] == [offline["device_id"]]
+    assert not visible[0]["online"] and not visible[0]["revoked"]
+    replacement = pair(restarted, owner, headers, "NILSPC1")
+    assert replacement["device_id"] != old["device_id"]
+    assert replacement["device_token"] != old["device_token"]
+    visible = owner.get("/api/devices").json["devices"]
+    assert {item["id"] for item in visible} == {offline["device_id"], replacement["device_id"]}
+    assert [item["name"] for item in visible].count("NILSPC1") == 1
+    for suffix in ("events", "monitoring"):
+        assert owner.get(f"/api/devices/{old['device_id']}/{suffix}").status_code == 410
+    assert owner.post(f"/api/devices/{old['device_id']}/request", headers=headers, json={
+        "method": "GET", "path": "/api/project", "body": None,
+    }).status_code == 410
+    other, other_headers, _ = sign_in(restarted, "bob")
+    other_device = pair(restarted, other, other_headers, "NILSPC1")
+    assert {item["id"] for item in other.get("/api/devices").json["devices"]} == {other_device["device_id"]}
+    assert other.get(f"/api/devices/{old['device_id']}/monitoring").status_code == 404
+    assert other.post(f"/api/devices/{old['device_id']}/revoke", headers=other_headers).status_code == 404
+    assert {item["id"] for item in owner.get("/api/devices").json["devices"]} == {offline["device_id"], replacement["device_id"]}
+    with restarted.app_context():
+        assert db.agent_device(old["device_token"]) is None
+        assert db.agent_device(replacement["device_token"])["id"] == replacement["device_id"]
+        assert dict(db.get_db().execute("SELECT * FROM devices WHERE id=?", (old["device_id"],)).fetchone()) == tombstone
+        assert [dict(row) for row in db.get_db().execute("SELECT * FROM audit_events WHERE subject_id=?", (old["device_id"],))] == audits
 
 
 def test_relay_returns_real_upstream_status_and_body(app):

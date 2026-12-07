@@ -30,7 +30,6 @@ export const monitoringBytes = value => {
 const number = value => count(value) ? value.toLocaleString(getLocale()) : t("Unavailable");
 const percent = value => count(value) && value <= 100 ? value.toLocaleString(getLocale()) + " %" : t("Unavailable");
 const dateTime = value => stamp(value) ? new Date(value * 1000).toLocaleString(getLocale(), { timeZoneName: "short" }) : t("Not reported");
-const basename = value => value?.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
 function node(document, tag, className = "", value = "") { const element = document.createElement(tag); element.className = className; element.textContent = value; return element; }
 function label(document, tag, key, params = {}, className = "") { const element = node(document, tag, className); bindText(element, key, params); return element; }
 
@@ -173,15 +172,15 @@ function chart(container, points, getValue, { title, format, hours, ceiling, par
 export function createMonitoringView({ api, document = globalThis.document }) {
   const $ = id => document.getElementById(id);
   const window = document.defaultView;
-  const deviceSelects = [$("monitoring-device"), $("monitoring-history-device")];
+  const deviceSelects = [$("monitoring-history-device")];
   const period = $("monitoring-hours"), projectSelect = $("monitoring-project"), stateSelect = $("monitoring-agent-state"), volumeSelect = $("monitoring-volume");
   let devices = [], deviceID = "", active = null, report = null, pending = null, generation = 0;
   let abort = new AbortController(), timer = null, expiry = null, destroyed = false, failed = false, notice = null, selectedProject = "", selectedVolume = "";
   const listeners = [];
   const listen = (element, name, handler) => { element.addEventListener(name, handler); listeners.push(() => element.removeEventListener(name, handler)); };
   const device = () => devices.find(value => value.id === deviceID);
-  const visible = () => !destroyed && active !== null && !document.hidden;
-  const wantedHours = () => active === "devices" ? 1 : Number(period.value);
+  const visible = () => !destroyed && active === "statistics" && !document.hidden;
+  const wantedHours = () => Number(period.value);
   const clearTimers = () => { window.clearTimeout(timer); window.clearTimeout(expiry); timer = expiry = null; };
   const current = token => visible() && token.generation === generation && token.deviceID === deviceID && token.hours === wantedHours();
   const invalidate = clear => {
@@ -215,56 +214,6 @@ export function createMonitoringView({ api, document = globalThis.document }) {
     if (report.capture_degraded) return "Monitoring history has recording gaps.";
     if (pending) return "Loading computer monitoring…";
     return null;
-  }
-  function renderCurrent() {
-    const container = $("monitoring-current-data");
-    const opens = new Map([...container.querySelectorAll("details[data-project]")].map(element => [element.dataset.project, element.open]));
-    const focusKey = document.activeElement?.dataset.monitorFocus;
-    const scroll = $("view-devices").scrollTop;
-    const sample = report?.sample;
-    container.classList.toggle("monitor-stale", failed || stale(report, device()));
-    if (!sample) { container.replaceChildren(); return; }
-    const cards = node(document, "div", "monitor-metric-cards");
-    const agentCount = sample.agent_total !== null ? number(sample.agent_total)
-      : sample.agents_available ? t("At least {count}", { count: number(sample.agents.length) }) : t("Unavailable");
-    for (const [key, value, extra] of [["Host CPU", percent(sample.cpu_percent), "CPU usage across this computer"], ["Available RAM", monitoringBytes(sample.memory_available_bytes), message("of {total} total RAM", { total: monitoringBytes(sample.memory_total_bytes) })], ["Active agents", agentCount, sample.agents_complete ? "All reported active agents, including child conversations" : "Agent details are incomplete."]]) {
-      const card = node(document, "div", "monitor-metric-card"); const dl = node(document, "dl"); dl.append(label(document, "dt", key), node(document, "dd", "", value)); card.append(dl, label(document, "p", extra, {}, "muted small")); cards.append(card);
-    }
-    const projects = node(document, "section", "monitor-projects"); projects.append(label(document, "h3", "Active agents by project"));
-    const groups = new Map();
-    for (const agent of sample.agents) { const key = agent.project_id || agent.directory || "unknown"; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(agent); }
-    if (!sample.agents_available) projects.append(label(document, "p", "Agent status is unavailable.", {}, "muted"));
-    else if (!sample.agents.length) projects.append(label(document, "p", sample.agent_total === 0 ? "No active agents were reported." : "No agent details were reported.", {}, "muted"));
-    else projects.append(label(document, "p", "Showing {shown} agent details; exact total: {total}.", { shown: number(sample.agents.length), total: number(sample.agent_total) }, "muted small"));
-    for (const [key, agents] of groups) {
-      const block = node(document, "details", "monitor-project"); block.dataset.project = key;
-      block.open = opens.has(key) ? opens.get(key) : groups.size === 1;
-      const summary = node(document, "summary", "", (basename(agents.find(agent => agent.directory)?.directory) || agents[0].project_id || t("Unknown project")) + " · " + number(agents.length));
-      summary.dataset.monitorFocus = key;
-      summary.tabIndex = 0;
-      block.append(summary);
-      const list = node(document, "ul", "monitor-agent-list");
-      for (const agent of agents) {
-        const item = node(document, "li", "monitor-agent");
-        const heading = node(document, "div", "monitor-agent-heading"); heading.append(node(document, "strong", "", agent.name || agent.id), label(document, "span", STATES[agent.state], {}, "monitor-agent-state"));
-        item.append(heading, node(document, "p", "muted small", agent.directory || t("Directory unavailable")), node(document, "p", "monitor-agent-id muted small", agent.id));
-        if (agent.parent_id) item.append(label(document, "p", "Child of {id}", { id: agent.parent_id }, "muted small"));
-        list.append(item);
-      }
-      block.append(list); projects.append(block);
-    }
-    const disks = node(document, "section", "monitor-volumes"); disks.append(label(document, "h3", "Free space on active-agent volumes"));
-    if (!sample.volumes.length) disks.append(label(document, "p", "No volume samples were reported for active-agent directories.", {}, "muted"));
-    for (const volume of sample.volumes) {
-      const item = node(document, "div", "monitor-volume"); item.append(node(document, "strong", "", volume.path), label(document, "span", "{available} available of {total}", { available: monitoringBytes(volume.available_bytes), total: monitoringBytes(volume.total_bytes) })); disks.append(item);
-    }
-    const fragment = document.createDocumentFragment(); fragment.append(cards, projects, disks);
-    if (sample.errors.length) {
-      const problems = node(document, "ul", "monitor-diagnostics muted small"); for (const error of sample.errors) problems.append(label(document, "li", ERRORS[error])); fragment.append(problems);
-    }
-    container.replaceChildren(fragment);
-    if (focusKey) [...container.querySelectorAll("[data-monitor-focus]")].find(element => element.dataset.monitorFocus === focusKey)?.focus({ preventScroll: true });
-    $("view-devices").scrollTop = scroll;
   }
   function historyOptions(points) {
     const projects = new Map(), disks = new Map();
@@ -307,19 +256,18 @@ export function createMonitoringView({ api, document = globalThis.document }) {
     }
     $("monitoring-history-rows").replaceChildren(rows);
     bindText($("monitoring-history-count"), "Showing the latest {count} recorded samples. Missing values remain unavailable.", { count: number(Math.min(60, points.length)) });
-    $("monitoring-history-data").classList.toggle("monitor-stale", failed);
+    $("monitoring-history-data").classList.toggle("monitor-stale", failed || stale(report, device()));
   }
   function render() {
     if (destroyed) return;
     const key = messageForView();
-    for (const id of ["monitoring-notice", "monitoring-history-notice"]) { const element = $(id); bindText(element, key || ""); element.hidden = !key; element.classList.toggle("notice-error", Boolean(notice)); }
-    for (const id of ["monitoring-refresh", "monitoring-history-refresh"]) $(id).disabled = !device() || !visible() || Boolean(pending);
-    for (const id of ["monitoring-updated", "monitoring-history-updated"]) {
-      const element = $(id); element.hidden = !report?.received_at; if (report?.received_at) bindText(element, "Last report: {time}", { time: dateTime(report.received_at) });
-    }
-    $("monitoring-current").setAttribute("aria-busy", String(Boolean(pending && active === "devices")));
+    const element = $("monitoring-history-notice");
+    bindText(element, key || ""); element.hidden = !key; element.classList.toggle("notice-error", Boolean(notice));
+    $("monitoring-history-refresh").disabled = !device() || !visible() || Boolean(pending);
+    const updated = $("monitoring-history-updated");
+    updated.hidden = !report?.received_at;
+    if (report?.received_at) bindText(updated, "Last report: {time}", { time: dateTime(report.received_at) });
     $("monitoring-history").setAttribute("aria-busy", String(Boolean(pending && active === "statistics")));
-    if (active === "devices") renderCurrent();
     if (active === "statistics") renderHistory();
   }
   function load() {
@@ -362,12 +310,12 @@ export function createMonitoringView({ api, document = globalThis.document }) {
     if (changed || availability) { render(); if (visible()) void load(); }
   }
   function setActive(view) {
-    const next = ["devices", "statistics"].includes(view) ? view : null;
+    const next = view === "statistics" ? "statistics" : null;
     if (destroyed || active === next) return Promise.resolve(false);
     active = next; invalidate(false); render(); return visible() ? load() : Promise.resolve(false);
   }
   for (const select of deviceSelects) listen(select, "change", () => selectDevice(select.value));
-  for (const id of ["monitoring-refresh", "monitoring-history-refresh"]) listen($(id), "click", () => { void load(); });
+  listen($("monitoring-history-refresh"), "click", () => { void load(); });
   listen(period, "change", () => { if (!HOURS.has(Number(period.value))) period.value = "24"; invalidate(false); render(); if (visible()) void load(); });
   listen(projectSelect, "change", () => { selectedProject = projectSelect.value; renderHistory(); });
   listen(stateSelect, "change", renderHistory);

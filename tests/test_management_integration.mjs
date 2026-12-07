@@ -28,13 +28,13 @@ async function setup(t, isAdmin = false) {
     createStatisticsView: () => view("statistics"),
     createAutomationsView: () => view("automations"),
     createMonitoringView: () => view("monitoring"),
-    initializeWorkspaceLayout: () => ({ onViewChange() {}, focusControl() {} }),
+    initializeWorkspaceLayout: () => ({ onViewChange() {}, onSessionChange() {}, focusControl() {}, refreshModelStatus() {}, refreshComposer() {} }),
     document: dom.window.document, window: dom.window, Option: dom.window.Option,
     setInterval: () => 1, clearInterval() {},
   };
   const program = source.replace(/^import .*;\n/gm, "").replace(/\nstart\(\);\s*$/, `
-    return { state, start, showView, renderDevices, changePassword,
-      setAPI(value) { api = value; } };
+    return { state, start, showView, renderDevices, refreshDevices, changePassword,
+      setAPI(value) { api = value; }, setConfirmAction(value) { confirmAction = value; } };
   `);
   const app = new Function(...Object.keys(imports), program)(...Object.values(imports));
   app.setAPI(async (path, options) => {
@@ -53,6 +53,9 @@ test("ordinary accounts get owned-computer statistics while administrator views 
   assert.equal(document.getElementById("statistics-nav").hidden, false);
   assert.equal(document.getElementById("admin-nav").hidden, true);
   assert.equal(document.getElementById("server-statistics").hidden, true);
+  assert.equal(document.getElementById("monitoring-history").parentElement.id, "view-statistics");
+  assert.equal(document.getElementById("monitoring-history").hidden, false);
+  assert.equal(document.getElementById("server-statistics").contains(document.getElementById("monitoring-history")), false);
   app.showView("statistics");
   assert.equal(document.getElementById("view-statistics").hidden, false);
   assert.equal(calls.monitoring.at(-1), "statistics");
@@ -65,6 +68,10 @@ test("ordinary accounts get owned-computer statistics while administrator views 
 test("administrator statistics activate alongside the same owner-scoped computer history", async t => {
   const { app, calls, document } = await setup(t, true);
   assert.equal(document.getElementById("server-statistics").hidden, false);
+  assert.equal(document.getElementById("server-statistics").parentElement.id, "view-statistics");
+  assert.equal(document.getElementById("monitoring-history").parentElement.id, "view-statistics");
+  const sections = [...document.getElementById("view-statistics").children];
+  assert.ok(sections.indexOf(document.getElementById("server-statistics")) < sections.indexOf(document.getElementById("monitoring-history")));
   app.showView("statistics");
   assert.equal(calls.monitoring.at(-1), "statistics");
   assert.equal(calls.statistics.at(-1), true);
@@ -75,9 +82,10 @@ test("administrator statistics activate alongside the same owner-scoped computer
   assert.equal(document.getElementById("view-automations").hidden, false);
 });
 
-test("management navigation and computer detail selection preserve the original workspace and draft", async t => {
+test("management navigation and compact card summaries preserve the original workspace and draft", async t => {
   const { app, calls, document } = await setup(t);
-  app.state.device = { id: "device_original", name: "Original", online: true, revoked: false, version: "0.1.4" };
+  app.state.device = { id: "device_original", name: "Original", online: true, revoked: false, version: "0.1.4",
+    monitoring: { supported: true, online: true, stale: false, received_at: Math.floor(Date.now() / 1000), cpu_percent: 12, memory_available_bytes: 8 * 1024 ** 3, agent_total: 3, agents_available: true, agents_complete: true } };
   app.state.devices = [app.state.device, { id: "device_other", name: "Other <img onerror=alert(1)>", online: false, revoked: false, version: "0.1.4" }];
   app.state.project = { id: "project_original" };
   app.state.session = { id: "ses_original" };
@@ -87,16 +95,91 @@ test("management navigation and computer detail selection preserve the original 
   app.renderDevices();
   app.showView("automations");
   app.showView("statistics");
-  const details = [...document.querySelectorAll(".device-card button")].filter(button => button.textContent === "Computer details");
-  assert.equal(details.length, 2);
-  details[1].click();
-  assert.equal(calls.selections.at(-1), "device_other");
+  app.showView("devices");
+  assert.equal(document.querySelectorAll(".device-card .monitor-summary").length, 2);
+  assert.match(document.querySelector(".device-card .monitor-summary").textContent, /12 %/);
+  assert.match(document.querySelector(".device-card .monitor-summary").textContent, /8 GiB/);
+  assert.equal([...document.querySelectorAll(".device-card button")].some(button => button.textContent === "Computer details"), false);
+  assert.equal(document.querySelectorAll(".device-card-actions button").length, 4);
+  assert.equal(document.getElementById("monitoring-current"), null);
+  assert.equal(calls.monitoring.at(-1), null);
+  assert.deepEqual(calls.selections, []);
   assert.equal(app.state.device.id, "device_original");
   assert.equal(app.state.project.id, "project_original");
   assert.equal(app.state.session.id, "ses_original");
   assert.equal(app.state.scope, scope);
   assert.equal(document.getElementById("prompt-input").value, "Unsent draft");
   assert.equal(document.querySelectorAll(".device-card img").length, 0);
+});
+
+test("revoked devices disappear from cards, counters and every management selector input", async t => {
+  const { app, calls, document } = await setup(t);
+  const revoked = { id: "revoked", name: "Zombie computer", online: false, revoked: true };
+  const offline = { id: "offline", name: "Retained offline computer", online: false, revoked: false };
+  app.state.devices = [revoked, offline]; app.renderDevices();
+  assert.equal(document.querySelectorAll(".device-card").length, 1);
+  assert.equal(document.querySelector(".device-card").dataset.deviceId, "offline");
+  assert.equal(document.getElementById("device-count").textContent, "1");
+  assert.equal(document.querySelector('#device-select [value="revoked"]'), null);
+  for (const update of calls.devices.slice(-2)) assert.deepEqual(update.value.map(value => value.id), ["offline"]);
+  app.state.devices = [revoked]; app.renderDevices();
+  assert.equal(document.querySelectorAll(".device-card").length, 0);
+  assert.ok(document.querySelector(".device-empty"));
+  assert.equal(document.getElementById("device-count").textContent, "0");
+});
+
+test("revoking a selected computer preserves its draft and a late list cannot restore its card", async t => {
+  const { app, document } = await setup(t);
+  const original = { id: "device_original", name: "Original", online: true, revoked: false, version: "0.1.4" };
+  const other = { id: "device_other", name: "Other", online: false, revoked: false };
+  app.state.devices = [original, other]; app.state.device = original;
+  app.state.project = { id: "project_original" }; app.state.session = { id: "ses_original" };
+  document.getElementById("prompt-input").value = "Unsent original draft";
+  let closed = 0;
+  app.state.source = { close() { closed++; } };
+  const signal = app.state.readAbort.signal;
+  let release;
+  app.setAPI(path => path === "/api/devices"
+    ? new Promise(resolve => { release = resolve; })
+    : Promise.resolve({ ok: true }));
+  let confirmation;
+  app.setConfirmAction(async (...args) => { confirmation = args; return true; });
+  app.renderDevices();
+  const pending = app.refreshDevices();
+  const remove = document.querySelector('[data-device-id="device_original"] .button.ghost');
+  assert.equal(remove.textContent, "Remove");
+  remove.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(confirmation[0], "Remove computer?");
+  assert.equal(confirmation[2], "Remove");
+  assert.match(i18n.t(confirmation[1].key, confirmation[1].params), /Original will be removed from this account and its connector disconnected/);
+  assert.match(i18n.t(confirmation[1].key, confirmation[1].params), /new pairing code/);
+  assert.equal(app.state.device, null);
+  assert.equal(app.state.session, null);
+  assert.equal(closed, 1);
+  assert.equal(signal.aborted, true);
+  assert.equal(app.state.drafts.get("device_original:ses_original"), "Unsent original draft");
+  assert.equal(document.querySelector('[data-device-id="device_original"]'), null);
+  release({ devices: [original, other] }); await pending;
+  assert.equal(document.querySelector('[data-device-id="device_original"]'), null);
+  assert.equal(document.querySelector('#device-select [value="device_original"]'), null);
+  assert.deepEqual(app.state.devices.map(value => value.id), ["device_other"]);
+});
+
+test("an already-offline selected computer removed by another browser clears identity and preserves its own draft", async t => {
+  const { app, document } = await setup(t);
+  app.state.device = { id: "removed", name: "Removed", online: false, revoked: false };
+  app.state.devices = [app.state.device]; app.state.session = { id: "ses_removed" };
+  app.state.project = { id: "project_removed" };
+  document.getElementById("prompt-input").value = "Keep this draft";
+  app.setAPI(async () => ({ devices: [] }));
+  await app.refreshDevices();
+  assert.equal(app.state.device, null);
+  assert.equal(app.state.project, null);
+  assert.equal(app.state.session, null);
+  assert.equal(app.state.drafts.get("removed:ses_removed"), "Keep this draft");
+  assert.ok(document.querySelector(".device-empty"));
+  assert.equal(document.getElementById("device-count").textContent, "0");
 });
 
 test("password rotation suspends management polling and resumes it only after a failed rotation", async t => {

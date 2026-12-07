@@ -111,12 +111,6 @@
     <section id="view-devices" class="management-view" aria-labelledby="computers-title" hidden>
       <header class="page-heading"><div><p class="eyebrow" data-i18n="YOUR CONNECTIONS">{{ _("YOUR CONNECTIONS") }}</p><h1 id="computers-title" data-i18n="Computers">{{ _("Computers") }}</h1><p class="muted" data-i18n="Choose where your OpenCode work happens.">{{ _("Choose where your OpenCode work happens.") }}</p></div><button id="add-computer-button" class="button primary"><span data-i18n="Add computer">{{ _("Add computer") }}</span> <span aria-hidden="true">+</span></button></header>
       <div id="devices-grid" class="devices-grid"></div>
-      <section id="monitoring-current" class="panel monitor-current" aria-labelledby="monitoring-title">
-        <header class="monitor-section-heading"><div><h2 id="monitoring-title" data-i18n="Computer monitoring">{{ _("Computer monitoring") }}</h2><p class="muted small" data-i18n="Host resources and active OpenCode agents, including child conversations.">{{ _("Host resources and active OpenCode agents, including child conversations.") }}</p></div><button id="monitoring-refresh" type="button" class="button ghost" disabled data-i18n="Refresh">{{ _("Refresh") }}</button></header>
-        <div class="monitor-controls"><label for="monitoring-device" data-i18n="Computer">{{ _("Computer") }}</label><select id="monitoring-device"><option value="" data-i18n="Select a computer">{{ _("Select a computer") }}</option></select></div>
-        <div id="monitoring-notice" class="notice" role="status" aria-live="polite" hidden></div><p id="monitoring-updated" class="muted small" hidden></p>
-        <div id="monitoring-current-data"></div>
-      </section>
       <div class="management-note"><h2 data-i18n="One connection, your existing workspace.">{{ _("One connection, your existing workspace.") }}</h2><p data-i18n="Run the MiniCodeBridge connector under the same user account as OpenCode. A computer must be online and connected before you can open or continue its conversations.">{{ _("Run the MiniCodeBridge connector under the same user account as OpenCode. A computer must be online and connected before you can open or continue its conversations.") }}</p></div>
     </section>
     <section id="view-automations" class="management-view automations-view" aria-labelledby="automations-title" hidden>

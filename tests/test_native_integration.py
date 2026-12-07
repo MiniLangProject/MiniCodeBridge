@@ -325,7 +325,7 @@ def test_native_tls_pairing_existing_chat_prompt_and_revocation(tmp_path):
                 assert forbidden.status_code == 400
                 assert not any("credential" in path for _, path in local_state["requests"])
                 assert browser.post(f"/api/devices/{device['id']}/revoke").status_code == 200
-                _wait_for(lambda: not browser.get("/api/devices").json()["devices"][0]["online"])
+                _wait_for(lambda: browser.get("/api/devices").json()["devices"] == [])
                 revoked = browser.post(f"/api/devices/{device['id']}/request", json={"method": "GET", "path": "/api/project", "body": None})
                 assert revoked.status_code == 410
             finally:
