@@ -1,14 +1,22 @@
-import { collectionPage, isMainSession, messageInfo, milliseconds, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionInfo, sessionModel, unwrap } from "./opencode.mjs";
+import { collectionPage, isMainSession, messageInfo, milliseconds, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionActivitySnapshot, sessionInfo, sessionModel, unwrap } from "./opencode.mjs";
 import { DeviceRequestQueue } from "./request-queue.mjs";
+import { renderSessionActivity, updateSessionActivity } from "./session-activity.mjs";
 import { renderConversation } from "./chat-view.mjs";
 import { collectConversationExport, downloadConversationExport } from "./export.mjs";
 import { createStatisticsView } from "./statistics-view.mjs";
+import { createAutomationsView } from "./automations-view.mjs";
+import { createMonitoringView, renderMonitoringSummary } from "./monitoring-view.mjs";
 import { initializeWorkspaceLayout } from "./workspace-layout.mjs";
 import { t, getLocale, getLanguage, bindText, message } from "./i18n.mjs";
 
 const $ = (id) => document.getElementById(id);
 const requestQueue = new DeviceRequestQueue();
+const ACTIVITY_POLL_MS = 4000;
+const ACTIVITY_TTL_MS = 20000;
+const ACTIVITY_DIRECTORY_BUDGET = 4;
 let statisticsView;
+let automationsView;
+let monitoringView;
 let workspaceLayout;
 let pairingFocusTarget;
 const state = {
@@ -23,6 +31,7 @@ const state = {
   models: [], modelsFor: "", modelsBusy: null, modelsRevision: 0, modelError: "", modelBusy: null,
   modelChoices: new Map(), detailBusy: null, sessionAction: null, renameTarget: null,
   uncertainModels: new Set(),
+  activity: null,
 };
 
 class APIError extends Error {
@@ -157,6 +166,155 @@ function draftKey(deviceID = state.device?.id, sessionID = state.session?.id) {
   return deviceID && sessionID ? deviceID + ":" + sessionID : null;
 }
 
+function sessionActivityScope() {
+  return state.device?.online && !state.device.revoked && state.project && state.version
+    ? JSON.stringify([state.device.id, state.version, state.project.id, projectDirectory(state.project)]) : "";
+}
+
+function ensureSessionActivity(reset = false) {
+  const key = sessionActivityScope();
+  if (reset || !state.activity || state.activity.key !== key) {
+    state.activity?.abort.abort();
+    state.activity = { key, abort: new AbortController(), snapshots: new Map(), revisions: new Map(),
+      attempts: new Map(), priority: new Set(), pending: null, again: false, cursor: 0, nextRefresh: 0 };
+  }
+  return state.activity;
+}
+
+function sessionActivityDirectory(session) {
+  if (state.version === 2) return "";
+  const directory = session.directory || projectDirectory(state.project);
+  return typeof directory === "string" && directory ? directory : null;
+}
+
+function sessionActivityGroups() {
+  const groups = new Map();
+  for (const session of state.sessions.filter(isMainSession)) {
+    const key = sessionActivityDirectory(session);
+    if (key === null) continue;
+    if (!groups.has(key)) groups.set(key, new Set());
+    groups.get(key).add(session.id);
+  }
+  return groups;
+}
+
+function sessionActivity(session, now = Date.now()) {
+  const activity = ensureSessionActivity();
+  const snapshot = activity.snapshots.get(sessionActivityDirectory(session));
+  if (!activity.key || !snapshot || !snapshot.members.has(session.id)
+      || now < snapshot.sampledAt || now - snapshot.sampledAt >= ACTIVITY_TTL_MS) {
+    return { type: "unknown" };
+  }
+  // A new row absent from an older response has not yet been observed idle.
+  return snapshot.statuses.get(session.id) || { type: "idle" };
+}
+
+function updateSessionActivities() {
+  const sessions = new Map(state.sessions.map(session => [session.id, session]));
+  const now = Date.now();
+  for (const item of $("session-list").querySelectorAll(".session-item[data-session-id]")) {
+    const session = sessions.get(item.dataset.sessionId);
+    updateSessionActivity(item.querySelector(".session-activity"), session ? sessionActivity(session, now) : { type: "unknown" });
+  }
+}
+
+function resetSessionActivity() {
+  ensureSessionActivity(true);
+  updateSessionActivities();
+}
+
+function invalidateSessionActivity(target) {
+  const activity = ensureSessionActivity();
+  if (!target || target.context !== activity.key) return;
+  activity.snapshots.delete(target.directory);
+  activity.revisions.set(target.directory, (activity.revisions.get(target.directory) || 0) + 1);
+  activity.attempts.delete(target.directory);
+  activity.priority.add(target.directory);
+  updateSessionActivities();
+}
+
+async function refreshSessionActivity(force = false) {
+  const activity = ensureSessionActivity();
+  updateSessionActivities();
+  if (!activity.key || document.hidden || state.passwordBusy || state.view !== "workspace") return;
+  if (activity.pending) {
+    if (force) activity.again = true;
+    return activity.pending.promise;
+  }
+  const now = Date.now();
+  if (!force && now < activity.nextRefresh) return;
+  const groups = sessionActivityGroups();
+  for (const collection of [activity.snapshots, activity.attempts, activity.revisions]) {
+    for (const key of collection.keys()) if (!groups.has(key)) collection.delete(key);
+  }
+  for (const key of activity.priority) if (!groups.has(key)) activity.priority.delete(key);
+  const keys = [...groups.keys()];
+  if (!keys.length) return;
+  const ordered = [...activity.priority, ...keys.slice(activity.cursor), ...keys.slice(0, activity.cursor)];
+  const selected = [];
+  const seen = new Set();
+  for (const key of ordered) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const attempt = activity.attempts.get(key);
+    if (attempt?.unsupported && now < attempt.next) continue;
+    if (!force && attempt && now < attempt.next) continue;
+    selected.push({ key, members: new Set(groups.get(key)) });
+    activity.priority.delete(key);
+    activity.cursor = (keys.indexOf(key) + 1) % keys.length;
+    if (selected.length >= ACTIVITY_DIRECTORY_BUDGET) break;
+  }
+  activity.nextRefresh = now + ACTIVITY_POLL_MS;
+  if (!selected.length) return;
+  const version = state.version;
+  const deviceID = state.device.id;
+  const current = () => state.activity === activity && sessionActivityScope() === activity.key && !activity.abort.signal.aborted;
+  const pending = { promise: null };
+  activity.pending = pending;
+  pending.promise = (async () => {
+    try {
+      for (const { key, members } of selected) {
+        if (!current() || document.hidden || state.passwordBusy || state.view !== "workspace") break;
+        const sampledAt = Date.now();
+        const revision = activity.revisions.get(key) || 0;
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        activity.abort.signal.addEventListener("abort", abort, { once: true });
+        // A queued or delayed read cannot claim to be a fresh status sample.
+        const expiry = setTimeout(abort, ACTIVITY_TTL_MS);
+        activity.attempts.set(key, { next: sampledAt + ACTIVITY_POLL_MS, unsupported: false });
+        try {
+          const response = await relay(operation(version, "activity", { directory: key }), { deviceID, signal: controller.signal });
+          if (!current() || (activity.revisions.get(key) || 0) !== revision || !sessionActivityGroups().has(key)) continue;
+          if (controller.signal.aborted || Date.now() - sampledAt >= ACTIVITY_TTL_MS) {
+            activity.snapshots.delete(key);
+            continue;
+          }
+          activity.snapshots.set(key, { statuses: sessionActivitySnapshot(version, response), sampledAt, members });
+        } catch (error) {
+          if (!current() || (activity.revisions.get(key) || 0) !== revision) continue;
+          activity.snapshots.delete(key);
+          const unsupported = [403, 404, 405, 501].includes(error.status);
+          activity.attempts.set(key, { next: Date.now() + (unsupported ? 60000 : ACTIVITY_POLL_MS), unsupported });
+          // Status is optional presentation. Authentication handling remains in
+          // api(), while unavailable or invalid snapshots quietly show unknown.
+        } finally {
+          clearTimeout(expiry);
+          activity.abort.signal.removeEventListener("abort", abort);
+          if (current()) updateSessionActivities();
+        }
+      }
+    } finally {
+      if (activity.pending === pending) activity.pending = null;
+      if (current() && activity.again) {
+        activity.again = false;
+        void refreshSessionActivity(true);
+      }
+    }
+  })();
+  return pending.promise;
+}
+
 function invalidateSessionReads(deviceID, projectID) {
   // Changing chats within this project does not make an older list safe, but a
   // completed write on another workspace must not discard this workspace's list.
@@ -212,11 +370,22 @@ function empty(title, description, canPair = false) {
   else bindText($("conversation-context"), "YOUR WORKSPACE");
 }
 
+function updateManagementActivity() {
+  const enabled = Boolean(state.me) && !state.passwordBusy;
+  statisticsView?.setActive(enabled && state.me.is_admin && state.view === "statistics");
+  automationsView?.setActive(enabled && state.view === "automations");
+  monitoringView?.setActive(enabled && ["devices", "statistics"].includes(state.view) ? state.view : null);
+}
+
 function showView(view) {
-  if (["admin", "statistics"].includes(view) && !state.me?.is_admin) return;
+  if (view === "admin" && !state.me?.is_admin) return;
+  if (!["workspace", "devices", "automations", "admin", "statistics"].includes(view)) return;
   state.view = view;
-  for (const name of ["workspace", "devices", "admin", "statistics"]) $("view-" + name).hidden = name !== view;
-  statisticsView?.setActive(view === "statistics");
+  for (const name of ["workspace", "devices", "automations", "admin", "statistics"]) {
+    const section = $("view-" + name);
+    if (section) section.hidden = name !== view;
+  }
+  updateManagementActivity();
   for (const button of document.querySelectorAll("[data-view]")) {
     const active = button.dataset.view === view;
     button.classList.toggle("active", active);
@@ -226,7 +395,10 @@ function showView(view) {
   workspaceLayout?.onViewChange(view);
   if (view === "devices") refreshDevices().catch(handleError);
   if (view === "admin") loadUsers().catch(handleError);
-  if (view === "workspace" && state.session) loadMessages().catch((e) => handleError(e, "workspace-notice"));
+  if (view === "workspace") {
+    void refreshSessionActivity(true);
+    if (state.session) loadMessages().catch((e) => handleError(e, "workspace-notice"));
+  }
 }
 
 function updateDeviceStatus() {
@@ -240,6 +412,8 @@ function updateDeviceStatus() {
 }
 
 function renderDevices() {
+  automationsView?.setDevices(state.devices, state.device?.id);
+  monitoringView?.setDevices(state.devices, state.device?.id);
   $("device-count").textContent = state.devices.filter((d) => !d.revoked).length.toLocaleString(getLocale());
   const select = $("device-select");
   select.replaceChildren(uiOption("Select a computer", ""));
@@ -272,6 +446,14 @@ function renderDevices() {
     open.addEventListener("click", () => { showView("workspace"); selectDevice(device.id).catch((e) => handleError(e, "workspace-notice")); });
     actions.append(open);
     if (!device.revoked) {
+      const inspect = uiNode("button", "button secondary", "Computer details");
+      inspect.addEventListener("click", () => {
+        showView("devices");
+        monitoringView?.selectDevice(device.id);
+      });
+      actions.append(inspect);
+    }
+    if (!device.revoked) {
       const revoke = uiNode("button", "button ghost", "Revoke");
       revoke.addEventListener("click", async () => {
         const approved = await confirmAction("Revoke computer access?", message("The connector on {name} will be disconnected. It will need a new pairing code to connect again.", { name: device.name }), "Revoke access");
@@ -284,7 +466,7 @@ function renderDevices() {
       });
       actions.append(revoke);
     }
-    card.append(heading, details, actions);
+    card.append(heading, details, renderMonitoringSummary(device, { document }), actions);
     grid.append(card);
   }
 }
@@ -300,6 +482,7 @@ async function refreshDevices() {
     if (old) state.device = state.devices.find((device) => device.id === old.id) || null;
     renderDevices();
     if (old && (!state.device || state.device.revoked || !state.device.online) && old.online) {
+      resetSessionActivity();
       nextScope();
       resetConversation();
       empty("This computer is offline.", "Reconnect the local connector to browse and continue its conversations.");
@@ -309,6 +492,8 @@ async function refreshDevices() {
     } else if (old && state.device?.online && !state.device.revoked && !old.online) {
       await selectDevice(state.device.id);
     } else if (old && state.device?.online && old.version !== state.device.version) {
+      resetSessionActivity();
+      void refreshSessionActivity(true);
       state.modelsFor = "";
       if (state.session) loadModels(true).catch((error) => handleError(error, "workspace-notice"));
     } else if (!old && state.devices.length === 1 && state.devices[0].online && !state.devices[0].revoked) {
@@ -321,18 +506,20 @@ async function refreshDevices() {
 function startEvents(deviceID) {
   state.source?.close();
   state.source = null;
+  resetSessionActivity();
   if (state.passwordBusy) return;
   const source = new EventSource("/api/devices/" + encodeURIComponent(deviceID) + "/events");
   state.source = source;
   source.addEventListener("opencode", (event) => {
-    if (state.device?.id !== deviceID || document.hidden || state.passwordBusy) return;
+    if (state.source !== source || state.device?.id !== deviceID || document.hidden || state.passwordBusy) return;
     clearTimeout(state.eventTimer);
     state.eventTimer = setTimeout(() => {
-      if (state.passwordBusy) return;
+      if (state.source !== source || state.device?.id !== deviceID || state.passwordBusy) return;
       loadMessages().catch((e) => handleError(e, "workspace-notice"));
       let payload;
       try { payload = JSON.parse(event.data); } catch { return; }
       const type = payload?.type || payload?.payload?.type || "";
+      if (/^session\./.test(type)) void refreshSessionActivity(true);
       if (/^session\.(created|updated|renamed|deleted|archived|unarchived|moved|forked)$/.test(type)) {
         loadSessions().catch((e) => handleError(e, "workspace-notice"));
       }
@@ -340,13 +527,25 @@ function startEvents(deviceID) {
     }, 400);
   });
   source.addEventListener("resync", () => {
-    if (state.device?.id !== deviceID || document.hidden || state.passwordBusy) return;
+    if (state.source !== source || state.device?.id !== deviceID) return;
+    resetSessionActivity();
+    if (document.hidden || state.passwordBusy) return;
+    void refreshSessionActivity(true);
     if (state.session) refreshConversation().catch((e) => handleError(e, "workspace-notice"));
     else if (state.project) loadSessions().catch((e) => handleError(e, "workspace-notice"));
   });
-  source.addEventListener("status", () => refreshDevices().catch(handleError));
+  source.addEventListener("status", () => {
+    if (state.source !== source || state.device?.id !== deviceID) return;
+    resetSessionActivity();
+    refreshDevices().then(() => {
+      if (state.source === source && state.device?.id === deviceID) return refreshSessionActivity(true);
+    }).catch(handleError);
+  });
   source.onerror = () => {
-    if (state.device?.id === deviceID && state.device.online) bindText($("sync-status"), "Reconnecting updates…");
+    if (state.source === source && state.device?.id === deviceID) {
+      resetSessionActivity();
+      if (state.device.online) bindText($("sync-status"), "Reconnecting updates…");
+    }
   };
 }
 
@@ -366,6 +565,7 @@ async function selectDevice(id) {
   state.modelError = "";
   state.sessionCursor = null;
   state.sessionPages = 1;
+  resetSessionActivity();
   resetConversation();
   renderDevices();
   $("project-select").replaceChildren(uiOption("Select a project", ""));
@@ -453,6 +653,7 @@ async function selectProject(id) {
   state.sessions = [];
   state.sessionCursor = null;
   state.sessionPages = 1;
+  resetSessionActivity();
   resetConversation();
   $("project-select").value = state.project?.id || "";
   $("project-path").textContent = state.project ? projectDirectory(state.project) : "";
@@ -482,12 +683,15 @@ function renderSessions() {
   }
   for (const session of visible) {
     const item = node("button", "session-item" + (state.session?.id === session.id ? " active" : ""));
+    item.dataset.sessionId = session.id;
     item.setAttribute("role", "listitem");
     if (state.session?.id === session.id) item.setAttribute("aria-current", "true");
     item.title = session.title;
     const meta = node("span", "session-meta");
     meta.append(uiNode("span", "", session.archived ? "Archived" : "Conversation"), dateNode(session.time?.updated || session.time?.created));
-    item.append(node("span", "session-title", session.title), meta);
+    const title = node("span", "session-title-row");
+    title.append(renderSessionActivity(sessionActivity(session), { document }), node("span", "session-title", session.title));
+    item.append(title, meta);
     item.addEventListener("click", () => selectSession(session).catch((e) => handleError(e, "workspace-notice")));
     target.append(item);
   }
@@ -547,6 +751,7 @@ async function loadSessions(more = false) {
     }
     renderSessions();
     updateComposer();
+    void refreshSessionActivity();
   } catch (error) {
     if (scope !== state.scope || revision !== state.sessionRevision) return;
     throw error;
@@ -565,6 +770,7 @@ function clearChildSelection() {
   resetConversation();
   renderSessions();
   empty("Choose a conversation.", "Subconversations are hidden. Choose a main conversation from the sidebar.");
+  void refreshSessionActivity();
 }
 
 async function selectSession(session) {
@@ -659,6 +865,7 @@ async function loadMessages(older = false) {
 
 async function refreshConversation() {
   if (!state.session) return;
+  void refreshSessionActivity(true);
   if (!state.exportBusy) notice("workspace-notice");
   // Both reads replace their local snapshot while keeping drafts/disclosures.
   await loadSessionDetails(true);
@@ -897,6 +1104,7 @@ async function loadSessionDetails(force = false) {
     rawText($("conversation-title"), current.title);
     renderSessions();
     updateComposer();
+    void refreshSessionActivity();
     if (state.modelsFor !== modelScope()) await loadModels();
     return true;
   } catch (error) {
@@ -1104,12 +1312,14 @@ async function sendMessage(event) {
   const scope = state.scope;
   const deviceID = state.device.id;
   const key = draftKey();
+  const activityTarget = { context: sessionActivityScope(), directory: sessionActivityDirectory(state.session) };
   const messageID = state.retryCandidate?.key === key && state.retryCandidate.text === text ? state.retryCandidate.id : randomMessageID();
   const command = operation(state.version, "prompt", {
     sessionID: state.session.id, directory: state.session.directory || projectDirectory(state.project),
     text, messageID, ...(state.version === 1 && state.modelChoices.get(key) ? { model: state.modelChoices.get(key) } : {}),
   });
   state.promptBusy = true;
+  invalidateSessionActivity(activityTarget);
   state.retryCandidate = { key, text, id: messageID };
   updateComposer();
   notice("workspace-notice");
@@ -1126,12 +1336,21 @@ async function sendMessage(event) {
     if (!error.status || [502, 503, 504].includes(error.status)) {
       notice("workspace-notice", "Delivery could not be confirmed. Refresh the conversation and check whether your message arrived before sending it again. Your draft has been kept.", "warning");
     } else handleError(error, "workspace-notice");
-  } finally { state.promptBusy = false; updateComposer(); }
+  } finally {
+    state.promptBusy = false;
+    if (activityTarget.context === sessionActivityScope()) {
+      invalidateSessionActivity(activityTarget);
+      void refreshSessionActivity(true);
+    }
+    updateComposer();
+  }
 }
 
 async function abortConversation() {
   if (!state.session || !state.device?.online || state.exportBusy) return;
   const scope = state.scope;
+  const activityTarget = { context: sessionActivityScope(), directory: sessionActivityDirectory(state.session) };
+  invalidateSessionActivity(activityTarget);
   $("abort-button").disabled = true;
   try {
     await relay(operation(state.version, "abort", {
@@ -1142,7 +1361,13 @@ async function abortConversation() {
     await loadMessages();
   } catch (error) {
     if (scope === state.scope) handleError(error, "workspace-notice");
-  } finally { updateComposer(); }
+  } finally {
+    if (activityTarget.context === sessionActivityScope()) {
+      invalidateSessionActivity(activityTarget);
+      void refreshSessionActivity(true);
+    }
+    updateComposer();
+  }
 }
 
 function confirmAction(title, description, acceptLabel) {
@@ -1315,6 +1540,8 @@ async function changePassword(event) {
     return;
   }
   state.passwordBusy = true;
+  updateManagementActivity();
+  resetSessionActivity();
   cancelExport(false);
   $("password-form").setAttribute("aria-busy", "true");
   for (const control of $("password-form").querySelectorAll("input, button")) control.disabled = true;
@@ -1356,6 +1583,7 @@ async function changePassword(event) {
   } finally {
     if (!navigating) {
       state.passwordBusy = false;
+      updateManagementActivity();
       $("password-form").removeAttribute("aria-busy");
       for (const control of $("password-form").querySelectorAll("input, button")) control.disabled = false;
       $("close-password").disabled = false;
@@ -1444,21 +1672,31 @@ function bindEvents() {
   }
   $("logout-button").addEventListener("click", async () => {
     cancelExport(false);
+    automationsView?.setActive(false);
+    monitoringView?.setActive(null);
+    statisticsView?.setActive(false);
     $("logout-button").disabled = true;
     try {
       const response = await fetch("/logout", { method: "POST", headers: { "X-CSRF-Token": state.csrf }, credentials: "same-origin", redirect: "follow" });
       if (!response.ok) throw new Error("Sign out failed. Please try again.");
       state.source?.close();
       window.location.assign("/login");
-    } catch (error) { $("logout-button").disabled = false; handleError(error); }
+    } catch (error) { $("logout-button").disabled = false; updateManagementActivity(); handleError(error); }
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !state.passwordBusy) {
+      resetSessionActivity();
+      void refreshSessionActivity(true);
       refreshDevices().catch(handleError);
       if (state.session) refreshConversation().catch((e) => handleError(e, "workspace-notice"));
     }
   });
-  window.addEventListener("beforeunload", () => state.source?.close());
+  window.addEventListener("beforeunload", () => {
+    state.source?.close();
+    automationsView?.destroy();
+    monitoringView?.destroy();
+    statisticsView?.destroy();
+  });
   window.addEventListener("pagehide", clearPasswordForm);
 }
 
@@ -1466,16 +1704,25 @@ async function start() {
   workspaceLayout = initializeWorkspaceLayout({ document });
   bindEvents();
   statisticsView = createStatisticsView({ api });
+  automationsView = createAutomationsView({ relay, confirm: confirmAction });
+  monitoringView = createMonitoringView({ api });
   try {
     state.me = await api("/api/me");
     state.csrf = state.me.csrf_token;
     rawText($("account-name"), state.me.username);
     $("admin-nav").hidden = !state.me.is_admin;
-    $("statistics-nav").hidden = !state.me.is_admin;
+    $("statistics-nav").hidden = false;
+    $("server-statistics").hidden = !state.me.is_admin;
     $("account-button").disabled = false;
     await refreshDevices();
   } catch (error) { handleError(error); }
   setInterval(() => { if (!document.hidden && !state.passwordBusy) refreshDevices().catch(handleError); }, 10000);
+  // Expire badges even while a serialized status request is waiting; requests
+  // themselves remain coalesced and bounded to one pass every four seconds.
+  setInterval(() => {
+    updateSessionActivities();
+    if (!document.hidden && !state.passwordBusy && state.view === "workspace") void refreshSessionActivity();
+  }, 1000);
   // Authoritative refresh also works while a connector has no event subscription.
   // Mutating requests are never automatically retried.
   setInterval(() => {

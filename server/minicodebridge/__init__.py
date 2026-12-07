@@ -29,11 +29,12 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from . import db, i18n, relay_audit
 from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, strict_json, validate_request
 from .capacity import CapacityPool
+from .monitoring import MonitorChannel, MonitoringStore
 from .proxy import TrustedProxyFix
 from .statistics import CountingInput, CountingIterable, MeteredSocket, StatisticsStore, validate_export_report
 
 
-__version__ = "0.1.0.dev10"
+__version__ = "0.1.0.dev11"
 
 
 class RateLimiter:
@@ -122,6 +123,8 @@ def create_app(config: dict | None = None) -> Flask:
     app.extensions["password_capacity"] = hash_slots
     statistics = StatisticsStore(app.config["DATABASE"])
     app.extensions["statistics"] = statistics
+    monitoring = MonitoringStore(app.config["DATABASE"])
+    app.extensions["monitoring"] = monitoring
     dummy_password = generate_password_hash(secrets.token_urlsafe(32))
 
     def error(message: str, status: int = 400):
@@ -436,7 +439,33 @@ def create_app(config: dict | None = None) -> Flask:
             "version": row["version"], "last_seen": row["last_seen"],
             "online": row["revoked_at"] is None and bridge.online(row["id"]),
             "revoked": row["revoked_at"] is not None,
+            "monitoring": monitoring.summary(row["id"], version=row["version"],
+                                             online=row["revoked_at"] is None and bridge.online(row["id"])),
         } for row in rows])
+
+    @app.get("/api/devices/<device_id>/monitoring")
+    @require_user
+    def device_monitoring(device_id):
+        device = owned_device(device_id)
+        if device is None:
+            return error("Device not found.", 404)
+        if device["revoked_at"] is not None:
+            return error("Device access was revoked.", 410)
+        if set(request.args) - {"hours"} or len(request.args.getlist("hours")) > 1:
+            return error("Monitoring accepts one hours value: 1, 24 or 168.")
+        hours = request.args.get("hours", "24")
+        if hours not in {"1", "24", "168"}:
+            return error("Monitoring hours must be 1, 24 or 168.")
+        snapshot = monitoring.read(device_id, version=device["version"], online=bridge.online(device_id), hours=int(hours))
+        # A query can span logout, account deactivation or device revocation.
+        # Never return the captured data under an authorization that expired.
+        current = db.session_user(session.get("sid"))
+        if current is None or current["id"] != g.user["id"] or not db.device_authorized(device_id, g.user["id"]):
+            return error("Device authorization changed.", 403)
+        snapshot["online"] = bridge.online(device_id)
+        if not snapshot["online"]:
+            snapshot["stale"] = True
+        return jsonify(snapshot)
 
     @app.post("/api/pairing-codes")
     @require_user
@@ -710,6 +739,7 @@ def create_app(config: dict | None = None) -> Flask:
                 device_id, g.agent["user_id"], g.agent["token_hash"],
                 hello["version"].strip(), hello["platform"].strip(),
             ))
+            monitor = MonitorChannel(bridge, connection, hello["version"].strip(), monitoring)
             last_touch = 0
             while not connection.closed:
                 if not db.device_authorized(device_id):
@@ -718,6 +748,7 @@ def create_app(config: dict | None = None) -> Flask:
                 if timestamp - last_touch >= 5:
                     db.get_db().execute("UPDATE devices SET last_seen=? WHERE id=?", (timestamp, device_id))
                     last_touch = timestamp
+                monitor.request(lambda: db.device_authorized(device_id))
                 raw = ws.receive(timeout=15)
                 if raw is None:
                     continue
@@ -731,6 +762,8 @@ def create_app(config: dict | None = None) -> Flask:
                     if set(message) - {"type", "id", "status", "body"}:
                         raise ValueError("Unexpected response fields.")
                     connection.resolve(message)
+                elif kind == "telemetry":
+                    monitor.receive(message, lambda: db.device_authorized(device_id), raw_bytes=len(raw.encode("utf-8")))
                 elif kind == "event":
                     if set(message) != {"type", "payload"}:
                         raise ValueError("Unexpected event fields.")

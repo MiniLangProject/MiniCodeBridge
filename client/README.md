@@ -4,7 +4,7 @@ This component is written in MiniLang and targets **Windows x64** and **Linux x6
 
 ## Current functionality
 
-Current native connector version: **`0.1.3`**, wire protocol **1**.
+Current native connector version: **`0.1.4`**, wire protocol **1**.
 
 - Register with a short-lived portal pairing code over HTTPS.
 - Keep an authenticated, outbound WSS connection to the portal.
@@ -16,6 +16,8 @@ Current native connector version: **`0.1.3`**, wire protocol **1**.
 - Read the local OpenCode password from an environment variable; do not send it to the portal.
 - Run a native Windows notification-area application with Start/Stop, configuration, automatic connection at launch, optional sign-in startup, and a red/green connection lamp.
 - Run the Linux connector as a startable/stoppable systemd user service with optional login startup.
+- List and inspect OpenCode 2 automations and pause/resume their existing schedules, with an independent native operation allowlist.
+- Report host CPU usage, available RAM, active OpenCode sessions by project and state, and free space on their working volumes to the paired server.
 
 Native forwarding of OpenCode's SSE event stream, automatic background-service discovery, and permission/question interactions remain later milestones. The web application currently refreshes through RPC. Do not describe this version as complete OpenCode feature parity or token-by-token streaming.
 
@@ -159,13 +161,38 @@ on the user's behalf.
 
 ## Upgrade to the desktop/service connector
 
-Connector **0.1.3** works with server **0.1.0.dev9** and the existing protocol 1.
+Connector **0.1.4** keeps the existing protocol 1 and saved configuration.
+Use server **0.1.0.dev11** for monitoring and automation controls. Older servers
+remain usable; they do not send the optional monitoring command.
 Stop the old connector, replace the binaries, and use the same OS account and
 configuration. On Windows start `minicodebridge.exe`; on Linux install the user
 service or continue using the CLI. Existing 0.1.0–0.1.2 configurations load
 without re-pairing. The optional saved password and device display name are
 additive local fields; normal configuration edits preserve existing device
 credentials and deployment CA settings.
+
+## Computer monitoring
+
+The server requests a bounded, read-only sample about every 15 seconds while
+the connector is connected. No browser needs to remain open for collection.
+The native process measures the local host, not the relay server. CPU is an
+interval measurement; the first sample has no CPU value. Memory reports space
+available for applications. Only volumes containing an active OpenCode
+session's reported working directory are queried for free space.
+
+Active agents mean OpenCode execution sessions, including child sessions;
+configured agent profiles and idle chat history are not counted. OpenCode 2
+provides a global active-session map. OpenCode 1 status is directory scoped,
+so incomplete discovery is explicitly marked and never presented as a known
+zero. Metadata lookup and local HTTP work are bounded; incomplete samples
+keep their coverage warning. No prompts, message contents or credentials are
+collected for monitoring.
+
+The server keeps the latest sample and up to seven days of numeric history.
+History stores project/state counts and volume measurements without per-agent
+titles or session IDs. Disconnected or old samples are labelled stale. Read
+the exact [monitoring contract](../docs/PROTOCOL.md#computer-monitoring) and
+[measurement limits](../docs/OPENCODE_COMPATIBILITY.md#computer-monitoring).
 
 ## Security upgrade from 0.1.0 or 0.1.1
 

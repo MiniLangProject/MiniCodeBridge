@@ -1,19 +1,20 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev10` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev11` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
 and renames or deletes conversations. Appearance and language preferences,
 complete selected-session JSON exports, and reported usage/rate displays are
-implemented in the same interface. An administrator-only statistics page
-reports server usage, payload transfers and current account/computer inventory.
+implemented in the same interface. Statistics includes owned-computer resource
+and agent history for every account; its administrator-only section reports
+server usage, payload transfers and current account/computer inventory.
 Native activity cards, structured tools/logs, supplied diffs and source-code
 highlighting use the same original history responses.
 The workspace has compact laptop spacing and automatic phone/tablet drawers,
 touch controls and a bounded, automatically growing composer.
 The native connector remains version
-`0.1.3` and lives in the same repository.
+`0.1.4` and lives in the same repository.
 
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
@@ -154,9 +155,10 @@ For an original existing-Caddy deployment whose `.env` lacks these settings,
 stored hostname and current Caddy route, adds the missing values and privately
 backs up the original file. See the [deployment update procedure](../installers/server/README.md#update-an-existing-installation).
 
-Upgrade the connector executable to `0.1.3` for independent mutation validation,
-bounded parsing and transport work, desktop/service integration and durable
-Linux credential installation.
+Upgrade the connector executable to `0.1.4` for computer monitoring and
+automation pause/resume, including the earlier independent mutation
+validation, bounded parsing, desktop/service integration and durable Linux
+credential installation.
 Restart it with the same configuration; re-pairing is not required. Protocol 1
 and the existing UI routes remain compatible. Reload the browser after the
 server update.
@@ -182,6 +184,48 @@ unfinished intents, new mutations fail before dispatch. No new public audit API
 or access to another user's chat is introduced.
 
 ## Browser conversation interface
+
+### Activity, automations and computer monitoring
+
+Main conversations have independently refreshed activity badges: busy/running,
+retry, or unknown when a fresh authoritative status is unavailable. Selecting a
+different chat does not reset the computer's activity cache. Worktree-scoped
+OpenCode 1 reads remain separate; OpenCode 2 has a global active-session map.
+
+**Automations** has its own computer selector and displays the full original
+schedule, time zone, action, target and reported run information. Only pause
+and resume are exposed. Each control first rereads the source definition, asks
+for confirmation, and sends one mutation. An uncertain result causes at most a
+read-only reconciliation. Pausing does not cancel work already accepted;
+resuming an overdue schedule can start work immediately. Older connectors and
+OpenCode services without the automation API show an explicit availability
+message. Definitions are read-only because the upstream API has no update
+operation.
+
+**Computers** shows host CPU, available RAM, active OpenCode sessions grouped
+by project/state, and free space on volumes with active sessions. **Statistics**
+shows the selected owned computer's history for one hour, 24 hours or seven
+days. It is available to ordinary users for their own devices. The existing
+global account/traffic statistics remain administrator-only.
+
+Connector `0.1.4` responds to authenticated server monitoring requests about
+every 15 seconds without a browser connection. Latest samples and one sample
+per minute are persisted in additive SQLite tables. History expires after
+seven days and also has global ceilings of 100,000 samples and 128 MiB of
+sample payload; older samples may be pruned sooner at capacity. Longer chart
+ranges use the last recorded point in each display bucket. Offline/missing
+measurements leave gaps, not fabricated zero values. Staleness begins after
+45 seconds or immediately when the connection is unavailable.
+Latest detail snapshots have a separate global ceiling of 512 computers;
+capture prunes the oldest snapshots and expired history as new samples arrive.
+
+Monitoring uses the existing device ownership boundary. It does not expose
+another user's host details to an administrator. Metric-storage failures do
+not cause accepted OpenCode operations to be retried. Historical records
+contain aggregate project/state and volume values, without individual agent
+names, session IDs, prompts or transcript content. The latest detail sample
+does include bounded source session titles and working directories for the
+owner's current overview. See [protocol limits](../docs/PROTOCOL.md#computer-monitoring).
 
 The conversation list contains main sessions only. A session with a parent ID
 is a child conversation and is excluded from the sidebar, its count and search.
@@ -303,7 +347,9 @@ limit per local HTTP response also applies. See
 
 ## Administrator statistics
 
-The **Statistics** page is available only to administrators. It presents server
+The server-wide section of **Statistics** is available only to administrators.
+The owned-computer history above it is available to every signed-in user.
+The administrator section presents server
 payload transfers, observed message/session counts, accepted web prompts,
 browser-reported JSON downloads and current account/computer inventory.
 Aggregates cover all accounts without exposing their conversations, messages,
@@ -363,6 +409,7 @@ also accept a hidden `csrf_token` field. A missing or invalid token is rejected.
 | `GET` | `/api/me` | `{id, username, is_admin, csrf_token}` |
 | `POST` | `/api/me/password` | Change the signed-in user's password; revoke their browser sessions and unused pairing codes |
 | `GET` | `/api/devices` | `{devices: [...]}`; only the signed-in user's devices |
+| `GET` | `/api/devices/:id/monitoring?hours=24` | Owner-only latest host sample and history; `hours` is `1`, `24` or `168` |
 | `POST` | `/api/pairing-codes` | `201 {code, expires_at}`; single-use code, 10-minute lifetime |
 | `POST` | `/api/devices/:id/revoke` | Revoke the device credential and close its live connection |
 | `POST` | `/api/devices/:id/request` | Relay one allowlisted OpenCode operation |
@@ -459,7 +506,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"code":"ONE_TIME_CODE","name":"My workstation","platform":"linux","version":"0.1.3"}
+{"code":"ONE_TIME_CODE","name":"My workstation","platform":"linux","version":"0.1.4"}
 ```
 
 The response is `201 {device_id, device_token}`. The pairing code is consumed
@@ -481,7 +528,7 @@ The server sends:
 The connector must send its hello within 10 seconds:
 
 ```json
-{"type":"hello","protocol":1,"version":"0.1.3","platform":"linux"}
+{"type":"hello","protocol":1,"version":"0.1.4","platform":"linux"}
 ```
 
 The authenticated connector is then available for requests:

@@ -33,7 +33,7 @@ def exact(peer, count):
     return bytes(result)
 
 
-def receive(peer):
+def receive(peer, maximum=8192):
     first, second = exact(peer, 2)
     assert second & 128, "Every connector frame must be masked"
     size = second & 127
@@ -41,7 +41,7 @@ def receive(peer):
         size = struct.unpack("!H", exact(peer, 2))[0]
     elif size == 127:
         size = struct.unpack("!Q", exact(peer, 8))[0]
-    assert size <= 8192
+    assert size <= maximum
     mask = exact(peer, 4)
     return first & 15, bytes(value ^ mask[i % 4] for i, value in enumerate(exact(peer, size)))
 
@@ -234,6 +234,79 @@ class NativeSecurity(unittest.TestCase):
         for actual, expected in zip(observed, accepted):
             self.assertEqual(actual[0], expected[0])
             self.assertEqual(json.loads(actual[1]) if actual[1] else None, expected[1])
+
+    def test_automation_policy_holds_when_portal_validation_is_bypassed(self):
+        observed = []
+        base = "/api/experimental/automation"
+
+        class OpenCode(http.server.BaseHTTPRequestHandler):
+            def forward(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                observed.append((self.command, self.path, body))
+                record = {"id": "aut_original", "status": "paused" if self.path.endswith("/pause") else "active"}
+                payload = json.dumps({"data": [record] if self.path.split("?")[0] == base else record}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            do_GET = forward
+            do_POST = forward
+            do_PATCH = forward
+            do_DELETE = forward
+
+            def log_message(self, *args):
+                pass
+
+        accepted = [
+            ("GET", base + "?directory=C%3A%5CWork%20Files&sessionID=ses_original", None),
+            ("GET", base + "/aut_original", None),
+            ("POST", base + "/aut_original/pause", None),
+            ("POST", base + "/aut_original/resume", "{}"),
+        ]
+        denied = [
+            ("GET", base + "?limit=50", None, 403),
+            ("GET", base + "?sessionID=ses_one&%73essionID=ses_two", None, 403),
+            ("GET", base + "/aut_original?directory=%2Fwork", None, 403),
+            ("GET", base + "/aut_%61", None, 403),
+            ("GET", base + "/aut_original", "{}", 400),
+            ("GET", "/api/session?sessionID=ses_original", None, 403),
+            ("POST", base, "{}", 403),
+            ("POST", base + "/aut_original/run", None, 403),
+            ("PATCH", base + "/aut_original", "{}", 403),
+            ("DELETE", base + "/aut_original", None, 403),
+            ("POST", base + "/aut_original/pause", '{"prompt":"replace"}', 400),
+            ("POST", base + "/aut_original/resume", '{"x":0,"\\u0078":1}', 400),
+            ("POST", base + "/aut_original/pause?sessionID=ses_other", None, 403),
+        ]
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), OpenCode) as upstream:
+            thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+            thread.start()
+
+            def exchange(peer):
+                cases = denied + [(method, path, body, 200) for method, path, body in accepted]
+                for index, (method, path, body, expected) in enumerate(cases):
+                    request_id = f"automation_{index}"
+                    payload = json.dumps({"type": "request", "id": request_id, "method": method,
+                                          "path": path, "body": body}).encode()
+                    peer.sendall(encoded(payload))
+                    kind, raw_reply = receive(peer)
+                    self.assertEqual(kind, 1)
+                    reply = json.loads(raw_reply)
+                    self.assertEqual(reply["id"], request_id)
+                    self.assertEqual(reply["status"], expected, path)
+                    if expected == 200:
+                        document = json.loads(reply["body"])["data"]
+                        record = document[0] if isinstance(document, list) else document
+                        self.assertEqual(record["id"], "aut_original")
+
+            try:
+                self.run_peer(exchange, opencode_port=upstream.server_port)
+            finally:
+                upstream.shutdown()
+                thread.join()
+        self.assertEqual(observed, [(method, path, (body or "").encode()) for method, path, body in accepted],
+                         "Only the four explicitly exposed operations may reach local OpenCode")
 
     def test_fragment_growth_preserves_utf8_and_interleaved_ping(self):
         # A long rejected path avoids involving an upstream service; the full

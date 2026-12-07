@@ -86,6 +86,8 @@ def _opencode_fixture():
             state["requests"].append(("GET", self.path))
             if path == "/api/info":
                 return self.answer(200, {"version": "2.fixture", "id": "local-fixture"})
+            if path == "/api/session/active":
+                return self.answer(200, {"data": {}})
             if path == "/api/project":
                 return self.answer(200, [{"id": "prj_fixture", "name": "Local project", "canonical": "/projects/fixture"}])
             if path == "/api/session":
@@ -252,7 +254,16 @@ def test_native_tls_pairing_existing_chat_prompt_and_revocation(tmp_path):
                 _wait_for(lambda: browser.get("/api/devices").json()["devices"][0]["online"])
                 upgraded = browser.get("/api/devices").json()["devices"][0]
                 assert upgraded["id"] == device["id"]
-                assert upgraded["version"] == "0.1.3" and upgraded["platform"] == "linux-x64"
+                assert upgraded["version"] == "0.1.4" and upgraded["platform"] == "linux-x64"
+                monitor_url = f"/api/devices/{device['id']}/monitoring"
+                _wait_for(lambda: browser.get(monitor_url).json()["sample"] is not None)
+                monitored = browser.get(monitor_url).json()
+                assert monitored["supported"] and not monitored["stale"]
+                assert monitored["sample"]["cpu_percent"] is None
+                assert monitored["sample"]["memory_total_bytes"] > 0
+                assert 0 <= monitored["sample"]["memory_available_bytes"] <= monitored["sample"]["memory_total_bytes"]
+                assert monitored["sample"]["agent_total"] == 0 and monitored["sample"]["agents_complete"]
+                assert monitored["sample"]["volumes"] == [] and len(monitored["history"]) == 1
                 # Exercise idle Ping/Pong before sending any application RPC.
                 time.sleep(1.2)
 

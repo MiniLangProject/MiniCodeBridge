@@ -1,7 +1,7 @@
 # Bridge protocol v1
 
 This document defines the connector wire contract used by server
-`0.1.0.dev10` and native connector `0.1.3`. All internet-facing
+`0.1.0.dev11` and native connector `0.1.4`. All internet-facing
 requests use HTTPS and WSS with certificate and hostname verification. Explicit
 loopback HTTP is allowed only for development.
 
@@ -18,6 +18,12 @@ status/configuration messages through anonymous pipes; those messages are not
 portal RPC operations. Linux uses the same connector as a systemd user service.
 The green tray state is emitted only after the protocol welcome below.
 
+Connector `0.1.4` adds an optional read-only monitoring command and independent
+allowlisting for automation inspection and pause/resume. Hello/welcome and
+protocol number remain unchanged. Servers send monitoring only to a validated
+stable connector version at least `0.1.4`; older connectors continue relaying
+their existing operations. Older servers never request the new sample.
+
 ## Pairing
 
 An authenticated browser creates a pairing code with
@@ -32,7 +38,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"code":"<one-time-code>","name":"Workstation","platform":"linux-x64","version":"0.1.3"}
+{"code":"<one-time-code>","name":"Workstation","platform":"linux-x64","version":"0.1.4"}
 ```
 
 The response contains `device_id` and `device_token`. Persist the token in
@@ -45,7 +51,7 @@ Connect to `/api/agent/connect` using WebSocket with
 placed in URLs. A connector identifies the protocol after connecting:
 
 ```json
-{"type":"hello","protocol":1,"version":"0.1.3","platform":"linux-x64"}
+{"type":"hello","protocol":1,"version":"0.1.4","platform":"linux-x64"}
 ```
 
 The authenticated hello refreshes the paired device's version and platform
@@ -99,7 +105,8 @@ describes the local OpenCode response.
 ## Allowed operations
 
 Both server and connector independently restrict routes to the implemented health,
-project, session, message, model, prompt and stop operations. The browser's V1
+project, session, message, model, prompt, stop and automation inspection/control
+operations. The browser's V1
 and V2 route mapping is recorded in [OpenCode compatibility](OPENCODE_COMPATIBILITY.md).
 Permission/form replies will need explicit protocol and UI additions in a later
 milestone. Absolute URLs, alternate authorities, path traversal and
@@ -110,6 +117,31 @@ requests cannot supply arbitrary authentication headers.
 The protocol does not permit arbitrary TCP proxying or arbitrary shell commands.
 Normal OpenCode prompts may still cause tools to run with OpenCode's local
 permissions; the bridge does not add an OS sandbox.
+
+### Existing automations
+
+The approved automation surface is deliberately limited to inspection and
+pause/resume of an existing definition:
+
+| Method | Route | Query | Body |
+| --- | --- | --- | --- |
+| GET | `/api/experimental/automation` | Optional `directory`, `sessionID` | null |
+| GET | `/api/experimental/automation/{id}` | None | null |
+| POST | `/api/experimental/automation/{id}/pause` | None | null or exactly `{}` |
+| POST | `/api/experimental/automation/{id}/resume` | None | null or exactly `{}` |
+
+Identifiers match `aut_[A-Za-z0-9_-]{1,124}` and have at most 128 characters.
+The optional list directory is nonblank, control-free and at most 4096 UTF-8
+bytes. Duplicate queries, additional fields, malformed JSON and other
+automation routes are rejected independently by the server and connector.
+Create, delete, run-now and definition updates are not permitted. Both control
+responses contain the authoritative `data` record; an accepted HTTP response
+does not claim that scheduled model/tool work has finished.
+
+Pause/resume use the existing content-free mutation audit as
+`automation_pause`/`automation_resume`. The audit does not record the automation
+definition, prompt, code, shell command or output. Unknown delivery is never
+automatically retried.
 
 ### Creation, prompts and stopping
 
@@ -227,6 +259,78 @@ the response status and refreshes authoritative state.
 All three mutations use the existing owner-authorized, CSRF-protected browser
 relay. A disconnect or timeout does not cause automatic replay. The caller must
 read OpenCode's current state before retrying an unconfirmed operation.
+
+## Computer monitoring
+
+The server uses the authenticated connector channel; browsers cannot supply
+paths or commands for host collection:
+
+```json
+{"type":"monitor","id":"<request-id>","schema":1}
+```
+
+The command permits only these three fields. Its nonce belongs to one live
+connection. At most one sample request is pending, approximately once every
+15 seconds; a pending chat request takes precedence. No new worker thread or
+unbounded background queue is introduced. The native collector bounds local
+OpenCode metadata reads and returns independently available host values even
+when OpenCode is unavailable.
+
+```json
+{
+  "type": "telemetry",
+  "id": "<request-id>",
+  "sample": {
+    "cpu_percent": 37,
+    "memory_total_bytes": 34359738368,
+    "memory_available_bytes": 12884901888,
+    "agents_available": true,
+    "agents_complete": true,
+    "agents": [
+      {"id":"ses_example","project_id":"project_example","directory":"/work/example","name":"Example task","state":"running","parent_id":null}
+    ],
+    "agent_total": 1,
+    "volumes": [{"id":"local-volume-id","path":"/work","total_bytes":1099511627776,"available_bytes":549755813888}],
+    "errors": []
+  }
+}
+```
+
+CPU is an integer percentage or null; the first interval is unknown. Memory
+counts may be null independently. Byte counts and totals must be nonnegative
+safe JSON integers; available capacity cannot exceed reported total capacity.
+Missing information is never represented by a fabricated zero.
+
+There are at most 128 active-agent records and eight volume records. Agent IDs,
+project IDs and parent IDs have a 128-byte UTF-8 limit, names 256, directories
+4096, volume IDs 256 and volume paths 4096. Metadata fields may be null when
+their bounded enrichment is incomplete. Agent state is `busy`, `retry` or
+`running`; idle history is not part of this inventory. A known total may exceed
+the displayed records, in which case `agents_complete` is false. A complete
+snapshot must account for every reported active agent.
+
+The whole telemetry message is limited to 96 KiB. Unknown fields, duplicate
+identities, invalid types, unsupported schema or mismatched/repeated response
+nonces are rejected. Errors are at most 16 fixed codes, never raw local HTTP
+bodies or OS exception text. Replacement connections and revocation cannot
+authorize a late sample from an obsolete connection.
+
+`GET /api/devices/{id}/monitoring?hours=1|24|168` is available only to the owning
+browser account. Responses contain the latest sample, server receipt time,
+online/support/stale status and bounded numeric history. No browser mutation
+endpoint starts collection. Samples become stale after 45 seconds or whenever
+the connection is unavailable. History uses one sample per minute, seven-day
+retention and bounded global storage; display buckets are 60, 300 or 900
+seconds. Sample timestamps retain their actual receipt time. Gaps are not
+interpolated as activity or zero consumption. Latest detail snapshots are
+separately bounded to 512 computers globally; the oldest are pruned when the
+ceiling is reached. Expired records are cleaned up when a new sample arrives.
+
+Historical summaries retain CPU/RAM, total agents, aggregate project/state
+counts and volume capacity. Individual session IDs, session names, prompts and
+message contents are excluded. Aggregate series identifiers are hashed and
+labels are bounded. SQLite capture failure affects monitoring freshness and
+coverage, without replaying or failing an already accepted chat mutation.
 
 ## Event envelope
 

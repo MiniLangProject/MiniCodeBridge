@@ -55,6 +55,42 @@ export function isMainSession(session) {
   return Boolean(session && !session.parentID && !session.parentId);
 }
 
+/** A complete, validated status map; omission is interpreted only by its scope. */
+export function sessionActivitySnapshot(version, payload) {
+  const record = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
+  if (version !== 1 && version !== 2) throw new Error("Unsupported OpenCode activity version.");
+  if (!record(payload) || (version === 2 && (!Object.hasOwn(payload, "data") || Object.keys(payload).some(key => key !== "data")))) {
+    throw new Error("OpenCode returned an unsupported activity snapshot.");
+  }
+  const data = version === 2 ? payload.data : payload;
+  if (!record(data)) throw new Error("OpenCode returned an unsupported activity snapshot.");
+  const entries = Object.entries(data);
+  if (entries.length > 10000) throw new Error("OpenCode returned too many activity records.");
+  const statuses = new Map();
+  for (const [id, value] of entries) {
+    if (!/^ses[A-Za-z0-9_-]{0,125}$/.test(id) || !record(value)) {
+      throw new Error("OpenCode returned an invalid activity record.");
+    }
+    if (version === 2) {
+      if (value.type !== "running" || Object.keys(value).some(key => key !== "type")) {
+        throw new Error("OpenCode returned an unsupported active-session state.");
+      }
+      statuses.set(id, { type: "busy" });
+    } else {
+      if (!["idle", "busy", "retry"].includes(value.type)
+          || Object.keys(value).some(key => !["type", "attempt", "message", "next"].includes(key))
+          || (Object.hasOwn(value, "attempt") && (!Number.isSafeInteger(value.attempt) || value.attempt < 0))
+          || (Object.hasOwn(value, "message") && typeof value.message !== "string")
+          || (Object.hasOwn(value, "next") && (!Number.isFinite(value.next) || value.next < 0))) {
+        throw new Error("OpenCode returned an unsupported session status.");
+      }
+      // Retry details can contain provider errors; the sidebar needs only type.
+      statuses.set(id, { type: value.type });
+    }
+  }
+  return statuses;
+}
+
 export function milliseconds(value) {
   if (typeof value === "number") return value < 100000000000 ? value * 1000 : value;
   if (typeof value === "string") {
@@ -169,6 +205,11 @@ export function operation(version, action, options = {}) {
         ? query(base, options.cursor ? { cursor: options.cursor, limit: 50 } : { project: options.projectID, order: "desc", limit: 50 })
         : scoped(base);
       return { method: "GET", path, body: null };
+    case "activity":
+      if (!modern && (typeof options.directory !== "string" || !options.directory)) {
+        throw new Error("A project directory is required to read session activity.");
+      }
+      return { method: "GET", path: modern ? base + "/active" : scoped(base + "/status"), body: null };
     case "models":
       return { method: "GET", path: modern ? query("/api/model", { "location[directory]": options.directory }) : scoped("/provider"), body: null };
     case "session":

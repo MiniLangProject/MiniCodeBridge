@@ -41,8 +41,14 @@ function allowedQuery(query, scope = "all")
     key = decodeQuery(strings.substr(pair, 0, at))
     value = decodeQuery(strings.substr(pair, at + 1, len(pair) - at - 1))
     if typeof(key) != "string" or typeof(value) != "string" or len(value) > 4096 then return false end if
-    if key != "directory" and key != "location[directory]" and key != "project" and key != "cursor" and key != "limit" and key != "order" and key != "search" and key != "parentID" and key != "archived" and key != "resume" then return false end if
-    if scope != "all" and key != scope then return false end if
+    if scope == "automation" then
+      if key != "directory" and key != "sessionID" then return false end if
+      if key == "directory" and not boundedText(value, 4096) then return false end if
+      if key == "sessionID" and (not identifier(value) or not strings.startsWith(value, "ses")) then return false end if
+    else
+      if key != "directory" and key != "location[directory]" and key != "project" and key != "cursor" and key != "limit" and key != "order" and key != "search" and key != "parentID" and key != "archived" and key != "resume" then return false end if
+      if scope != "all" and key != scope then return false end if
+    end if
     for each prior in seen.toArray()
       if prior == key then return false end if
     end for
@@ -72,6 +78,10 @@ function identifier(value)
   return true
 end function
 
+function automationId(value)
+  return identifier(value) and len(value) > 4 and strings.startsWith(value, "aut_")
+end function
+
 function allowed(method, target)
   if method != "GET" and method != "POST" and method != "PATCH" and method != "DELETE" then return false end if
   if typeof(target) != "string" or len(target) < 1 or len(target) > 8192 then return false end if
@@ -98,7 +108,21 @@ function allowed(method, target)
     if strings.startsWith(path, "/api/") then scope = "none" end if
     if strings.startsWith(path, "/api/session/") and strings.endsWith(path, "/interrupt") then scope = "resume" end if
   end if
+  automationBase = "/api/experimental/automation"
+  automation = path == automationBase or strings.startsWith(path, automationBase + "/")
+  if automation then
+    scope = "none"
+    if method == "GET" and path == automationBase then scope = "automation" end if
+  end if
   if not allowedQuery(query, scope) then return false end if
+  if automation then
+    if path == automationBase then return method == "GET" end if
+    parts = strings.split(path, "/")
+    if len(parts) < 5 or not automationId(parts[4]) then return false end if
+    if method == "GET" then return len(parts) == 5 end if
+    if method != "POST" or len(parts) != 6 then return false end if
+    return parts[5] == "pause" or parts[5] == "resume"
+  end if
   if method == "GET" and (path == "/global/health" or path == "/api/info") then return true end if
   if method == "GET" and (path == "/api/model" or path == "/provider") then return true end if
   current = strings.startsWith(path, "/api/")
@@ -178,12 +202,12 @@ function allowedBody(method, target, body)
   if method == "GET" or method == "DELETE" then return typeof(body) == "void" end if
   path = strings.split(target, "?")[0]
   modern = strings.startsWith(path, "/api/")
-  stop = method == "POST" and (strings.endsWith(path, "/interrupt") or strings.endsWith(path, "/abort"))
-  if stop and typeof(body) == "void" then return true end if
+  noOptions = method == "POST" and (strings.endsWith(path, "/interrupt") or strings.endsWith(path, "/abort") or strings.startsWith(path, "/api/experimental/automation/"))
+  if noOptions and typeof(body) == "void" then return true end if
   if typeof(body) != "string" or len(body) > 1048576 then return false end if
   document = try(json.parse(body))
   if not (document is json.Object) then return false end if
-  if stop then return len(document.keys) == 0 end if
+  if noOptions then return len(document.keys) == 0 end if
   if method == "PATCH" then
     return len(document.keys) == 1 and document.keys[0] == "title" and boundedText(json.get(document, "title"), 4096)
   end if

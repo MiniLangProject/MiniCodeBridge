@@ -4,6 +4,8 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import * as opencode from "../server/minicodebridge/static/opencode.mjs";
 import * as i18n from "../server/minicodebridge/static/i18n.mjs";
+import * as activity from "../server/minicodebridge/static/session-activity.mjs";
+import { renderMonitoringSummary } from "../server/minicodebridge/static/monitoring-view.mjs";
 import { DeviceRequestQueue } from "../server/minicodebridge/static/request-queue.mjs";
 
 const source = await readFile(new URL("../server/minicodebridge/static/app.js", import.meta.url), "utf8");
@@ -12,13 +14,19 @@ const template = await readFile(new URL("../server/minicodebridge/templates/inde
 function workspace(t, version = 2) {
   const dom = new JSDOM(template, { url: "https://bridge.example.test/", pretendToBeVisual: true });
   t.after(() => dom.window.close());
-  const imports = { ...opencode, ...i18n, DeviceRequestQueue, document: dom.window.document, window: dom.window, Option: dom.window.Option };
+  const imports = { ...opencode, ...i18n, ...activity, DeviceRequestQueue, renderMonitoringSummary, document: dom.window.document, window: dom.window, Option: dom.window.Option };
   // Exercise the production controller and DOM; replace only its startup and
   // transport boundary so the test cannot contact a server or create timers.
   const program = source.replace(/^import .*;\n/gm, "").replace(/\nstart\(\);\s*$/, `
     return { state, loadSessions, loadSessionDetails, selectSession, selectProject,
       renderSessions, bindEvents, createConversation, loadMessages,
-      setRelay(value) { relay = value; } };
+      setRelay(value) { relay = (command, options) => {
+        // Optional activity reads are covered independently. Keep these tests
+        // focused on the list/history requests and their source pagination.
+        if (command.path === "/api/session/active") return Promise.resolve({ data: {} });
+        if (command.path.startsWith("/session/status?")) return Promise.resolve({});
+        return value(command, options);
+      }; } };
   `);
   const app = new Function(...Object.keys(imports), program)(...Object.values(imports));
   const project = { id: "project_fixture", name: "Fixture project", directory: "/fixture" };

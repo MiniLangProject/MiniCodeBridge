@@ -43,7 +43,10 @@ def begin(actor_id, device_id, request):
     parts = path.split("/")
     base = 3 if path.startswith("/api/") else 2
     session_id = parts[base] if len(parts) > base else None
-    if request["method"] == "PATCH":
+    if path.startswith("/api/experimental/automation/") and parts[-1] in {"pause", "resume"}:
+        session_id = None
+        operation = "automation_" + parts[-1]
+    elif request["method"] == "PATCH":
         operation = "rename"
     elif request["method"] == "DELETE":
         operation = "delete"

@@ -87,6 +87,33 @@ function main(args)
   test.assertEqual(policy.allowed("POST", "/api/session/s_1/prompt?resume=false"), false, "prompt query is operation-specific")
   test.assertEqual(policy.allowed("POST", "/session?project=other"), false, "v1 creation query only selects directory")
 
+  automation = "/api/experimental/automation"
+  test.assertEqual(policy.allowed("GET", automation), true, "v2 automation list")
+  test.assertEqual(policy.allowed("GET", automation + "?directory=C%3A%5CWork%20Files&sessionID=ses_original"), true, "automation filters retain original directory and session")
+  test.assertEqual(policy.allowed("GET", automation + "/aut_original"), true, "automation detail by original identity")
+  test.assertEqual(policy.allowed("GET", automation + "/aut_" + decode(bytes(124, 97))), true, "automation identifier upper bound")
+  for each suffix in ["?project=p", "?cursor=next", "?limit=50", "?sessionID=aut_other", "?directory=", "?directory=%20", "?directory=%FF", "?sessionID=ses_one&%73essionID=ses_two", "/aut_", "/ses_other", "/aut_%61", "/aut_original?directory=%2Fwork", "/aut_original/pause"]
+    test.assertEqual(policy.allowed("GET", automation + suffix), false, "deny automation read " + suffix)
+  end for
+  test.assertEqual(policy.allowed("GET", automation + "/aut_" + decode(bytes(125, 97))), false, "oversized automation identifier rejected")
+  test.assertEqual(policy.allowed("GET", automation + "?directory=" + decode(bytes(4097, 97))), false, "bounded automation directory")
+  test.assertEqual(policy.allowed("GET", "/api/session?sessionID=ses_original"), false, "automation filter cannot expand session query")
+  test.assertEqual(policy.allowed("GET", "/api/automation"), false, "no invented stable automation route")
+  test.assertEqual(policy.allowed("GET", "/experimental/automation"), false, "no legacy automation route")
+  test.assertEqual(policy.allowed("POST", automation), false, "automation creation is not exposed")
+  test.assertEqual(policy.allowed("POST", automation + "/aut_original/run"), false, "automation manual execution is not exposed")
+  test.assertEqual(policy.allowed("PATCH", automation + "/aut_original"), false, "automation editing is not exposed")
+  test.assertEqual(policy.allowed("DELETE", automation + "/aut_original"), false, "automation deletion is not exposed")
+  for each action in ["pause", "resume"]
+    path = automation + "/aut_original/" + action
+    test.assertEqual(policy.allowedBody("POST", path, void), true, "automation control without body " + action)
+    test.assertEqual(policy.allowedBody("POST", path, "{}"), true, "automation control empty object " + action)
+    test.assertEqual(policy.allowedBody("POST", path, "{\"prompt\":\"replace\"}"), false, "automation control cannot edit definition " + action)
+    test.assertEqual(policy.allowedBody("POST", path, "{\"x\":0,\"\\u0078\":1}"), false, "automation duplicate keys rejected " + action)
+    test.assertEqual(policy.allowedBody("POST", path, "null"), false, "serialized null is not no body " + action)
+    test.assertEqual(policy.allowed("POST", path + "?resume=true"), false, "automation control has no query " + action)
+  end for
+
   projected = catalog.project(2, "{\"location\":{\"directory\":\"/work\"},\"data\":[{\"id\":\"alias\",\"modelID\":\"upstream\",\"providerID\":\"local\",\"name\":\"Local model\",\"enabled\":true,\"cost\":[0.001,1e-3],\"headers\":{\"Authorization\":\"SECRET\"},\"settings\":{\"apiKey\":\"SECRET\"},\"body\":{\"secret\":\"SECRET\"},\"variants\":[{\"id\":\"high\",\"headers\":{\"key\":\"SECRET\"}}]}]}")
   test.assertEqual(strings.contains(projected, "SECRET"), false, "model credentials stay on the computer")
   clean = json.get(json.parse(projected), "data")[0]
