@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectionPage, messageInfo, operation, projectDirectory, projectName, sessionInfo } from "../server/minicodebridge/static/opencode.mjs";
+import { collectionPage, messageInfo, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionInfo, sessionModel } from "../server/minicodebridge/static/opencode.mjs";
 import { DeviceRequestQueue } from "../server/minicodebridge/static/request-queue.mjs";
 
 test("v1 retains the original directory and message parts", () => {
@@ -51,6 +51,83 @@ test("Windows and Linux project paths are named without changing their identity"
   assert.equal(projectDirectory({ canonical: "/new", worktree: "/old" }), "/new");
   assert.throws(() => operation(2, "prompt", { sessionID: "ses_1", text: "  " }), /message/);
   assert.equal(operation(2, "messages", { sessionID: "ses_a/b" }).path.includes("ses_a%2Fb"), true);
+});
+
+test("v2 model catalogs retain selectable aliases and expose display fields only", () => {
+  const list = modelCatalog(2, { data: [
+    { id: "coding-default", modelID: "actual-backend-model", providerID: "local", name: "My local model", enabled: true, headers: { Authorization: "secret" }, variants: [{ id: "high", settings: { apiKey: "secret" } }] },
+    { id: "disabled", providerID: "local", enabled: false },
+    { id: "image", providerID: "local", type: "image" },
+    { id: "coding-default", providerID: "local" },
+  ] });
+  assert.equal(list.length, 1);
+  assert.deepEqual(list[0], { id: "coding-default", providerID: "local", name: "My local model", enabled: true, key: modelKey({ id: "coding-default", providerID: "local" }), variants: ["high"] });
+  assert.equal(JSON.stringify(list).includes("secret"), false);
+  assert.notEqual(modelKey({ providerID: "a/b", id: "c" }), modelKey({ providerID: "a", id: "b/c" }));
+  assert.throws(() => modelCatalog(2, { error: "Unavailable" }), /catalog/);
+});
+
+test("model catalog reads use the actual project scope for each OpenCode version", () => {
+  const directory = "C:\\Projects\\with spaces & symbols";
+  const v2 = new URL("http://local" + operation(2, "models", { directory }).path);
+  assert.equal(v2.pathname, "/api/model");
+  assert.equal(v2.searchParams.get("location[directory]"), directory);
+  assert.equal(v2.searchParams.has("directory"), false);
+  const v1 = new URL("http://local" + operation(1, "models", { directory }).path);
+  assert.equal(v1.pathname, "/provider");
+  assert.equal(v1.searchParams.get("directory"), directory);
+});
+
+test("v1 model catalogs include only connected providers and accept the native projection", () => {
+  const list = modelCatalog(1, { all: [
+    { id: "connected", key: "secret", models: { "coding-model": { name: "Coding", variants: { fast: { temperature: 0.1 } } } } },
+    { id: "offline", models: { unavailable: {} } },
+  ], connected: ["connected"], default: { connected: "coding-model" } });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, "coding-model");
+  assert.deepEqual(list[0].variants, ["fast"]);
+  assert.deepEqual(modelCatalog(1, { data: list }), list);
+});
+
+test("session state and historical messages retain model IDs and variants", () => {
+  const latest = { id: "latest-model", providerID: "local", variant: "high" };
+  const messages = [
+    messageInfo({ id: "old", type: "assistant", model: { id: "old-model", providerID: "local" } }),
+    messageInfo({ id: "switched", type: "model-switched", model: latest }),
+  ];
+  assert.deepEqual(sessionModel(2, { data: { id: "ses_1" } }, messages), latest);
+  assert.deepEqual(sessionModel(2, { model: { id: "saved", providerID: "local" } }, messages), { id: "saved", providerID: "local" });
+  assert.deepEqual(sessionModel(1, {}, [messageInfo({ info: { role: "assistant", providerID: "local", modelID: "v1-model" } })]), { id: "v1-model", providerID: "local" });
+  assert.deepEqual(sessionModel(1, {}, [messageInfo({ info: { role: "user", model: { providerID: "local", modelID: "v1-model" }, variant: "fast" } })]), { id: "v1-model", providerID: "local", variant: "fast" });
+  assert.deepEqual(modelReference(1, { providerID: "local", modelID: "model", variant: "fast" }), { id: "model", providerID: "local", variant: "fast" });
+  assert.equal(sessionModel(2, {}, []), null);
+});
+
+test("v2 model selection uses catalog id while v1 sends modelID with the next prompt", () => {
+  const model = { id: "vendor/alias", providerID: "local", variant: "high" };
+  const selection = operation(2, "model", { sessionID: "ses_local", model });
+  assert.equal(selection.path, "/api/session/ses_local/model");
+  assert.deepEqual(JSON.parse(selection.body), { model });
+  const prompt = operation(1, "prompt", { sessionID: "ses_local", text: "Continue", model, directory: "/work" });
+  assert.deepEqual(JSON.parse(prompt.body), { parts: [{ type: "text", text: "Continue" }], model: { providerID: "local", modelID: "vendor/alias" }, variant: "high" });
+  assert.throws(() => operation(1, "model", { sessionID: "ses_local", model }), /next message/);
+});
+
+test("rename and delete address the original session and restrict mutation payloads", () => {
+  for (const version of [1, 2]) {
+    const options = { sessionID: "ses_original", directory: "/work", title: "A clearer title 🌍" };
+    const rename = operation(version, "rename", options);
+    assert.equal(rename.method, "PATCH");
+    assert.deepEqual(JSON.parse(rename.body), { title: options.title });
+    assert.equal(new URL("http://local" + rename.path).pathname, (version === 2 ? "/api" : "") + "/session/ses_original");
+    const remove = operation(version, "delete", options);
+    assert.equal(remove.method, "DELETE");
+    assert.equal(remove.body, null);
+    assert.equal(remove.path, rename.path);
+    assert.equal(operation(version, "session", options).path, rename.path);
+    assert.throws(() => operation(version, "rename", { ...options, title: "  " }), /title/);
+    assert.throws(() => operation(version, "rename", { ...options, title: "bad\ntitle" }), /title/);
+  }
 });
 
 test("one computer's requests stay serialized even after a view is aborted", async () => {

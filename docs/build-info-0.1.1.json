@@ -1,0 +1,20 @@
+{
+  "project": "MiniCodeBridge",
+  "version": "0.1.1",
+  "compiler": "MiniLang Compiler 1.3.20",
+  "compiler_commit": "bf7dec4c9ef2993b37e02e3de82b21d42928d2e2",
+  "artifacts": [
+    {
+      "file": "minicodebridge-agent",
+      "target": "linux-x64",
+      "bytes": 3589520,
+      "sha256": "a4bb9c161a537f0a13d95dc5ec9bc01ebf96ed281d9ec7a18fd0630ff02b44f0"
+    },
+    {
+      "file": "minicodebridge-agent.exe",
+      "target": "windows-x64",
+      "bytes": 4528128,
+      "sha256": "805ca2acd54caee25e9b5cab0ac3dbdd5a5ae205995586048374a31f7873ebc5"
+    }
+  ]
+}

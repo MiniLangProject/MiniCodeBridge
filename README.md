@@ -12,9 +12,12 @@ by the OpenCode team.
 
 ## Development status
 
-The current development version is `0.1.0.dev3`. It includes account management,
-self-service password changes, device pairing and revocation, an authenticated
-WebSocket relay, and browsing and continuing existing local OpenCode sessions.
+The current server development version is `0.1.0.dev4`, with native connector
+`0.1.1`. It includes account management, self-service password changes, device
+pairing and revocation, an authenticated WebSocket relay, and browsing and
+continuing existing local OpenCode sessions. The browser formats Markdown,
+groups conversation activity, displays and selects models, and can rename or
+delete local sessions.
 See [validation](docs/VALIDATION.md) for what has actually been executed and
 [the roadmap](docs/ROADMAP.md) for remaining work.
 
@@ -44,6 +47,45 @@ embedded passwords or preconfigured remote endpoints.
 The computer must be awake and connected to execute work. Browser disconnection
 does not intentionally cancel already accepted OpenCode work. An uncertain
 request outcome must be reconciled with the local session before resending it.
+
+## Work with your conversations
+
+Chat text supports headings, emphasis, lists, task lists, tables, links,
+blockquotes and fenced code. Use **Copy** on a message to copy its visible text
+as Markdown, or copy an individual code block. Consecutive OpenCode records
+share a response header; reasoning, tool calls and events appear in compact
+expandable activity sections. Running and failed activity stays visible in the
+summary, and the original records remain inspectable.
+
+The model control beside the composer reads available models from the selected
+computer and groups them by provider. OpenCode 2 saves a selection in the local
+session for the next model call. OpenCode 1 applies the selection to messages
+sent from this browser; it does not change the local application's default.
+The interface distinguishes that choice from the model last used in the
+history. Provider configuration and credentials remain in local OpenCode.
+Catalogs follow each session's directory, including separate worktrees. If a
+model change has an uncertain result, the browser reads the session again;
+sending stays disabled if the actual model still cannot be confirmed.
+
+Use **Rename** in the conversation header to update its actual OpenCode title.
+**Delete** asks for confirmation, then removes that local conversation and its
+child conversations, including their chat history. There is no undo in the
+bridge. See [OpenCode compatibility](docs/OPENCODE_COMPATIBILITY.md) for API
+differences and the remaining limits of the mirror.
+
+### Upgrade an existing installation
+
+Update the server and rebuild the native connector as version `0.1.1` to enable
+model selection, renaming and deletion. Connector `0.1.0` rejects those newly
+exposed operations, and the browser shows an update hint. Stop the old
+`connect` process before replacing its executable, then start `connect` again
+with the same configuration and local OpenCode password environment variable.
+See the [connector upgrade instructions](client/README.md#upgrade-from-010).
+
+This update requires no database migration or re-pairing. Keep the existing
+server database, signing secret and connector configuration. Markdown and the
+chat layout are served with the server update; the new local operations also
+require the connector update.
 
 ## Change your password
 
@@ -118,7 +160,20 @@ shared routing layer and are a later milestone.
 ```sh
 python -m pip install -e '.[test]'
 pytest
+npm ci
+npm test
 ```
+
+The JavaScript checks require a Node.js version matching `package.json`:
+`^22.22.2 || ^24.15.0 || >=26.0.0`. Node.js and the installed npm dependencies
+are development tools. The running Flask application serves the committed
+browser modules directly; Markdown dependencies are vendored with licenses and
+do not load from a runtime CDN.
+
+For the optional Chromium check of the actual Flask UI, see
+[browser acceptance checks](tests/browser/README.md). It covers model and
+session operations, failure recovery and desktop/mobile layout with controlled
+local responses.
 
 Connector compilation is separate from the Python server. A MiniLang compiler
 and its matching `std/` library are needed to build it; the built connector does

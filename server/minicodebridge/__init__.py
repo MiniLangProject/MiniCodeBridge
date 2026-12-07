@@ -31,7 +31,7 @@ from . import db
 from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, validate_request
 
 
-__version__ = "0.1.0.dev3"
+__version__ = "0.1.0.dev4"
 
 
 class RateLimiter:
@@ -519,8 +519,21 @@ def create_app(config: dict | None = None) -> Flask:
             if not isinstance(hello, dict) or hello.get("type") != "hello" or type(hello.get("protocol")) is not int or hello["protocol"] != 1:
                 ws.close(reason=1008, message="Protocol 1 hello is required.")
                 return
+            for field, maximum in [("version", 64), ("platform", 32)]:
+                value = hello.get(field)
+                if (
+                    not isinstance(value, str) or not value.strip() or len(value) > maximum
+                    or any(ord(c) < 32 or ord(c) == 127 for c in value)
+                ):
+                    raise ValueError(f"Invalid connector {field}.")
+                # SQLite cannot store malformed Unicode, and metadata must not
+                # turn an otherwise bounded hello into an internal error.
+                value.encode("utf-8")
             connection = AgentConnection(device_id, ws)
-            bridge.attach(connection, lambda: db.device_authorized(device_id))
+            bridge.attach(connection, lambda: db.refresh_agent_metadata(
+                device_id, g.agent["user_id"], g.agent["token_hash"],
+                hello["version"].strip(), hello["platform"].strip(),
+            ))
             last_touch = 0
             while not connection.closed:
                 if not db.device_authorized(device_id):

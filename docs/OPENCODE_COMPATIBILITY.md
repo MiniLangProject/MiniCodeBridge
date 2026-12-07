@@ -4,7 +4,12 @@ MiniCodeBridge is an independent client of an existing local OpenCode service.
 Use the same service and operating-system account as your local OpenCode UI.
 The bridge retains the original project, session and message IDs.
 
-## Initial browser adapter
+## Browser adapter
+
+This document describes server `0.1.0.dev4` with native connector `0.1.1`.
+The newer connector is required for model catalogs, model selection, renaming
+and deletion. Upgrading keeps the existing pairing and database; the wire
+protocol remains version 1.
 
 The browser probes `GET /api/info` for OpenCode 2. If the route is absent, it
 checks the legacy `GET /global/health` endpoint and uses the OpenCode 1 adapter.
@@ -16,9 +21,14 @@ silently select a different API version.
 |---|---|---|
 | Projects | `GET /project` | `GET /api/project?archived=true` |
 | Sessions | `GET /session?directory=…` | `GET /api/session?project=…` |
+| Session state | `GET /session/{id}?directory=…` | `GET /api/session/{id}` |
 | History | `GET /session/{id}/message?directory=…` | `GET /api/session/{id}/message` |
+| Models | `GET /provider?directory=…` | `GET /api/model?location[directory]=…` |
 | Create session | `POST /session?directory=…` | `POST /api/session`, body includes `location.directory` |
 | Send prompt | `POST /session/{id}/prompt_async?directory=…`, text in `parts` | `POST /api/session/{id}/prompt`, body includes `text` |
+| Select model | `model: {providerID, modelID}` on the next prompt | `POST /api/session/{id}/model`, body `{model: {id, providerID, variant?}}` |
+| Rename | `PATCH /session/{id}?directory=…`, body `{title}` | `PATCH /api/session/{id}`, body `{title}` |
+| Delete session and descendants | `DELETE /session/{id}?directory=…` | `DELETE /api/session/{id}` |
 | Stop execution | `POST /session/{id}/abort?directory=…` | `POST /api/session/{id}/interrupt?resume=false` |
 
 The V2 prompt body uses an optional `msg_…` message ID. The documented API
@@ -28,6 +38,54 @@ and explains that delivery is unconfirmed.
 
 V2 create and prompt responses are acknowledgements. A successful response
 does not mean that OpenCode has finished working.
+
+## Model display and selection
+
+The composer loads the selected project's model catalog from local OpenCode.
+Choices are grouped by provider. If no model is explicitly selected, the
+interface says **OpenCode default** and reports the last-used model from history
+when available. Historical response headers show the model/provider supplied
+by that message; a current selection does not relabel old responses.
+
+For **OpenCode 2**, choosing a model updates the authoritative `session.model`
+through the dedicated endpoint. It applies to the next model call, including
+subsequent activity in the same local session. The browser rereads session state
+to pick up changes made elsewhere. The reference uses the catalog's selectable
+`id`, not a model's upstream `modelID`. A successful model change, rename or
+deletion can return HTTP 204 with no body.
+
+For **OpenCode 1**, the picker is a prompt override in this browser. The next
+message carries `model: {providerID, modelID}`; the choice remains in this page's
+memory for later messages until changed or the page is reloaded. Choosing
+**OpenCode default** omits the override. This does not mutate a global setting
+or persist a default model on the local session. The last-used model from
+history is distinct from this pending choice. If a variant is supplied through
+the adapter, V1 puts `variant` at the prompt's top level; V2 includes it inside
+the model reference.
+
+The native connector reduces both catalog responses to display fields before
+they leave the computer: `id`, `providerID`, `name`, `enabled`, and variant IDs.
+It omits disabled/non-chat models and V1 providers that are not connected.
+Provider secrets, headers, options, custom request bodies, costs and upstream
+model IDs are not included. Catalog errors use generic bodies. Configure
+providers in local OpenCode, then use the model refresh control in the browser.
+
+## Renaming and deleting conversations
+
+**Rename** in the header changes the actual local session title. The bridge
+only accepts `{title}` for this operation, even though upstream PATCH endpoints
+can support other settings. Titles must be nonempty, contain no control
+characters, and fit in 4096 UTF-8 bytes.
+
+**Delete** opens a confirmation dialog naming the selected conversation and
+warning that its chat history and child conversations will be removed. Both
+API versions delete descendant sessions as well. This is a local OpenCode
+deletion with no bridge undo. The browser removes the affected loaded entries
+after a confirmed success and refreshes the session list.
+
+Model changes, renames and deletions follow the same no-replay rule as prompts.
+After a timeout or disconnect, first reread the local state: the operation may
+already have taken effect. Existing device ownership and CSRF checks apply.
 
 ## Pagination and refresh
 
@@ -59,19 +117,35 @@ token-by-token streaming.
 
 ## Rendering and current boundaries
 
-The initial UI renders both legacy `info`/`parts` messages and V2 `type`/`content`
-messages. Text and fenced code are rendered as text nodes. Tool calls show
-their structured inputs, outputs and status in expandable sections. Unknown
-parts and conversation events remain inspectable as structured text.
+The UI renders both legacy `info`/`parts` messages and V2 `type`/`content`
+messages. Markdown supports headings, paragraphs, emphasis, links, lists,
+read-only task checkboxes, tables, blockquotes, inline code and fenced code.
+Messages can copy their visible source Markdown; code fences have a separate
+copy button and language label. Code syntax highlighting is not included.
+
+Consecutive assistant records share a header, and adjacent reasoning, tool
+calls and status events form a compact expandable activity section. Running and
+failed activity remains visible in its summary. Tool details include structured
+inputs and both V1 `state.output` and V2 `state.content`. Unknown parts and
+events remain inspectable as text. Visual grouping keeps original record IDs
+and order; it does not combine or change messages in OpenCode. Open/closed
+activity state is retained during polling.
+
+Marked and DOMPurify are vendored and served by Flask without a runtime CDN.
+Raw HTML in Markdown is escaped and generated markup is sanitized. Only safe
+link schemes are clickable; images are shown as explicit links and are not
+fetched automatically. See [the vendored dependencies](../server/minicodebridge/static/vendor/README.md).
 
 This is not yet a complete replacement for every OpenCode UI feature:
 
-- The first UI does not provide permission/form approval controls.
+- The UI does not provide permission/form approval controls.
 - File attachments are identified but are not downloaded or uploaded.
-- Model selection, plugin UI panels, terminals, diffs, renaming, archiving and
-  deleting sessions need dedicated UI controls.
-- Markdown is displayed safely as text with code fences; full Markdown
-  formatting and syntax highlighting are not included yet.
+- Provider configuration, a separate model-variant selector, and resetting an
+  explicit V2 session model to its default are not exposed in the browser.
+- Plugin UI panels, terminals, rich diffs and archiving need dedicated controls;
+  child-session navigation is not a complete hierarchy view.
+- Native event forwarding and token-by-token streaming remain incomplete; the
+  native connector currently refreshes through RPC polling.
 - No offline transcript copy is kept on the server.
 
 OpenCode 2 currently describes several endpoints as experimental. Adapter tests
@@ -86,8 +160,18 @@ versions during integration testing.
   2026-12-06. In particular, V2 `interrupt` takes `resume` in the query.
 - [Official client examples](https://opencode.ai/docs/build/client/)
 - [OpenCode 1 documentation](https://opencode.ai/v1/docs)
+- [Legacy API type definitions](https://github.com/anomalyco/opencode/blob/v1/packages/sdk/js/src/v2/gen/types.gen.ts)
+- [Legacy session deletion implementation](https://github.com/anomalyco/opencode/blob/v1/packages/opencode/src/session/session.ts)
 
-The JavaScript adapter is in
-`server/minicodebridge/static/opencode.mjs`. Run its regression checks with:
+The JavaScript adapter is in `server/minicodebridge/static/opencode.mjs`.
+From the repository root, install the pinned development dependencies and run
+the adapter, Markdown and rendering checks:
 
-    node --test tests/test_opencode.mjs
+```sh
+npm ci
+npm test
+```
+
+Use the Node.js engine range in `package.json`:
+`^22.22.2 || ^24.15.0 || >=26.0.0`. These checks are development tools; production
+Flask and native connector processes do not need Node.js.

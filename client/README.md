@@ -4,9 +4,13 @@ This component is written in MiniLang and targets **Windows x64** and **Linux x6
 
 ## Current functionality
 
+Current native connector version: **`0.1.1`**, wire protocol **1**.
+
 - Register with a short-lived portal pairing code over HTTPS.
 - Keep an authenticated, outbound WSS connection to the portal.
-- Relay a small allowlist of project/session/chat HTTP operations to a fixed local OpenCode endpoint, preserving its original IDs and response bodies.
+- Relay a small allowlist of project/session/chat HTTP operations to a fixed local OpenCode endpoint, preserving its original IDs and ordinary response bodies.
+- Read available model names and IDs, select an OpenCode 2 session model, rename a session, and delete a session and its child conversations. OpenCode 1 model choices are carried with prompts.
+- Project model catalogs to display fields on the computer before sending them to the portal; provider credentials, headers and request options stay local.
 - Validate server certificates and hostnames, mask client WebSocket frames, handle fragmented text frames and Ping/Pong, bound input sizes, and reconnect with backoff.
 - Store pairing credentials in an owner-only file on Linux and with per-user Windows DPAPI encryption on Windows.
 - Read the local OpenCode password from an environment variable; do not send it to the portal.
@@ -30,6 +34,29 @@ python3 build.py --compiler /path/to/mlc --stdlib /path/to/compiler-package --ta
 `--stdlib` is the directory containing `std/`. Outputs are `build/minicodebridge-agent`, `build/minicodebridge-agent.exe`, and a `build-info.json` manifest with compiler revision and SHA-256 values. On Windows run the same helper with `python` or use `build.ps1`. Cross-compilation of a Windows executable is not a Windows runtime test.
 
 Linux TLS/crypto uses `libssl.so.3` and `libcrypto.so.3`, along with the system CA store. Windows uses Schannel and BCrypt. TLS 1.2 is the minimum, with stronger versions negotiated where available. CPU architectures other than x64 and musl distributions are outside this first target matrix.
+
+## Upgrade from 0.1.0
+
+Server `0.1.0.dev4` adds model selection and conversation management. These new
+operations require connector `0.1.1`; `0.1.0` deliberately rejects them under
+its earlier allowlist. The browser displays an update hint for that version.
+
+Stop the existing `connect` process before replacing its executable, especially
+on Windows where a running executable cannot normally be overwritten. Update
+the source checkout and rebuild with the commands above. Check the resulting
+version, then restart the connector:
+
+```sh
+./build/minicodebridge-agent version
+./build/minicodebridge-agent connect
+```
+
+On Windows, run `client\build\minicodebridge-agent.exe version` and
+`client\build\minicodebridge-agent.exe connect` from the repository root.
+Use the same `--config` option if you previously selected a custom file, and
+restore the local OpenCode password environment variable in the new process.
+Keep the existing configuration and run as the same operating-system user.
+No re-pairing, `--replace`, token reset or server database migration is needed.
 
 ## Pair and run
 
@@ -66,9 +93,25 @@ For a local development server only, pairing with `--allow-http-loopback` permit
 
 The connector processes one RPC at a time; the matching server must allow only one in-flight request per device. Local TCP connects time out after three seconds. Once connected, each HTTP exchange has a ten-second absolute I/O deadline and shorter per-call timeouts, so the connector returns to WebSocket Ping/Pong handling promptly. Large or slow replies fail with an explicit error. The UI should use OpenCode's asynchronous prompt endpoint for long-running work.
 
-An HTTP or WSS failure never replays a prompt. A local failure after sending may mean that OpenCode already accepted the request. The response reports unknown delivery, and the caller must reload the actual session before deciding to send anything again. Ordinary reconnects re-establish only the transport.
+An HTTP or WSS failure never replays a mutation. A local failure after sending may mean that OpenCode already accepted a prompt, model change, rename or deletion. The response reports unknown delivery, and the caller must reload the actual session state before deciding to send anything again. Ordinary reconnects re-establish only the transport.
 
 Limits: 64 KiB HTTP headers, 4 MiB local HTTP response bodies, 1 MiB relayed request bodies, 8 MiB complete WebSocket messages, 128-character identifiers, and bounded JSON envelope nesting. The server and connector independently reject credential/configuration routes, arbitrary URLs, encoded path traversal, unsupported methods and unsupported query parameters.
+
+Session updates accept only a nonempty `title` of at most 4096 UTF-8 bytes,
+without control characters. They cannot modify upstream permission or other
+session settings. V2 model changes accept only a model reference with `id`,
+`providerID` and an optional `variant`. A deletion has no request body and
+removes the real local session and its descendants; the browser asks for
+confirmation before dispatch. The exact routes and limits are in
+[the bridge protocol](../docs/PROTOCOL.md).
+
+Both model catalog routes are projected into a common list of selectable model
+IDs, provider IDs, names and variant IDs. Disabled/non-chat models and legacy
+providers that are not connected are omitted. Raw provider options, API headers,
+credentials, model request bodies and pricing metadata are never forwarded by
+these catalog operations. The 4 MiB local response limit still applies. An
+invalid catalog fails with `model_catalog_invalid`; upstream catalog errors keep
+their HTTP status but use a generic body.
 
 ## Development checks
 

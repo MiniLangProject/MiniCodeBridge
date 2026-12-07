@@ -1,5 +1,6 @@
-import { collectionPage, messageInfo, milliseconds, operation, projectDirectory, projectName, sessionInfo, unwrap } from "./opencode.mjs";
+import { collectionPage, messageInfo, milliseconds, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionInfo, sessionModel, unwrap } from "./opencode.mjs";
 import { DeviceRequestQueue } from "./request-queue.mjs";
+import { renderConversation } from "./chat-view.mjs";
 
 const $ = (id) => document.getElementById(id);
 const requestQueue = new DeviceRequestQueue();
@@ -12,6 +13,9 @@ const state = {
   creating: false, olderLoaded: false, source: null, eventTimer: null, lastRender: "",
   pairingExpiry: 0, pairingTimer: null, pairingBusy: false, retryCandidate: null,
   passwordBusy: false,
+  models: [], modelsFor: "", modelsBusy: null, modelsRevision: 0, modelError: "", modelBusy: null,
+  modelChoices: new Map(), detailBusy: null, sessionAction: null, renameTarget: null,
+  uncertainModels: new Set(),
 };
 
 class APIError extends Error {
@@ -130,6 +134,7 @@ function nextScope() {
   state.messagesBusy = null;
   state.sessionsBusy = null;
   state.projectsBusy = null;
+  state.detailBusy = null;
   clearTimeout(state.eventTimer);
   return state.scope;
 }
@@ -146,6 +151,8 @@ function resetConversation() {
   $("composer-form").hidden = true;
   $("prompt-input").value = "";
   $("refresh-chat-button").disabled = true;
+  $("rename-session-button").hidden = true;
+  $("delete-session-button").hidden = true;
   notice("workspace-notice");
   updateComposer();
 }
@@ -254,6 +261,9 @@ async function refreshDevices() {
       $("session-list").replaceChildren(node("p", "sidebar-hint", "The computer must be online to load its conversations."));
     } else if (old && state.device?.online && !state.device.revoked && !old.online) {
       await selectDevice(state.device.id);
+    } else if (old && state.device?.online && old.version !== state.device.version) {
+      state.modelsFor = "";
+      if (state.session) loadModels(true).catch((error) => handleError(error, "workspace-notice"));
     } else if (!old && state.devices.length === 1 && state.devices[0].online && !state.devices[0].revoked) {
       await selectDevice(state.devices[0].id);
     }
@@ -302,6 +312,11 @@ async function selectDevice(id) {
   state.projects = [];
   state.sessions = [];
   state.version = 0;
+  state.models = [];
+  state.modelsFor = "";
+  state.modelsBusy = null;
+  state.modelsRevision += 1;
+  state.modelError = "";
   state.sessionCursor = null;
   state.sessionPages = 1;
   resetConversation();
@@ -383,6 +398,11 @@ async function refreshProjects() {
 async function selectProject(id) {
   const scope = nextScope();
   state.project = state.projects.find((project) => project.id === id) || null;
+  state.models = [];
+  state.modelsFor = "";
+  state.modelsBusy = null;
+  state.modelsRevision += 1;
+  state.modelError = "";
   state.sessions = [];
   state.sessionCursor = null;
   state.sessionPages = 1;
@@ -459,9 +479,10 @@ async function loadSessions(more = false) {
     state.sessionPages = more ? state.sessionPages + loadedPages : loadedPages;
     if (state.session) {
       const updated = state.sessions.find((session) => session.id === state.session.id);
-      if (updated) { state.session = updated; $("conversation-title").textContent = updated.title; }
+      if (updated) { state.session = { ...state.session, ...updated }; $("conversation-title").textContent = updated.title; }
     }
     renderSessions();
+    updateComposer();
   } finally {
     if (state.sessionsBusy === scope) state.sessionsBusy = null;
     $("more-sessions").disabled = false;
@@ -469,7 +490,8 @@ async function loadSessions(more = false) {
 }
 
 async function selectSession(session) {
-  nextScope();
+  const scope = nextScope();
+  state.modelError = "";
   resetConversation();
   state.session = session;
   $("workspace-empty").hidden = true;
@@ -485,76 +507,10 @@ async function selectSession(session) {
   updateComposer();
   renderSessions();
   await loadMessages();
-}
-
-function appendText(parent, text) {
-  if (typeof text !== "string") return;
-  const fence = String.fromCharCode(96).repeat(3);
-  const sections = text.split(fence);
-  for (let index = 0; index < sections.length; index += 1) {
-    const part = sections[index];
-    if (!part) continue;
-    if (index % 2) {
-      const newline = part.indexOf("\n");
-      const content = newline >= 0 ? part.slice(newline + 1) : part;
-      const pre = node("pre");
-      pre.append(node("code", "", content.replace(/\n$/, "")));
-      parent.append(pre);
-    } else parent.append(node("div", "message-text", part));
-  }
-}
-
-function jsonText(value) {
-  if (typeof value === "string") return value;
-  return value == null ? "" : JSON.stringify(value, null, 2);
-}
-
-function detailsBlock(title, value) {
-  const details = node("details", "tool-block");
-  details.append(node("summary", "", title));
-  const pre = node("pre");
-  pre.append(node("code", "", jsonText(value)));
-  details.append(pre);
-  return details;
-}
-
-function renderMessage(record) {
-  const item = node("article", "message" + (record.role === "user" ? " user" : ""));
-  item.dataset.messageId = record.id;
-  const avatar = node("span", "message-avatar", record.role === "user" ? "YOU" : record.role === "assistant" ? "OC" : "·");
-  avatar.setAttribute("aria-hidden", "true");
-  const content = node("div");
-  const meta = node("div", "message-meta");
-  meta.append(node("span", "message-role", record.role === "assistant" ? "OpenCode" : record.role === "user" ? "You" : record.role.replaceAll("-", " ")));
-  if (record.time) meta.append(node("time", "message-time", new Date(record.time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })));
-  const body = node("div", "message-body");
-  for (const part of record.parts) {
-    if (part.type === "text") appendText(body, part.text);
-    else if (part.type === "reasoning") body.append(detailsBlock("Reasoning", part.text));
-    else if (part.type === "tool") {
-      const toolState = part.state || {};
-      const detail = node("details", "tool-block");
-      detail.append(node("summary", "", (part.tool || part.name || "Tool") + " · " + (toolState.status || "pending")));
-      for (const [label, value] of [["Input", toolState.input], ["Output", toolState.output ?? toolState.content ?? toolState.error]]) {
-        if (value == null) continue;
-        const pre = node("pre");
-        pre.append(node("code", "", jsonText(value)));
-        detail.append(node("p", "tool-label", label), pre);
-      }
-      body.append(detail);
-    } else if (part.type === "file") {
-      body.append(node("div", "attachment", "Attachment · " + (part.filename || part.name || part.mime || "File")));
-    } else {
-      body.append(detailsBlock(part.type || "Message data", part));
-    }
-  }
-  if (!record.parts.length) {
-    if (record.role === "assistant") body.append(node("p", "message-note", "No text has been recorded for this response yet."));
-    body.append(detailsBlock("Conversation event", record.source));
-  }
-  content.append(meta, body);
-  item.append(avatar, content);
-  return item;
+  if (scope !== state.scope) return;
+  await loadSessionDetails();
+  if (scope !== state.scope) return;
+  await loadModels();
 }
 
 function renderMessages(older = false) {
@@ -572,11 +528,9 @@ function renderMessages(older = false) {
   const beforeTop = scroll.scrollTop;
   const nearBottom = beforeHeight - beforeTop - scroll.clientHeight < 120;
   const target = $("message-list");
-  const fragment = document.createDocumentFragment();
   if (!records.length) {
-    fragment.append(node("p", "sidebar-hint", "This conversation is empty. Send a message to begin."));
-  } else for (const record of records) fragment.append(renderMessage(record));
-  target.replaceChildren(fragment);
+    target.replaceChildren(node("p", "sidebar-hint", "This conversation is empty. Send a message to begin."));
+  } else renderConversation(target, records);
   if (older) scroll.scrollTop = beforeTop + (scroll.scrollHeight - beforeHeight);
   else if (nearBottom || beforeHeight <= scroll.clientHeight + 20) scroll.scrollTop = scroll.scrollHeight;
   else scroll.scrollTop = beforeTop;
@@ -616,6 +570,7 @@ async function loadMessages(older = false) {
     state.messagePages = older ? state.messagePages + loadedPages : loadedPages;
     if (older) state.olderLoaded = true;
     renderMessages(older);
+    renderModelPicker();
     $("sync-status").textContent = "Updated " + new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   } finally {
     if (state.messagesBusy === scope) state.messagesBusy = null;
@@ -625,18 +580,329 @@ async function loadMessages(older = false) {
 
 async function refreshConversation() {
   if (!state.session) return;
-  const session = state.session;
-  // A resync deliberately starts from the authoritative history again.
-  await selectSession(session);
+  notice("workspace-notice");
+  // Both reads replace their local snapshot while keeping drafts/disclosures.
+  await loadSessionDetails(true);
+  await loadMessages();
 }
 
 function updateComposer() {
   const enabled = Boolean(state.session && state.device?.online && !state.device.revoked && state.version);
-  $("prompt-input").disabled = !enabled;
-  $("send-button").disabled = !enabled || state.promptBusy || !$("prompt-input").value.trim();
+  $("prompt-input").disabled = !enabled || state.sessionAction?.kind === "delete";
+  $("send-button").disabled = !enabled || state.promptBusy || Boolean(state.modelBusy || state.sessionAction) || state.uncertainModels.has(draftKey()) || !$("prompt-input").value.trim();
   $("abort-button").disabled = !enabled;
   $("new-chat-button").disabled = !state.project || !state.device?.online || state.creating;
   $("composer-hint").textContent = state.promptBusy ? "Waiting for OpenCode to accept the message…" : enabled ? "Ctrl / ⌘ + Enter to send" : "Connect this computer to send a message.";
+  for (const id of ["rename-session-button", "delete-session-button"]) {
+    $(id).hidden = !state.session;
+    $(id).disabled = !enabled || !conversationControlsAvailable() || Boolean(state.sessionAction || state.modelBusy || state.promptBusy);
+    $(id).title = conversationControlsAvailable() ? "" : "Update this computer's MiniCodeBridge connector to use conversation controls.";
+  }
+  $("delete-session-button").textContent = state.sessionAction?.kind === "delete" ? "Deleting…" : "Delete";
+  renderModelPicker();
+}
+
+function conversationControlsAvailable() {
+  // 0.1.0 connectors deliberately reject the newly exposed operations.
+  return Boolean(state.device && state.device.version !== "0.1.0");
+}
+
+function modelScope() {
+  return state.device && state.project ? JSON.stringify([state.device.id, state.version, state.session?.directory || projectDirectory(state.project)]) : "";
+}
+
+function availableModels() {
+  return state.modelsFor === modelScope() ? state.models : [];
+}
+
+function chronologicalMessages() {
+  return state.version === 2
+    ? [...state.messages.values()].reverse()
+    : [...state.messages.values()].sort((a, b) => a.time - b.time);
+}
+
+function selectedModel() {
+  if (!state.session) return null;
+  if (state.uncertainModels.has(draftKey())) return null;
+  if (state.modelBusy?.key === draftKey()) return state.modelBusy.model;
+  if (state.version === 1) return state.modelChoices.get(draftKey()) || null;
+  return modelReference(state.version, state.session.model);
+}
+
+function modelLabel(model) {
+  if (!model) return "OpenCode default";
+  const found = availableModels().find((item) => item.providerID === model.providerID && item.id === model.id);
+  return (found?.name || model.id) + " · " + model.providerID + (model.variant ? " · " + model.variant : "");
+}
+
+function renderModelPicker() {
+  const select = $("model-select");
+  const models = availableModels();
+  const current = selectedModel();
+  const currentKey = current ? modelKey(current) : "";
+  const uncertain = state.uncertainModels.has(draftKey());
+  const stamp = JSON.stringify([modelScope(), state.modelsFor, state.modelsRevision, currentKey, state.version, uncertain]);
+  // Updating an open native select would interrupt keyboard/touch selection.
+  if (select.dataset.optionsKey !== stamp && (document.activeElement !== select || state.modelBusy)) {
+    const placeholder = new Option(uncertain ? "Model not confirmed" : "OpenCode default", "");
+    placeholder.disabled = state.version === 2 && Boolean(current);
+    select.replaceChildren(placeholder);
+    const groups = new Map();
+    let hasCurrent = !current;
+    for (const model of models) {
+      if (model.enabled === false) continue;
+      let group = groups.get(model.providerID);
+      if (!group) {
+        group = document.createElement("optgroup");
+        group.label = model.providerID;
+        groups.set(model.providerID, group);
+        select.append(group);
+      }
+      const key = modelKey(model);
+      const option = new Option(model.name || model.id, key);
+      group.append(option);
+      if (key === currentKey) hasCurrent = true;
+    }
+    if (current && !hasCurrent) {
+      const option = new Option(modelLabel(current) + " (current)", currentKey);
+      // The saved model remains visible even if it is absent from the catalog.
+      select.add(option);
+    }
+    select.value = currentKey;
+    select.dataset.optionsKey = stamp;
+  }
+  const usable = Boolean(state.session && state.device?.online && !state.device.revoked && conversationControlsAvailable());
+  select.disabled = !usable || Boolean(state.modelsBusy || state.modelBusy || state.sessionAction || state.promptBusy) || !models.some((model) => model.enabled !== false);
+  $("model-refresh").disabled = !usable || Boolean(state.modelsBusy || state.modelBusy || state.sessionAction);
+  const status = $("model-status");
+  status.classList.toggle("model-error", Boolean(state.modelError || uncertain));
+  let text;
+  if (!state.session) text = "Choose a conversation to see its model.";
+  else if (!conversationControlsAvailable()) text = "Update this computer's MiniCodeBridge connector to enable model and conversation controls.";
+  else if (state.modelBusy) text = uncertain ? "Checking the session model in OpenCode…" : "Saving model in OpenCode…";
+  else if (uncertain) text = "The session model could not be confirmed. Refresh the conversation before sending a message.";
+  else if (state.modelsBusy) text = "Loading models from this computer…";
+  else if (state.modelError) text = state.modelError;
+  else if (current) text = state.version === 1 ? "Selected for your next message · " + modelLabel(current) : "Session model · " + modelLabel(current);
+  else {
+    const last = sessionModel(state.version, state.session, chronologicalMessages());
+    text = last ? "OpenCode default · Last used: " + modelLabel(last) : "OpenCode will choose its configured default model.";
+  }
+  if (status.textContent !== text) status.textContent = text;
+}
+
+async function loadModels(force = false) {
+  if (!state.session || !state.device?.online || !conversationControlsAvailable()) { renderModelPicker(); return; }
+  const key = modelScope();
+  if (!key || (!force && state.modelsFor === key) || state.modelsBusy?.key === key) { renderModelPicker(); return; }
+  const pending = { key };
+  state.modelsBusy = pending;
+  state.modelError = "";
+  renderModelPicker();
+  try {
+    const version = state.version;
+    const response = await relay(operation(version, "models", { directory: state.session.directory || projectDirectory(state.project) }), {
+      deviceID: state.device.id, signal: null,
+    });
+    if (modelScope() !== key) return;
+    state.models = modelCatalog(version, response);
+    state.modelsFor = key;
+    state.modelsRevision += 1;
+    if (!state.models.some((model) => model.enabled !== false)) state.modelError = "No available models were reported. Configure a provider in local OpenCode, then refresh models.";
+  } catch (error) {
+    if (modelScope() !== key || error.name === "AbortError" || error.status === 401) return;
+    state.modelError = error.status === 403
+      ? "Model access was rejected. Update this computer's MiniCodeBridge connector and refresh models."
+      : "Could not load models: " + error.message;
+  } finally {
+    if (state.modelsBusy === pending) state.modelsBusy = null;
+    renderModelPicker();
+  }
+}
+
+async function loadSessionDetails(force = false) {
+  if (!state.session || !state.device?.online) return false;
+  const scope = state.scope;
+  if (!force && state.detailBusy?.scope === scope) return false;
+  const pending = { scope };
+  state.detailBusy = pending;
+  const id = state.session.id;
+  const key = draftKey();
+  try {
+    const response = await relay(operation(state.version, "session", {
+      sessionID: id, directory: state.session.directory || projectDirectory(state.project),
+    }));
+    if (scope !== state.scope || state.session?.id !== id) return false;
+    const current = sessionInfo(response);
+    state.session = current;
+    if (state.uncertainModels.delete(key)) state.modelError = "";
+    state.sessions = state.sessions.map((session) => session.id === id ? current : session);
+    $("conversation-title").textContent = current.title;
+    renderSessions();
+    updateComposer();
+    if (state.modelsFor !== modelScope()) await loadModels();
+    return true;
+  } catch (error) {
+    if (scope !== state.scope || error.name === "AbortError") return false;
+    if (error.status === 404) {
+      nextScope();
+      resetConversation();
+      state.sessions = state.sessions.filter((session) => session.id !== id);
+      renderSessions();
+      empty("This conversation is no longer available.", "It may have been deleted in OpenCode. Choose another conversation from the sidebar.");
+    } else if (!state.uncertainModels.has(key)) handleError(error, "workspace-notice");
+    return false;
+  } finally { if (state.detailBusy === pending) state.detailBusy = null; }
+}
+
+async function refreshModels() {
+  const scope = state.scope;
+  await loadSessionDetails(true);
+  if (scope === state.scope) await loadModels(true);
+}
+
+function mutationOutcomeUnknown(error) {
+  return !error.status || error.status === 408 || error.status >= 500;
+}
+
+function mutationError(error, action) {
+  if (mutationOutcomeUnknown(error)) {
+    return "The " + action + " result could not be confirmed. Refresh the conversation before trying again.";
+  }
+  if (error.status === 403) return "OpenCode rejected the operation. Check access and update this computer's MiniCodeBridge connector.";
+  return error.message || "The operation failed.";
+}
+
+async function changeModel() {
+  if (!state.session || !state.device?.online || state.modelBusy || state.sessionAction || state.promptBusy) return;
+  const value = $("model-select").value;
+  const model = availableModels().find((item) => item.enabled !== false && modelKey(item) === value);
+  if (value && !model) { renderModelPicker(); return; }
+  const chosen = model ? { id: model.id, providerID: model.providerID } : null;
+  const key = draftKey();
+  if (state.version === 1) {
+    state.modelChoices.set(key, chosen);
+    state.modelError = "";
+    updateComposer();
+    return;
+  }
+  if (!chosen) { renderModelPicker(); return; }
+  const scope = state.scope;
+  const pending = { key, model: chosen };
+  state.modelBusy = pending;
+  state.modelError = "";
+  updateComposer();
+  try {
+    await relay(operation(state.version, "model", { sessionID: state.session.id, model: chosen }), {
+      deviceID: state.device.id, signal: null,
+    });
+    if (scope !== state.scope) return;
+    state.session = { ...state.session, model: chosen };
+    state.sessions = state.sessions.map((session) => session.id === state.session.id ? state.session : session);
+    await loadSessionDetails(true);
+  } catch (error) {
+    if (mutationOutcomeUnknown(error)) {
+      state.uncertainModels.add(key);
+      if (scope === state.scope) {
+        updateComposer();
+        // A read can reconcile an unknown result. The mutation is never replayed.
+        await loadSessionDetails(true);
+      }
+    } else if (scope === state.scope) state.modelError = mutationError(error, "model change");
+  } finally {
+    if (state.modelBusy === pending) state.modelBusy = null;
+    $("model-select").dataset.optionsKey = "";
+    $("model-select").blur();
+    updateComposer();
+  }
+}
+
+function openRenameDialog() {
+  if (!state.session || !state.device?.online || !conversationControlsAvailable() || state.sessionAction || state.modelBusy || state.promptBusy) return;
+  state.renameTarget = {
+    id: state.session.id, deviceID: state.device.id, scope: state.scope, version: state.version,
+    directory: state.session.directory || projectDirectory(state.project),
+  };
+  $("rename-input").value = state.session.title;
+  notice("rename-notice");
+  $("rename-dialog").showModal();
+  $("rename-input").focus();
+  $("rename-input").select();
+}
+
+async function renameConversation(event) {
+  event.preventDefault();
+  const target = state.renameTarget;
+  const title = $("rename-input").value.trim();
+  if (!target || state.sessionAction) return;
+  if (!title) { notice("rename-notice", "Enter a conversation name.", "error"); $("rename-input").focus(); return; }
+  if (target.scope !== state.scope || target.id !== state.session?.id || !state.device?.online) {
+    notice("rename-notice", "The selected conversation changed or the computer disconnected. Close this dialog and try again.", "error");
+    return;
+  }
+  const pending = { kind: "rename", id: target.id };
+  state.sessionAction = pending;
+  for (const control of $("rename-form").querySelectorAll("input, button")) control.disabled = true;
+  $("rename-submit").textContent = "Saving…";
+  updateComposer();
+  try {
+    await relay(operation(target.version, "rename", { sessionID: target.id, directory: target.directory, title }), {
+      deviceID: target.deviceID, signal: null,
+    });
+    if (target.scope !== state.scope) { $("rename-dialog").close(); return; }
+    state.session = { ...state.session, title };
+    state.sessions = state.sessions.map((session) => session.id === target.id ? { ...session, title } : session);
+    $("conversation-title").textContent = title;
+    renderSessions();
+    $("rename-dialog").close();
+    await loadSessionDetails(true);
+  } catch (error) { notice("rename-notice", mutationError(error, "rename"), "error"); }
+  finally {
+    if (state.sessionAction === pending) state.sessionAction = null;
+    for (const control of $("rename-form").querySelectorAll("input, button")) control.disabled = false;
+    $("rename-submit").textContent = "Save name";
+    updateComposer();
+  }
+}
+
+async function deleteConversation() {
+  if (!state.session || !state.device?.online || !conversationControlsAvailable() || state.sessionAction || state.modelBusy || state.promptBusy) return;
+  const target = { ...state.session };
+  const scope = state.scope;
+  const deviceID = state.device.id;
+  const version = state.version;
+  const directory = target.directory || projectDirectory(state.project);
+  const approved = await confirmAction("Delete conversation?", "Delete “" + target.title + "” and its child conversations from local OpenCode? This removes their chat history and cannot be undone.", "Delete conversation");
+  if (!approved || scope !== state.scope || state.session?.id !== target.id || !state.device?.online) return;
+  const pending = { kind: "delete", id: target.id };
+  state.sessionAction = pending;
+  updateComposer();
+  try {
+    await relay(operation(version, "delete", { sessionID: target.id, directory }), { deviceID, signal: null });
+    if (scope !== state.scope) return;
+    const removed = new Set([target.id]);
+    let count;
+    do {
+      count = removed.size;
+      for (const session of state.sessions) if (removed.has(session.parentID)) removed.add(session.id);
+    } while (removed.size !== count);
+    nextScope();
+    for (const id of removed) {
+      state.drafts.delete(deviceID + ":" + id);
+      state.modelChoices.delete(deviceID + ":" + id);
+      state.uncertainModels.delete(deviceID + ":" + id);
+    }
+    resetConversation();
+    state.sessions = state.sessions.filter((session) => !removed.has(session.id));
+    renderSessions();
+    empty("Conversation deleted.", "Choose another conversation or start a new one in this project.");
+    await loadSessions();
+  } catch (error) {
+    if (scope === state.scope) notice("workspace-notice", mutationError(error, "deletion"), "error");
+  } finally {
+    if (state.sessionAction === pending) state.sessionAction = null;
+    updateComposer();
+  }
 }
 
 async function createConversation() {
@@ -666,14 +932,14 @@ function randomMessageID() {
 async function sendMessage(event) {
   event.preventDefault();
   const text = $("prompt-input").value;
-  if (!text.trim() || !state.session || state.promptBusy || !state.device?.online) return;
+  if (!text.trim() || !state.session || state.promptBusy || state.modelBusy || state.sessionAction || state.uncertainModels.has(draftKey()) || !state.device?.online) return;
   const scope = state.scope;
   const deviceID = state.device.id;
   const key = draftKey();
   const messageID = state.retryCandidate?.key === key && state.retryCandidate.text === text ? state.retryCandidate.id : randomMessageID();
   const command = operation(state.version, "prompt", {
     sessionID: state.session.id, directory: state.session.directory || projectDirectory(state.project),
-    text, messageID,
+    text, messageID, ...(state.version === 1 && state.modelChoices.get(key) ? { model: state.modelChoices.get(key) } : {}),
   });
   state.promptBusy = true;
   state.retryCandidate = { key, text, id: messageID };
@@ -926,6 +1192,15 @@ function bindEvents() {
   $("older-messages").addEventListener("click", () => loadMessages(true).catch((e) => handleError(e, "workspace-notice")));
   $("new-chat-button").addEventListener("click", createConversation);
   $("refresh-chat-button").addEventListener("click", () => refreshConversation().catch((e) => handleError(e, "workspace-notice")));
+  $("rename-session-button").addEventListener("click", openRenameDialog);
+  $("delete-session-button").addEventListener("click", deleteConversation);
+  $("rename-form").addEventListener("submit", renameConversation);
+  $("rename-cancel").addEventListener("click", () => { if (!state.sessionAction) $("rename-dialog").close(); });
+  $("rename-dialog").addEventListener("cancel", (event) => { if (state.sessionAction?.kind === "rename") event.preventDefault(); });
+  $("rename-dialog").addEventListener("close", () => { state.renameTarget = null; $("rename-session-button").focus(); });
+  $("model-select").addEventListener("change", changeModel);
+  $("model-select").addEventListener("blur", renderModelPicker);
+  $("model-refresh").addEventListener("click", () => refreshModels().catch((error) => handleError(error, "workspace-notice")));
   $("composer-form").addEventListener("submit", sendMessage);
   $("prompt-input").addEventListener("input", () => { saveDraft(); updateComposer(); });
   $("prompt-input").addEventListener("keydown", (event) => {
@@ -1005,7 +1280,9 @@ async function start() {
     if (!document.hidden && !state.passwordBusy && state.view === "workspace" && state.session) loadMessages().catch((e) => handleError(e, "workspace-notice"));
   }, 3000);
   setInterval(() => {
-    if (!document.hidden && !state.passwordBusy && state.view === "workspace" && state.project) loadSessions().catch((e) => handleError(e, "workspace-notice"));
+    if (!document.hidden && !state.passwordBusy && state.view === "workspace" && state.project) {
+      loadSessions().then(() => loadSessionDetails()).catch((e) => handleError(e, "workspace-notice"));
+    }
   }, 15000);
   setInterval(() => {
     if (!document.hidden && !state.passwordBusy && state.view === "workspace") refreshProjects().catch((e) => handleError(e, "workspace-notice"));

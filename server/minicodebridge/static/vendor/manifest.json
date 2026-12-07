@@ -1,0 +1,22 @@
+{
+  "packages": [
+    {
+      "name": "marked",
+      "version": "18.4.0",
+      "source": "https://registry.npmjs.org/marked/-/marked-18.4.0.tgz",
+      "upstream_file": "lib/marked.esm.js",
+      "file": "marked-18.4.0.mjs",
+      "sha256": "bf0068ef0cdeb934b4326fb2aa4fa76ef590537d967b24b9a9dd3bac38420371",
+      "license_file": "marked-LICENSE.txt"
+    },
+    {
+      "name": "dompurify",
+      "version": "3.5.1",
+      "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz",
+      "upstream_file": "dist/purify.es.mjs",
+      "file": "dompurify-3.5.1.mjs",
+      "sha256": "28fc777156fb3fcd565e6cd6521743b8928191517ea795c8a86913bfd1c8b8d7",
+      "license_file": "dompurify-LICENSE.txt"
+    }
+  ]
+}

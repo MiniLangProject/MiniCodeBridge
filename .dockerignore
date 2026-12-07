@@ -6,6 +6,7 @@ build
 dist
 client
 tests
+node_modules
 __pycache__
 .pytest_cache
 *.egg-info

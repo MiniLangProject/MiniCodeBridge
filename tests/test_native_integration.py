@@ -18,7 +18,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -56,6 +56,8 @@ def _opencode_fixture():
     state = {
         "requests": [], "prompt_count": 0,
         "messages": [{"id": "msg_local", "type": "user", "text": "A pre-existing local message"}],
+        "session": {"id": "ses_fixture", "title": "Existing chat", "directory": "/projects/fixture", "model": {"id": "old-model", "providerID": "local"}},
+        "model_count": 0, "rename_count": 0, "delete_count": 0, "deleted": False,
     }
     expected_auth = "Basic " + base64.b64encode(b"opencode:fixture-password").decode()
 
@@ -66,7 +68,7 @@ def _opencode_fixture():
             pass
 
         def answer(self, status, value):
-            raw = json.dumps(value, ensure_ascii=False).encode()
+            raw = b"" if status == 204 else json.dumps(value, ensure_ascii=False).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
@@ -87,9 +89,26 @@ def _opencode_fixture():
             if path == "/api/project":
                 return self.answer(200, [{"id": "prj_fixture", "name": "Local project", "canonical": "/projects/fixture"}])
             if path == "/api/session":
-                return self.answer(200, {"data": [{"id": "ses_fixture", "title": "Existing chat", "directory": "/projects/fixture"}], "cursor": {}})
+                return self.answer(200, {"data": [] if state["deleted"] else [state["session"]], "cursor": {}})
+            if path == "/api/session/ses_fixture":
+                return self.answer(404, {"error": "Deleted"}) if state["deleted"] else self.answer(200, {"data": state["session"]})
             if path == "/api/session/ses_fixture/message":
                 return self.answer(200, {"data": list(state["messages"]), "cursor": {}})
+            if path == "/api/model":
+                directory = parse_qs(urlsplit(self.path).query).get("location[directory]", [""])[0]
+                if directory == "/unavailable":
+                    return self.answer(403, {"error": "PRIVATE-catalog-error"})
+                if directory == "/invalid":
+                    return self.answer(200, {"error": "PRIVATE-invalid-catalog"})
+                return self.answer(200, {"location": {"directory": directory}, "data": [{
+                    "id": f"catalog-alias-{index}", "modelID": "upstream-backend-id", "providerID": "local", "name": f"Model {index}", "enabled": True,
+                    "headers": {"Authorization": "PRIVATE-api-header"}, "settings": {"apiKey": "PRIVATE-model-key"}, "body": {"extra": "PRIVATE-body"},
+                    "cost": [{"input": 0.000001, "output": 1.25}], "variants": [{"id": "high", "settings": {"secret": "PRIVATE-variant-key"}}],
+                } for index in range(300)]})
+            if path == "/provider":
+                return self.answer(200, {"all": [{"id": "legacy", "key": "PRIVATE-provider-key", "options": {"secret": "PRIVATE-options"}, "models": {
+                    "legacy-alias": {"id": "legacy-alias", "name": "Legacy model", "variants": {"fast": {"secret": "PRIVATE-variant"}}, "cost": {"input": 0.0001}},
+                }}, {"id": "offline", "models": {"unavailable": {"id": "unavailable"}}}], "connected": ["legacy"], "default": {"legacy": "legacy-alias"}})
             return self.answer(404, {"error": "Unknown fixture route"})
 
         def do_POST(self):
@@ -104,6 +123,32 @@ def _opencode_fixture():
                 state["messages"].append(message)
                 state["messages"].append({"id": "msg_reply", "type": "assistant", "content": [{"type": "text", "text": "Fixture response: Grüße 🌍"}]})
                 return self.answer(200, {"data": message})
+            if self.path == "/api/session/ses_fixture/model":
+                state["model_count"] += 1
+                state["session"]["model"] = body["model"]
+                return self.answer(204, None)
+            return self.answer(404, {"error": "Unknown fixture route"})
+
+        def do_PATCH(self):
+            if self.headers.get("Authorization") != expected_auth:
+                return self.answer(401, {"error": "OpenCode authentication is required"})
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+            state["requests"].append(("PATCH", self.path))
+            if self.path == "/api/session/ses_fixture":
+                state["rename_count"] += 1
+                state["session"]["title"] = body["title"]
+                return self.answer(204, None)
+            return self.answer(404, {"error": "Unknown fixture route"})
+
+        def do_DELETE(self):
+            if self.headers.get("Authorization") != expected_auth:
+                return self.answer(401, {"error": "OpenCode authentication is required"})
+            state["requests"].append(("DELETE", self.path))
+            if self.path == "/api/session/ses_fixture":
+                state["delete_count"] += 1
+                state["deleted"] = True
+                state["messages"].clear()
+                return self.answer(204, None)
             return self.answer(404, {"error": "Unknown fixture route"})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -195,18 +240,28 @@ def test_native_tls_pairing_existing_chat_prompt_and_revocation(tmp_path):
             if os.name == "posix":
                 assert config.stat().st_mode & 0o077 == 0
             device = browser.get("/api/devices").json()["devices"][0]
+            # Simulate the persisted registration of an already paired 0.1.0
+            # installation. The upgraded binary must refresh its hello metadata
+            # using that same configuration and token, without pairing again.
+            from minicodebridge import db
+            with app.app_context():
+                db.get_db().execute("UPDATE devices SET version='0.1.0', platform='linux' WHERE id=?", (device["id"],))
+            assert browser.get("/api/devices").json()["devices"][0]["version"] == "0.1.0"
             process = subprocess.Popen([str(binary), "connect", "--config", str(config), "--once"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
             try:
                 _wait_for(lambda: browser.get("/api/devices").json()["devices"][0]["online"])
+                upgraded = browser.get("/api/devices").json()["devices"][0]
+                assert upgraded["id"] == device["id"]
+                assert upgraded["version"] == "0.1.1" and upgraded["platform"] == "linux-x64"
                 # Exercise idle Ping/Pong before sending any application RPC.
                 time.sleep(1.2)
 
-                def relay(method, path, body=None):
+                def relay(method, path, body=None, status=200):
                     result = browser.post(f"/api/devices/{device['id']}/request", json={"method": method, "path": path, "body": json.dumps(body, ensure_ascii=False) if body is not None else None})
                     assert result.status_code == 200, result.text
                     value = result.json()
-                    assert value["status"] == 200, value
-                    return json.loads(value["body"])
+                    assert value["status"] == status, value
+                    return json.loads(value["body"]) if value["body"] else None
 
                 assert relay("GET", "/api/info")["id"] == "local-fixture"
                 assert relay("GET", "/api/project")[0]["id"] == "prj_fixture"
@@ -217,6 +272,43 @@ def test_native_tls_pairing_existing_chat_prompt_and_revocation(tmp_path):
                 assert messages[1]["text"] == "Continue this local chat: Grüße 🌍"
                 assert local_state["prompt_count"] == 1
                 assert messages[-1]["content"][0]["text"].endswith("Grüße 🌍")
+
+                models = relay("GET", "/api/model?location%5Bdirectory%5D=%2Fprojects%2Ffixture")
+                assert len(models["data"]) == 300
+                assert models["data"][0] == {"id": "catalog-alias-0", "providerID": "local", "name": "Model 0", "enabled": True, "variants": ["high"]}
+                assert "PRIVATE" not in json.dumps(models)
+                legacy = relay("GET", "/provider?directory=%2Fprojects%2Ffixture")
+                assert legacy["data"] == [{"id": "legacy-alias", "providerID": "legacy", "name": "Legacy model", "enabled": True, "variants": ["fast"]}]
+                assert "PRIVATE" not in json.dumps(legacy)
+                unavailable = relay("GET", "/api/model?location%5Bdirectory%5D=%2Funavailable", status=403)
+                assert unavailable["error"] == "model_catalog_unavailable"
+                assert "PRIVATE" not in json.dumps(unavailable)
+                invalid = relay("GET", "/api/model?location%5Bdirectory%5D=%2Finvalid", status=502)
+                assert invalid["error"] == "model_catalog_invalid"
+                assert "PRIVATE" not in json.dumps(invalid)
+
+                model = {"id": "catalog-alias-0", "providerID": "local", "variant": "high"}
+                assert relay("POST", "/api/session/ses_fixture/model", {"model": model}, status=204) is None
+                assert relay("GET", "/api/session/ses_fixture")["data"]["model"] == model
+                title = "Renamed local chat: Grüße 🌍"
+                assert relay("PATCH", "/api/session/ses_fixture", {"title": title}, status=204) is None
+                assert relay("GET", "/api/session?project=prj_fixture&limit=50")["data"][0]["title"] == title
+                assert local_state["rename_count"] == local_state["model_count"] == 1
+
+                # Exercise the native checks independently of Flask's policy.
+                connection = app.extensions["bridge"].connections[device["id"]]
+                before = len(local_state["requests"])
+                for request in [
+                    {"method": "PATCH", "path": "/api/session/ses_fixture", "body": '{"title":"Name","permissions":[]}'},
+                    {"method": "POST", "path": "/api/session/ses_fixture/model", "body": '{"model":{"id":"m","providerID":"p","headers":{}}}'},
+                    {"method": "DELETE", "path": "/api/session/ses_fixture", "body": '{}'},
+                ]:
+                    assert connection.submit(request, 5)["status"] == 400
+                assert connection.submit({"method": "GET", "path": "/api/provider", "body": None}, 5)["status"] == 403
+                assert len(local_state["requests"]) == before
+                assert relay("DELETE", "/api/session/ses_fixture", status=204) is None
+                assert relay("GET", "/api/session?project=prj_fixture&limit=50")["data"] == []
+                assert local_state["delete_count"] == 1
 
                 forbidden = browser.post(f"/api/devices/{device['id']}/request", json={"method": "GET", "path": "/api/credential", "body": None})
                 assert forbidden.status_code == 400

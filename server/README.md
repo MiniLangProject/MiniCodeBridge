@@ -1,9 +1,11 @@
 # MiniCodeBridge server
 
-This is the first working server foundation for MiniCodeBridge. It provides
-accounts, device pairing, an authenticated connector channel, an allowlisted
-OpenCode RPC relay, and browser event subscriptions. The corresponding browser
-and native connector are in the same repository.
+Server version `0.1.0.dev4` provides accounts, device pairing, an authenticated
+connector channel, an allowlisted
+OpenCode RPC relay, and browser event subscriptions. Its browser interface
+formats chat Markdown, groups tool/reasoning activity, shows and selects models,
+and renames or deletes conversations. The corresponding native connector is
+version `0.1.1` and lives in the same repository.
 
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
@@ -36,6 +38,11 @@ server or enable this setting in a deployment.
 
 Keep the production secret stable across restarts and store it outside source
 control. The example above generates a new development secret for that shell.
+
+Browser JavaScript, Marked and DOMPurify are served from the packaged static
+files. Production startup requires neither Node.js nor a CDN connection.
+Dependency versions, upstream locations and licenses are recorded in
+[`static/vendor/README.md`](minicodebridge/static/vendor/README.md).
 
 ## Deployment configuration
 
@@ -96,6 +103,46 @@ returns to sign-in. Existing paired computers and other users are unaffected.
 SQLite is the initial deployment database. PostgreSQL, schema migrations,
 multi-process routing, password recovery, MFA, and production operational
 hardening are subsequent work; their presence is not implied by this release.
+
+### Upgrade from an earlier development version
+
+Keep the existing SQLite database, signing secret and device configuration when
+rebuilding the server container. Version `0.1.0.dev4` requires no database
+migration. Existing accounts and paired-device credentials remain valid.
+
+Rebuild and restart each native connector as `0.1.1` for the new model catalog,
+model-change, rename and delete operations. Re-pairing is unnecessary. A
+`0.1.0` connector continues to reject these operations under its older allowlist;
+the browser disables the corresponding controls and shows an update hint.
+
+## Browser conversation interface
+
+The selected session is still the authoritative local OpenCode conversation.
+Markdown text is formatted with headings, lists, tables, quotes and code blocks.
+Message copying preserves the visible source Markdown; code blocks have their
+own copy action. Raw HTML is displayed as text, generated HTML is sanitized, and
+Markdown images are explicit links rather than automatically fetched resources.
+
+Consecutive assistant records share a header. Tool calls, reasoning and status
+events are grouped into expandable activity; running and failed activity stays
+visible in its summary. Original message IDs, order and unknown record content
+remain available. Polling preserves open activity sections. This presentation
+does not rewrite the local transcript.
+
+The composer shows the selected model and provider, with the last-used model
+reported separately when OpenCode will choose a default. OpenCode 2 model
+selection updates the local session and applies to its next model call.
+OpenCode 1 attaches the browser's selection to the next prompt and subsequent
+prompts until changed; it does not save a global or session-default setting.
+The available model list comes from that computer's configured OpenCode service.
+The connector sends a projection of display fields, not provider settings or
+credentials.
+
+**Rename** saves a title in the real local session. **Delete** names the target
+in a confirmation dialog and warns that the session and its child conversations
+will be deleted with their chat history. The bridge provides no undo or backup
+of this data. Rename, model changes and deletion are sent once; an uncertain
+result must be checked against OpenCode before trying again.
 
 ## Browser API
 
@@ -162,15 +209,27 @@ For example, the relay accepts:
 
 `body` is a raw JSON string or `null`. The successful relay response is
 `{status, body}`, where `status` is the OpenCode HTTP status and `body` is the
-unaltered response text. The relay's own HTTP status is `200`; authorization,
+upstream response text, except for the model catalog projection described below.
+The relay's own HTTP status is `200`; authorization,
 offline, timeout, and protocol errors use their corresponding HTTP error
 statuses and an `{error: "..."}` object. A local `401` or `500` therefore must
 be handled from the envelope's `status`.
 
-Only the documented project/session reads, session creation, prompts, and
-interrupt/abort operations are exposed. V1 and V2 route families are supported
-by the allowlist. Credential, configuration, arbitrary shell, filesystem, and
-arbitrary URL proxy operations are not exposed by this initial protocol.
+The allowlist exposes the documented project/session reads, session creation,
+prompts, interrupt/abort, model catalogs, V2 session model selection, title-only
+session renaming and session deletion. V1 and V2 route families are supported.
+These are local OpenCode operations carried by the existing browser relay, not
+separate portal storage APIs. The server and connector independently check
+routes, queries and mutation bodies. See [the protocol](../docs/PROTOCOL.md) for
+the exact new route and body constraints.
+
+Before a model catalog leaves the computer, the connector reduces it to model
+IDs, provider IDs, names, enabled flags and variant IDs. Provider credentials,
+headers, request options and other raw catalog fields are omitted. Catalog error
+bodies are replaced with a generic message, retaining the upstream error status.
+
+Credential, configuration, arbitrary shell, filesystem, and arbitrary URL proxy
+operations are not exposed by this protocol.
 Permission prompts and additional OpenCode operations require explicit later
 protocol additions and UI support.
 
@@ -184,7 +243,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"code":"ONE_TIME_CODE","name":"My workstation","platform":"linux","version":"0.1.0"}
+{"code":"ONE_TIME_CODE","name":"My workstation","platform":"linux","version":"0.1.1"}
 ```
 
 The response is `201 {device_id, device_token}`. The pairing code is consumed
@@ -206,7 +265,7 @@ The server sends:
 The connector must send its hello within 10 seconds:
 
 ```json
-{"type":"hello","protocol":1,"version":"0.1.0","platform":"linux"}
+{"type":"hello","protocol":1,"version":"0.1.1","platform":"linux"}
 ```
 
 The authenticated connector is then available for requests:
@@ -237,15 +296,16 @@ WebSocket Ping/Pong; the server sends protocol pings every 25 seconds.
 - Outbound OpenCode JSON request body: at most 1 MiB.
 - Inbound OpenCode response body: at most 4 MiB, also subject to envelope size.
 - Event payload: at most 1 MiB.
-- Pending requests: at most 16 per connected device.
+- Pending requests: at most one per connected device.
 - Browser event subscribers: at most 8 per device, with 32 queued events each.
 - Default RPC response deadline: 30 seconds.
 
 A timeout or lost connection can leave delivery **unknown**. An accepted local
-prompt may continue running. Neither the server nor the connector should
-automatically resend that prompt. Read the actual OpenCode session before
-deciding whether to submit it again. The current server does not persist or
-replay pending RPCs across a restart.
+prompt may continue running, and a model change, rename or deletion may already
+have taken effect. Neither the server nor the connector automatically resends
+mutations. Read the actual OpenCode state before deciding whether to submit an
+operation again. The current server does not persist or replay pending RPCs
+across a restart.
 
 Revocation immediately closes the registered connection and wakes pending
 requests. It prevents further authorized access; it cannot undo a command
@@ -264,7 +324,14 @@ From the repository root, with the development dependencies installed:
 
 ```sh
 python -m pytest -q tests/test_server.py
+npm ci
+npm test
 ```
+
+The JavaScript suite uses the Node.js engine range in `package.json`, currently
+`^22.22.2 || ^24.15.0 || >=26.0.0`. It covers the API adapter, Markdown safety and
+formatting, and conversation rendering. These npm dependencies are development
+dependencies and are not needed by the running server.
 
 The focused checks cover authentication and CSRF, session replay after logout,
 owner isolation including administrator accounts, atomic pairing redemption,

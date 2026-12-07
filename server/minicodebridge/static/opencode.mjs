@@ -1,7 +1,7 @@
 /**
  * Small, explicit adapters for the OpenCode v1 and v2 HTTP contracts.
  * The bridge retains original IDs. It never creates an independent chat store.
- * V2 reference: https://opencode.ai/docs/openapi.json (checked 2026-12-06).
+ * V2 reference: https://opencode.ai/docs/openapi.json (checked 2026-12-07).
  */
 
 export function projectDirectory(project) {
@@ -72,6 +72,70 @@ export function messageInfo(entry, index = 0) {
   };
 }
 
+/** Use catalog IDs, not the upstream modelID of a v2 model alias. */
+export function modelReference(version, value) {
+  if (!value || typeof value !== "object") return null;
+  const providerID = value.providerID;
+  const id = version === 1 ? value.modelID || value.id : value.id;
+  if (typeof providerID !== "string" || !providerID || typeof id !== "string" || !id) return null;
+  return { id, providerID, ...(typeof value.variant === "string" && value.variant ? { variant: value.variant } : {}) };
+}
+
+/** Stable and unambiguous even for catalog IDs containing slashes. */
+export function modelKey(value) {
+  return value ? JSON.stringify([value.providerID, value.id, value.variant || ""]) : "";
+}
+
+/** The native connector projects catalogs to these fields before relaying them. */
+export function modelCatalog(version, payload) {
+  const data = unwrap(payload);
+  let candidates;
+  if (Array.isArray(data)) {
+    candidates = data;
+  } else if (version === 1 && data && Array.isArray(data.all) && Array.isArray(data.connected)) {
+    const connected = new Set(data.connected);
+    candidates = data.all.filter((provider) => connected.has(provider.id)).flatMap((provider) =>
+      Object.entries(provider.models || {}).map(([id, model]) => ({ ...model, id: model.id || id, providerID: provider.id })));
+  } else {
+    throw new Error("OpenCode returned an unsupported model catalog. Update the local connector.");
+  }
+  const seen = new Set();
+  const models = [];
+  for (const value of candidates) {
+    // Both native projections use {id, providerID}; never use the v2 upstream alias.
+    const ref = modelReference(2, value);
+    if (!ref || value.enabled === false || (value.type && value.type !== "chat")) continue;
+    const key = modelKey(ref);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const variants = Array.isArray(value.variants)
+      ? value.variants.map((item) => typeof item === "string" ? item : item?.id)
+      : Object.keys(value.variants || {});
+    models.push({
+      ...ref,
+      key,
+      name: typeof value.name === "string" && value.name ? value.name : ref.id,
+      enabled: true,
+      variants: [...new Set(variants.filter((id) => typeof id === "string" && id))],
+    });
+  }
+  return models;
+}
+
+/** Session state is authoritative in v2; v1 exposes the last used model in messages. */
+export function sessionModel(version, session, messages = []) {
+  const info = unwrap(session);
+  const saved = modelReference(version, info?.model);
+  if (saved) return saved;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const source = messages[index]?.source || messages[index];
+    const record = source?.info || source;
+    const model = modelReference(version, record?.model) || (version === 1 ? modelReference(1, record) : null);
+    if (model) return version === 1 && typeof record?.variant === "string" && record.variant ? { ...model, variant: record.variant } : model;
+  }
+  return null;
+}
+
 function query(path, values) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) {
@@ -97,6 +161,11 @@ export function operation(version, action, options = {}) {
         ? query(base, options.cursor ? { cursor: options.cursor, limit: 50 } : { project: options.projectID, order: "desc", limit: 50 })
         : scoped(base);
       return { method: "GET", path, body: null };
+    case "models":
+      return { method: "GET", path: modern ? query("/api/model", { "location[directory]": options.directory }) : scoped("/provider"), body: null };
+    case "session":
+      if (!id) throw new Error("No conversation selected.");
+      return { method: "GET", path: scoped(base + "/" + id), body: null };
     case "messages":
       if (!id) throw new Error("No conversation selected.");
       path = modern
@@ -109,6 +178,22 @@ export function operation(version, action, options = {}) {
       if (modern && options.directory) body.location = { directory: options.directory };
       return { method: "POST", path: scoped(base), body: JSON.stringify(body) };
     }
+    case "rename":
+      if (!id) throw new Error("No conversation selected.");
+      if (typeof options.title !== "string" || !options.title.trim() || new TextEncoder().encode(options.title).length > 4096 || /[\u0000-\u001f\u007f]/.test(options.title)) {
+        throw new Error("Enter a conversation title of at most 4096 UTF-8 bytes without control characters.");
+      }
+      return { method: "PATCH", path: scoped(base + "/" + id), body: JSON.stringify({ title: options.title }) };
+    case "delete":
+      if (!id) throw new Error("No conversation selected.");
+      return { method: "DELETE", path: scoped(base + "/" + id), body: null };
+    case "model": {
+      if (!id) throw new Error("No conversation selected.");
+      if (!modern) throw new Error("OpenCode v1 selects the model with the next message.");
+      const model = modelReference(2, options.model);
+      if (!model) throw new Error("Select an available model first.");
+      return { method: "POST", path: base + "/" + id + "/model", body: JSON.stringify({ model }) };
+    }
     case "prompt":
       if (!id || !options.text?.trim()) throw new Error("Enter a message first.");
       return {
@@ -116,7 +201,11 @@ export function operation(version, action, options = {}) {
         path: scoped(base + "/" + id + (modern ? "/prompt" : "/prompt_async")),
         body: JSON.stringify(modern
           ? { text: options.text, ...(options.messageID ? { id: options.messageID } : {}) }
-          : { parts: [{ type: "text", text: options.text }] }),
+          : {
+              parts: [{ type: "text", text: options.text }],
+              ...(options.model ? { model: { providerID: options.model.providerID, modelID: options.model.id } } : {}),
+              ...(options.model?.variant ? { variant: options.model.variant } : {}),
+            }),
       };
     case "abort":
       if (!id) throw new Error("No conversation selected.");

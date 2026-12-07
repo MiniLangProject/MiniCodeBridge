@@ -7,6 +7,7 @@
   <meta name="referrer" content="same-origin">
   <title>MiniCodeBridge</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='chat.css') }}">
   <script type="module" src="{{ url_for('static', filename='app.js') }}"></script>
 </head>
 <body class="app-page">
@@ -45,7 +46,7 @@
         <header class="conversation-header">
           <button class="button ghost mobile-sidebar-toggle" id="sidebar-toggle" aria-expanded="false" aria-controls="workspace-sidebar">Browse</button>
           <div class="conversation-heading"><p id="conversation-context" class="eyebrow">YOUR WORKSPACE</p><h1 id="conversation-title">Ready when you are.</h1></div>
-          <div class="conversation-actions"><span id="sync-status" class="sync-status">Choose a computer</span><button id="refresh-chat-button" class="button ghost small-button" disabled>Refresh</button></div>
+          <div class="conversation-actions"><span id="sync-status" class="sync-status">Choose a computer</span><button id="refresh-chat-button" class="button ghost small-button" disabled>Refresh</button><button id="rename-session-button" class="button ghost small-button" disabled hidden>Rename</button><button id="delete-session-button" class="button ghost small-button delete-session" disabled hidden>Delete</button></div>
         </header>
         <div id="workspace-notice" class="notice workspace-notice" role="status" aria-live="polite" hidden></div>
         <div id="conversation-scroll" class="conversation-scroll">
@@ -57,6 +58,12 @@
           <div id="message-list" class="message-list" aria-label="Conversation messages"></div>
         </div>
         <form id="composer-form" class="composer" hidden>
+          <div class="composer-modelbar">
+            <label for="model-select">Model</label>
+            <select id="model-select" aria-describedby="model-status" disabled><option value="">OpenCode default</option></select>
+            <button type="button" id="model-refresh" class="icon-button" aria-label="Refresh available models" title="Refresh available models" disabled>↻</button>
+          </div>
+          <p id="model-status" class="model-status" role="status" aria-live="polite">Choose a conversation to see its model.</p>
           <label class="sr-only" for="prompt-input">Message OpenCode</label>
           <textarea id="prompt-input" rows="3" placeholder="Continue this conversation…" maxlength="65536" disabled></textarea>
           <div class="composer-footer"><span id="composer-hint" class="muted small">Ctrl / ⌘ + Enter to send</span><div class="composer-buttons"><button type="button" class="button ghost" id="abort-button" disabled>Stop</button><button type="submit" class="button primary" id="send-button" disabled>Send message <span aria-hidden="true">↑</span></button></div></div>
@@ -73,6 +80,15 @@
       <div class="admin-layout"><section class="panel"><h2>Accounts</h2><div id="users-list" class="users-list"><p class="muted">Loading accounts…</p></div></section><section class="panel"><h2>Create account</h2><form id="create-user-form" class="stack-form"><label for="new-username">Username</label><input id="new-username" autocomplete="off" minlength="3" maxlength="64" required><p class="field-hint">3–64 letters, digits, dots, underscores or hyphens.</p><label for="new-password">Initial password</label><input id="new-password" type="password" autocomplete="new-password" required><label for="new-role">Role</label><select id="new-role"><option value="user">User</option><option value="admin">Administrator</option></select><button class="button primary wide" type="submit">Create account</button></form></section></div>
     </section>
   </main>
+  <dialog id="rename-dialog" class="modal compact-modal" aria-labelledby="rename-title">
+    <h2 id="rename-title">Rename conversation</h2>
+    <form id="rename-form" class="stack-form">
+      <label for="rename-input">Conversation name</label>
+      <input id="rename-input" name="title" type="text" autocomplete="off" required>
+      <div id="rename-notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <div class="confirm-actions"><button type="button" id="rename-cancel" class="button ghost">Cancel</button><button type="submit" id="rename-submit" class="button primary">Save name</button></div>
+    </form>
+  </dialog>
   <dialog id="password-dialog" class="modal password-modal" aria-labelledby="password-title" aria-describedby="password-description">
     <div class="modal-heading"><div><p class="eyebrow">YOUR ACCOUNT</p><h2 id="password-title">Change password</h2></div><button type="button" class="icon-button" id="close-password" aria-label="Close password dialog">×</button></div>
     <p id="password-description" class="muted">Changing your password signs you out of all browsers and cancels unused pairing codes. Your paired computers stay connected.</p>

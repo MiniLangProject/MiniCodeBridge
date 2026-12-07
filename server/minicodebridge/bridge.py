@@ -30,6 +30,23 @@ class BridgeError(Exception):
         self.status = status
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON object key.")
+        result[key] = value
+    return result
+
+
+def _bounded_text(value, maximum):
+    return (
+        isinstance(value, str) and bool(value.strip(" "))
+        and len(value.encode("utf-8")) <= maximum
+        and not any(ord(c) < 32 or ord(c) == 127 for c in value)
+    )
+
+
 def validate_request(value: object) -> dict:
     if not isinstance(value, dict):
         raise ValueError("A JSON request object is required.")
@@ -38,7 +55,7 @@ def validate_request(value: object) -> dict:
     method = value.get("method")
     path = value.get("path")
     body = value.get("body")
-    if method not in {"GET", "POST"}:
+    if method not in {"GET", "POST", "PATCH", "DELETE"}:
         raise ValueError("This HTTP method is not allowed.")
     if not isinstance(path, str) or not 1 <= len(path) <= 8192:
         raise ValueError("A bounded relative OpenCode path is required.")
@@ -57,16 +74,19 @@ def validate_request(value: object) -> dict:
         allowed = parsed.path in {
             "/api/info", "/global/health", "/api/project", "/project",
             "/api/session", "/session", "/session/status", "/api/session/active",
+            "/api/model", "/provider",
         } or bool(re.fullmatch(
             rf"/(?:api/)?session/{session_id}(?:/(?:message|children|todo|diff))?",
             parsed.path,
         ))
     elif method == "POST":
         allowed = parsed.path in {"/api/session", "/session"} or bool(re.fullmatch(
-            rf"/api/session/{session_id}/(?:prompt|interrupt)", parsed.path
+            rf"/api/session/{session_id}/(?:prompt|interrupt|model)", parsed.path
         )) or bool(re.fullmatch(
             rf"/session/{session_id}/(?:message|prompt_async|abort)", parsed.path
         ))
+    elif method in {"PATCH", "DELETE"}:
+        allowed = bool(re.fullmatch(rf"/(?:api/)?session/{session_id}", parsed.path))
     if not allowed:
         raise ValueError("This OpenCode operation is not exposed by the bridge.")
     # Keep query values (including Windows directories) intact, but never let
@@ -75,6 +95,15 @@ def validate_request(value: object) -> dict:
         "directory", "location[directory]", "project", "cursor", "limit",
         "order", "search", "parentID", "archived", "resume",
     }
+    model_change = method == "POST" and bool(re.fullmatch(rf"/api/session/{session_id}/model", parsed.path))
+    if parsed.path == "/api/model":
+        allowed_query = {"location[directory]"}
+    elif parsed.path == "/provider":
+        allowed_query = {"directory"}
+    elif method in {"PATCH", "DELETE"}:
+        allowed_query = set() if parsed.path.startswith("/api/") else {"directory"}
+    elif model_change:
+        allowed_query = set()
     try:
         pairs = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True)
     except ValueError as exc:
@@ -92,17 +121,30 @@ def validate_request(value: object) -> dict:
             raise ValueError("Invalid session order.")
         if key in {"archived", "resume"} and item not in {"true", "false"}:
             raise ValueError("Invalid boolean query value.")
+    document = None
     if body is not None:
         if not isinstance(body, str) or len(body.encode("utf-8")) > MAX_REQUEST_BODY:
             raise ValueError("Request body must be a JSON string of at most 1 MiB.")
         try:
-            document = json.loads(body)
+            document = json.loads(body, object_pairs_hook=_unique_json_object)
         except (ValueError, RecursionError) as exc:
             raise ValueError("Request body is not valid JSON.") from exc
         if not isinstance(document, dict):
             raise ValueError("OpenCode request bodies must be JSON objects.")
-    if method == "GET" and body is not None:
-        raise ValueError("GET requests cannot include a body.")
+    if method in {"GET", "DELETE"} and body is not None:
+        raise ValueError("GET and DELETE requests cannot include a body.")
+    if method == "PATCH":
+        if not isinstance(document, dict) or set(document) != {"title"} or not _bounded_text(document["title"], 4096):
+            raise ValueError("Session updates may only contain a nonempty title of at most 4096 UTF-8 bytes.")
+    if model_change:
+        model = document.get("model") if isinstance(document, dict) else None
+        if (
+            not isinstance(document, dict) or set(document) != {"model"}
+            or not isinstance(model, dict) or not {"id", "providerID"} <= set(model)
+            or set(model) - {"id", "providerID", "variant"}
+            or not all(_bounded_text(value, 1024) for value in model.values())
+        ):
+            raise ValueError("A model reference with id, providerID and optional variant is required.")
     return {"method": method, "path": path, "body": body}
 
 

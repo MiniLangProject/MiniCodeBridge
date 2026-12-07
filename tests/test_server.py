@@ -79,6 +79,28 @@ def attach(app, device_id):
     return connection, socket
 
 
+def agent_hello(app, token, hello, before_hello=None, after_attach=None):
+    """Run the authenticated handler with a bounded, deterministic socket."""
+    class HelloSocket(FakeSocket):
+        reads = 0
+
+        def receive(self, timeout=None):
+            self.reads += 1
+            if self.reads == 1:
+                if before_hello:
+                    before_hello()
+                return json.dumps(hello)
+            if after_attach:
+                after_attach()
+            raise ValueError("End of test connection")
+
+    socket = HelloSocket()
+    with app.test_request_context("/api/agent/connect", base_url="https://localhost", headers={"Authorization": "Bearer " + token}):
+        assert app.preprocess_request() is None
+        app.view_functions["agent_connect"].__wrapped__(socket)
+    return socket
+
+
 def test_login_logout_csrf_and_session_replay(app):
     anonymous = app.test_client()
     assert anonymous.get("/api/me").status_code == 401
@@ -218,13 +240,17 @@ def test_relay_returns_real_upstream_status_and_body(app):
     assert result.json == {"status": 200, "body": '[{"id":"project1"}]'}
 
 
-def test_relay_timeout_does_not_repeat_a_possibly_accepted_prompt(app):
+@pytest.mark.parametrize("request_value", [
+    {"method": "POST", "path": "/api/session/session123/prompt", "body": '{"text":"continue"}'},
+    {"method": "POST", "path": "/api/session/session123/model", "body": '{"model":{"id":"m","providerID":"p"}}'},
+    {"method": "PATCH", "path": "/api/session/session123", "body": '{"title":"Name"}'},
+    {"method": "DELETE", "path": "/api/session/session123", "body": None},
+])
+def test_relay_timeout_does_not_repeat_a_possibly_accepted_mutation(app, request_value):
     client, headers, _ = sign_in(app)
     paired = pair(app, client, headers)
     connection, socket = attach(app, paired["device_id"])
-    result = client.post(f"/api/devices/{paired['device_id']}/request", headers=headers, json={
-        "method": "POST", "path": "/api/session/session123/prompt", "body": '{"text":"continue"}',
-    })
+    result = client.post(f"/api/devices/{paired['device_id']}/request", headers=headers, json=request_value)
     assert result.status_code == 504
     assert "unknown" in result.json["error"]
     assert socket.sent.qsize() == 1
@@ -261,9 +287,30 @@ def test_second_inflight_request_is_rejected_without_sending():
     {"method": "GET", "path": "/api/session?limit=1&limit=2"},
     {"method": "GET", "path": "/api/session?limit=999999"},
     {"method": "POST", "path": "/api/session/x/shell", "body": '{"command":"anything"}'},
-    {"method": "DELETE", "path": "/api/session/x"},
+    {"method": "DELETE", "path": "/api/project/x"},
     {"method": "GET", "path": "/api/project", "body": "{}"},
     {"method": "POST", "path": "/api/session", "body": "not JSON"},
+    {"method": "GET", "path": "/api/provider"},
+    {"method": "GET", "path": "/provider/auth"},
+    {"method": "GET", "path": "/config/providers"},
+    {"method": "GET", "path": "/api/model?types=image"},
+    {"method": "GET", "path": "/api/model?directory=%2Fwork"},
+    {"method": "GET", "path": "/provider?location%5Bdirectory%5D=%2Fwork"},
+    {"method": "POST", "path": "/session/x/model", "body": '{"model":{"id":"m","providerID":"p"}}'},
+    {"method": "PATCH", "path": "/api/config", "body": '{"title":"Name"}'},
+    {"method": "PATCH", "path": "/api/session/x", "body": '{"title":"Name","permissions":[]}'},
+    {"method": "PATCH", "path": "/api/session/x", "body": '{"title":"Name","archived":true}'},
+    {"method": "PATCH", "path": "/api/session/x", "body": '{"title":""}'},
+    {"method": "PATCH", "path": "/api/session/x", "body": '{"title":"Name\\n"}'},
+    {"method": "PATCH", "path": "/api/session/x", "body": '{"title":"A","title":"B"}'},
+    {"method": "PATCH", "path": "/api/session/x"},
+    {"method": "DELETE", "path": "/api/session/x", "body": '{}'},
+    {"method": "DELETE", "path": "/api/session/x?archived=true"},
+    {"method": "POST", "path": "/api/session/x/model", "body": '{"model":{"modelID":"m","providerID":"p"}}'},
+    {"method": "POST", "path": "/api/session/x/model", "body": '{"model":{"id":"m","providerID":"p","headers":{}}}'},
+    {"method": "POST", "path": "/api/session/x/model", "body": '{"model":{"id":"m","providerID":"p"},"permissions":[]}'},
+    {"method": "POST", "path": "/api/session/x/model", "body": '{"model":{"id":"","providerID":"p"}}'},
+    {"method": "POST", "path": "/api/session/x/model", "body": '{"model":{"id":"m","providerID":"p","variant":""}}'},
 ])
 def test_relay_rejects_unexposed_or_ambiguous_routes(request_value):
     with pytest.raises(ValueError):
@@ -278,9 +325,50 @@ def test_relay_rejects_unexposed_or_ambiguous_routes(request_value):
     {"method": "POST", "path": "/api/session/x/interrupt?resume=false", "body": None},
     {"method": "POST", "path": "/api/session", "body": '{"location":{"directory":"/work"}}'},
     {"method": "POST", "path": "/session/x/prompt_async?directory=%2Fwork", "body": '{"parts":[{"type":"text","text":"hi"}]}'},
+    {"method": "GET", "path": "/api/model?location%5Bdirectory%5D=C%3A%5CProjects%5CWork"},
+    {"method": "GET", "path": "/provider?directory=%2Fwork"},
+    {"method": "PATCH", "path": "/api/session/x", "body": '{"title":"A clearer name 🌍"}'},
+    {"method": "PATCH", "path": "/session/x?directory=%2Fwork", "body": '{"title":"Legacy chat"}'},
+    {"method": "DELETE", "path": "/api/session/x", "body": None},
+    {"method": "DELETE", "path": "/session/x?directory=%2Fwork", "body": None},
+    {"method": "POST", "path": "/api/session/x/model", "body": '{"model":{"id":"vendor/model-alias","providerID":"p","variant":"high"}}'},
 ])
 def test_both_supported_opencode_route_families(request_value):
     assert validate_request(request_value)["path"] == request_value["path"]
+
+
+@pytest.mark.parametrize("request_value", [
+    {"method": "PATCH", "path": "/api/session/local_session", "body": '{"title":"Renamed"}'},
+    {"method": "DELETE", "path": "/api/session/local_session", "body": None},
+    {"method": "POST", "path": "/api/session/local_session/model", "body": '{"model":{"id":"alias","providerID":"local"}}'},
+])
+def test_session_mutations_require_owner_and_csrf_and_preserve_no_content(app, request_value):
+    owner, headers, _ = sign_in(app)
+    paired = pair(app, owner, headers)
+    connection, socket = attach(app, paired["device_id"])
+    url = f"/api/devices/{paired['device_id']}/request"
+    other, other_headers, _ = sign_in(app, "bob")
+    assert other.post(url, headers=other_headers, json=request_value).status_code == 404
+    assert owner.post(url, json=request_value).status_code == 403
+    assert socket.sent.empty()
+
+    def reply(message):
+        assert {key: message[key] for key in request_value} == request_value
+        connection.resolve({"type": "response", "id": message["id"], "status": 204, "body": ""})
+
+    socket.on_send = reply
+    result = owner.post(url, headers=headers, json=request_value)
+    assert result.status_code == 200
+    assert result.json == {"status": 204, "body": ""}
+    assert socket.sent.qsize() == 1
+
+
+def test_session_mutation_text_limits_count_utf8_bytes():
+    assert validate_request({"method": "PATCH", "path": "/api/session/x", "body": json.dumps({"title": "🌍" * 1024})})
+    with pytest.raises(ValueError):
+        validate_request({"method": "PATCH", "path": "/api/session/x", "body": json.dumps({"title": "🌍" * 1025})})
+    with pytest.raises(ValueError):
+        validate_request({"method": "POST", "path": "/api/session/x/model", "body": json.dumps({"model": {"id": "m" * 1025, "providerID": "local"}})})
 
 
 def test_sse_queue_overflow_requests_an_authoritative_resync():
@@ -316,6 +404,92 @@ def test_websocket_authentication_and_origin_are_checked_before_upgrade(app):
     assert app.test_client().get("/api/agent/connect", headers={
         "Authorization": "Bearer " + paired["device_token"], "Origin": "https://attacker.example",
     }).status_code == 403
+
+
+def test_authenticated_hello_updates_existing_pairing_version_without_rotating_credentials(app):
+    owner, headers, _ = sign_in(app)
+    paired = pair(app, owner, headers)
+    original = owner.get("/api/devices").json["devices"][0]
+    assert original["version"] == "0.1.0"
+    with app.app_context():
+        before = dict(db.get_db().execute("SELECT * FROM devices WHERE id=?", (paired["device_id"],)).fetchone())
+    observed = []
+
+    def attached():
+        observed.append(app.extensions["bridge"].online(paired["device_id"]))
+
+    socket = agent_hello(app, paired["device_token"], {
+        "type": "hello", "protocol": 1, "version": "0.1.1", "platform": "linux-x64",
+    }, after_attach=attached)
+    assert socket.closed and observed == [True]
+    updated = owner.get("/api/devices").json["devices"][0]
+    assert updated["id"] == original["id"]
+    assert updated["version"] == "0.1.1"
+    assert updated["platform"] == "linux-x64"
+    assert updated["last_seen"] is not None
+    with app.app_context():
+        after = dict(db.get_db().execute("SELECT * FROM devices WHERE id=?", (paired["device_id"],)).fetchone())
+    for key in ["id", "user_id", "name", "token_hash", "created_at", "revoked_at"]:
+        assert after[key] == before[key]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("version", None), ("version", "x" * 65), ("version", "0.1.1\n"),
+    ("version", "\ud800"), ("platform", []), ("platform", "x" * 33),
+    ("platform", "  "), ("platform", "linux\x7f"),
+])
+def test_invalid_hello_metadata_preserves_current_connection_and_device(app, field, value):
+    owner, headers, _ = sign_in(app)
+    paired = pair(app, owner, headers)
+    old, old_socket = attach(app, paired["device_id"])
+    hello = {"type": "hello", "protocol": 1, "version": "0.1.1", "platform": "linux-x64", field: value}
+    socket = agent_hello(app, paired["device_token"], hello)
+    assert socket.closed and not old_socket.closed
+    assert app.extensions["bridge"].connections[paired["device_id"]] is old
+    public = owner.get("/api/devices").json["devices"][0]
+    assert public["version"] == "0.1.0" and public["platform"] == "linux"
+
+
+@pytest.mark.parametrize("change", ["revoked", "disabled", "rotated"])
+def test_hello_rechecks_authorization_before_updating_metadata(app, change):
+    owner, headers, _ = sign_in(app)
+    paired = pair(app, owner, headers)
+
+    def change_authorization():
+        if change == "revoked":
+            db.get_db().execute("UPDATE devices SET revoked_at=? WHERE id=?", (db.now(), paired["device_id"]))
+        elif change == "disabled":
+            db.get_db().execute("UPDATE users SET active=0 WHERE id=(SELECT user_id FROM devices WHERE id=?)", (paired["device_id"],))
+        else:
+            db.get_db().execute("UPDATE devices SET token_hash=? WHERE id=?", (db.token_hash("a-replacement-test-device-token"), paired["device_id"]))
+
+    socket = agent_hello(app, paired["device_token"], {
+        "type": "hello", "protocol": 1, "version": "0.1.1", "platform": "linux-x64",
+    }, before_hello=change_authorization)
+    assert socket.closed and not app.extensions["bridge"].online(paired["device_id"])
+    with app.app_context():
+        row = db.get_db().execute("SELECT * FROM devices WHERE id=?", (paired["device_id"],)).fetchone()
+        assert row["version"] == "0.1.0" and row["platform"] == "linux"
+
+
+def test_obsolete_hello_connection_cannot_undo_replacement_metadata(app):
+    owner, headers, me = sign_in(app)
+    paired = pair(app, owner, headers)
+    bridge = app.extensions["bridge"]
+    replacement = AgentConnection(paired["device_id"], FakeSocket())
+
+    def replace():
+        bridge.attach(replacement, lambda: db.refresh_agent_metadata(
+            paired["device_id"], me["id"], db.token_hash(paired["device_token"]), "0.1.2", "windows-x64",
+        ))
+
+    agent_hello(app, paired["device_token"], {
+        "type": "hello", "protocol": 1, "version": "0.1.1", "platform": "linux-x64",
+    }, after_attach=replace)
+    assert bridge.connections[paired["device_id"]] is replacement and not replacement.closed
+    public = owner.get("/api/devices").json["devices"][0]
+    assert public["online"] is True
+    assert public["version"] == "0.1.2" and public["platform"] == "windows-x64"
 
 
 def test_secure_transport_default_and_loopback_development_limit(tmp_path):

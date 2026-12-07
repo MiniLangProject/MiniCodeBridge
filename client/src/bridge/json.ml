@@ -8,10 +8,17 @@ struct Object
   keys
   values
 end struct
+// Catalog costs are discarded by the public projection. Preserve their numeric
+// spelling without converting it through a platform-specific floating parser.
+struct Decimal
+  text
+end struct
 struct Parser
   data
   pos
   depth
+  collectionLimit
+  decimalTokens
 end struct
 
 function fail(message)
@@ -159,6 +166,7 @@ function literal(p, word, value)
 end function
 
 function readNumber(p)
+  beginning = p.pos
   negative = false
   if p.data[p.pos] == 45 then negative = true; p.pos = p.pos + 1 end if
   if p.pos >= len(p.data) then return fail("short number") end if
@@ -171,6 +179,27 @@ function readNumber(p)
   end while
   if p.pos == start then return fail("expected number") end if
   if p.pos - start > 1 and p.data[start] == 48 then return fail("leading zero") end if
+  decimal = false
+  if p.pos < len(p.data) and p.data[p.pos] == 46 then
+    decimal = true; p.pos = p.pos + 1; fraction = p.pos
+    while p.pos < len(p.data) and p.data[p.pos] >= 48 and p.data[p.pos] <= 57
+      p.pos = p.pos + 1
+    end while
+    if p.pos == fraction then return fail("missing fractional digits") end if
+  end if
+  if p.pos < len(p.data) and (p.data[p.pos] == 101 or p.data[p.pos] == 69) then
+    decimal = true; p.pos = p.pos + 1
+    if p.pos < len(p.data) and (p.data[p.pos] == 43 or p.data[p.pos] == 45) then p.pos = p.pos + 1 end if
+    exponent = p.pos
+    while p.pos < len(p.data) and p.data[p.pos] >= 48 and p.data[p.pos] <= 57
+      p.pos = p.pos + 1
+    end while
+    if p.pos == exponent then return fail("missing exponent digits") end if
+  end if
+  if decimal then
+    if not p.decimalTokens then return fail("envelope numbers must be integers") end if
+    return Decimal(decode(slice(p.data, beginning, p.pos - beginning)))
+  end if
   if negative then return -n end if
   return n
 end function
@@ -198,7 +227,7 @@ function readValue(p)
     return values.toArray()
   end if
   while p.pos < len(p.data)
-    if values.len() >= 256 then return fail("collection item limit") end if
+    if values.len() >= p.collectionLimit then return fail("collection item limit") end if
     if object then
       whitespace(p)
       key = readString(p)
@@ -225,11 +254,12 @@ function readValue(p)
   return fail("unterminated collection")
 end function
 
-function parse(text)
+function parse(text, collectionLimit = 256, decimalTokens = false)
   if typeof(text) != "string" or len(text) > MAX_JSON then return fail("invalid input size") end if
   data = bytes(text)
   if not validUtf8(data) then return fail("invalid UTF-8") end if
-  p = Parser(data, 0, 0)
+  if collectionLimit < 1 or collectionLimit > 16384 then return fail("invalid collection limit") end if
+  p = Parser(data, 0, 0, collectionLimit, decimalTokens)
   value = readValue(p)
   if typeof(value) == "error" then return value end if
   whitespace(p)

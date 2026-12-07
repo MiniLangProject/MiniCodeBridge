@@ -4,6 +4,7 @@ import bridge.transport as http
 import bridge.websocket as ws
 import bridge.storage as storage
 import bridge.policy as policy
+import bridge.catalog as catalog
 import std.encoding.base64 as base64
 import std.process as process
 import std.platform as platform
@@ -11,7 +12,7 @@ import std.string as strings
 import std.fs as fs
 import std.time as clock
 
-const VERSION = "0.1.0"
+const VERSION = "0.1.1"
 
 struct Arguments
   command
@@ -157,10 +158,21 @@ function handleRequest(connection, config, message)
   if typeof(body) != "string" and typeof(body) != "void" then return ws.sendText(connection, responseEnvelope(id, 400, "{\"error\":\"body_must_be_json_string_or_null\"}")) end if
   if method == "GET" and typeof(body) != "void" then return ws.sendText(connection, responseEnvelope(id, 400, "{\"error\":\"get_body_not_allowed\"}")) end if
   if typeof(body) == "string" and len(body) > 1048576 then return ws.sendText(connection, responseEnvelope(id, 413, "{\"error\":\"request_too_large\"}")) end if
+  if not policy.allowedBody(method, path, body) then return ws.sendText(connection, responseEnvelope(id, 400, "{\"error\":\"request_body_not_allowed\"}")) end if
   auth = authorization(config.passwordEnv)
   result = try(http.request(config.opencode, method, path, body, auth, void))
   if typeof(result) == "error" then
     return ws.sendText(connection, responseEnvelope(id, 502, "{\"error\":\"local_request_failed\",\"delivery\":\"unknown\",\"message\":\"Refresh the local session before retrying a mutation.\"}"))
+  end if
+  catalogVersion = policy.catalogVersion(method, path)
+  if catalogVersion > 0 then
+    if result.status == 200 then
+      projected = try(catalog.project(catalogVersion, result.body))
+      if typeof(projected) != "string" then return ws.sendText(connection, responseEnvelope(id, 502, "{\"error\":\"model_catalog_invalid\",\"message\":\"The local model catalog could not be read safely.\"}")) end if
+      result.body = projected
+    else
+      result.body = "{\"error\":\"model_catalog_unavailable\",\"message\":\"OpenCode could not provide the model catalog for this project.\"}"
+    end if
   end if
   envelope = responseEnvelope(id, result.status, result.body)
   if len(envelope) > ws.MAX_MESSAGE then envelope = responseEnvelope(id, 413, "{\"error\":\"response_too_large\"}") end if

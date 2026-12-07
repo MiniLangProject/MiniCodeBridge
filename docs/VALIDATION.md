@@ -4,6 +4,60 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Chat, model and session controls — 2026-12-07
+
+Server/package `0.1.0.dev4` and native connector `0.1.1` add Markdown rendering,
+compact activity, model display/selection, title changes and confirmed deletion
+of local sessions. The wire protocol remains 1. Existing credentials and the
+database schema are retained; an authenticated connector hello refreshes its
+stored version/platform so upgrades do not require pairing again.
+
+| Area | Result |
+| --- | --- |
+| Complete Python regression suite | **130 passed**, zero skipped, with the freshly built native Linux connector |
+| JavaScript adapters, queue, Markdown and chat rendering | **36 passed** |
+| Actual Flask UI in Chromium **158.0.8127.0** | **45 assertions passed**, no browser JavaScript errors or external runtime requests |
+| Native WebSocket wire fixture | **1 passed** |
+| MiniLang protocol executable | Passed natively on Linux |
+| Native binaries | Linux ELF built and executed; Windows PE x64 cross-compiled as `0.1.1` |
+| Production wheel | Built; modules, styles, vendor code/licenses/manifest and templates packaged and served successfully |
+| Source checks | JavaScript module syntax and `git diff --check` passed |
+
+The browser flow uses the actual Flask authentication, templates, static modules,
+CSRF and relay endpoint, with controlled OpenCode responses. It covers Markdown
+headings/lists/tables, code copying, grouped activity, retained disclosure state,
+historical and selected models, drafts across refresh/session switches, and
+desktop (1440×1100) and narrow (390×844) viewports. Screenshots were inspected;
+the narrow page has no horizontal overflow and its send control remains visible.
+The reproducible flow is in [tests/browser](../tests/browser/README.md).
+
+The model scenarios cover V2 persisted selection and V1 next-prompt selection,
+separate worktree catalogs, and catalog failures without offering the previous
+worktree's models. A model change accepted before an HTTP 500 response is
+reconciled by reading the session, without replaying the mutation. If that read
+also fails, the UI shows an unknown model and blocks sending until a successful
+refresh. Rename and deletion checks include cancellation, exact Unicode titles,
+inert HTML-like titles, recursive child removal and preservation of other
+sessions. An older connector remains able to display formatted messages while
+the new controls explain that an update is needed.
+
+DOM regressions cover malicious Markdown/URLs, partial answers with V1/V2 error
+and retry metadata, and disclosure/focus/internal-scroll preservation. The
+native TLS integration additionally exercises a 300-entry V2 catalog and a V1
+provider catalog, projects display metadata before it leaves the computer, and
+rejects private runtime options even when the Flask allowlist is bypassed.
+Real HTTP 204 responses for model changes, renames and deletions are handled.
+Server tests retain ownership, CSRF, revocation and no-replay coverage for the
+new mutations. Thirteen handshake/metadata cases exercise upgrades, malformed
+metadata, authorization changes and replacement-connection races.
+
+Build sizes and hashes are recorded in [build-info-0.1.1.json](build-info-0.1.1.json).
+The Python suite emitted only the previously observed upstream AnyIO pytest
+deprecation warning. The Windows executable was not run on Windows in this
+verification environment, and no Docker engine was available for executing the
+updated container. Browser/native fixtures do not establish acceptance of these
+new features against a particular live OpenCode installation.
+
 ## Free password choice — 2026-12-07
 
 Server/package version `0.1.0.dev3` removes the password length and reuse rules
@@ -115,7 +169,8 @@ SSE overflow resynchronization, origin checks and explicit proxy handling.
 - Compiler commit: `bf7dec4c9ef2993b37e02e3de82b21d42928d2e2`.
 - Validation host: Linux x86-64, Python 3.12.
 - Flask **3.1.3**, Flask-Sock **0.7.0**.
-- Exact native sizes and SHA-256 values: [build-info-0.1.0.json](build-info-0.1.0.json).
+- Initial native sizes and SHA-256 values: [build-info-0.1.0.json](build-info-0.1.0.json).
+- Updated connector sizes and SHA-256 values: [build-info-0.1.1.json](build-info-0.1.1.json).
 
 The build outputs are not committed and are not installer releases. They can be
 recreated with the pinned compiler and `client/build.py`.
@@ -127,22 +182,34 @@ python -m pip install -e '.[test,production]'
 python client/build.py --compiler /path/to/MiniLangCompilerPy/mlc_win64.py --target all --test
 MCB_NATIVE_CLIENT="$PWD/client/build/minicodebridge-agent" pytest -q
 MCB_NATIVE_CLIENT="$PWD/client/build/minicodebridge-agent" python -m unittest discover -s client/tests -v
-node --test tests/test_opencode.mjs
+npm ci
+npm test
 ```
+
+Optional real-browser acceptance:
+
+```sh
+npx playwright-core install chromium
+npm run test:browser
+```
+
+See [browser acceptance checks](../tests/browser/README.md) for executable,
+system-library and screenshot options. Browser tests are separate from the
+Python/native suite and do not require access to any real OpenCode account.
 
 Without `MCB_NATIVE_CLIENT`, the native integration test is explicitly skipped;
 server-only success must not be reported as a native end-to-end pass.
 
 ## Not yet verified
 
-- The Windows executable has **not** been run on Windows. Schannel/DPAPI and
-  installation need a native Windows acceptance run.
-- The full application has **not** been exercised against the user's installed
-  OpenCode service. V1/V2 adapters are based on the documented contracts and
+- The updated `0.1.1` Windows executable has **not** been executed in this
+  verification environment. Schannel/DPAPI and installation need an updated
+  native Windows acceptance run.
+- The new features have **not** been independently exercised against the user's
+  installed OpenCode service. V1/V2 adapters use documented contracts and
   controlled responses; real-version acceptance remains a milestone.
-- No visual browser/device screenshot test was completed. The official
-  Playwright Chromium download returned HTTP 403; Flask rendering and JavaScript
-  checks succeeded, but they do not prove responsive layout in a real browser.
+- Chromium desktop/mobile-size checks now pass. Safari, Firefox and physical
+  mobile-device acceptance have not been performed.
 - Docker/Caddy configuration is supplied; this environment had no Docker engine,
   so a full container deployment and public certificate provisioning were not run.
 - Native OpenCode event forwarding, complete permission/form interactions and

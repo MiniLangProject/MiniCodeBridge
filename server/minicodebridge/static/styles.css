@@ -167,6 +167,17 @@ h3 { font-size: 1rem; font-weight: 620; }
 .composer-footer { display: flex; justify-content: space-between; gap: 12px; align-items: center; border: 1px solid var(--line); border-top: 0; padding: 9px 10px 10px 16px; border-radius: 0 0 12px 12px; background: #121e2c; }
 .composer-buttons { display: flex; gap: 4px; }
 .composer-buttons .button { font-size: .76rem; padding: 8px 12px; }
+.composer-modelbar { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; background: #121e2c; }
+.composer-modelbar label { flex: 0 0 auto; color: var(--muted); font-size: .72rem; font-weight: 600; }
+.composer-modelbar select { width: auto; flex: 1; min-width: 0; max-width: 480px; padding: 6px 9px; font-size: .76rem; border-color: #34495c; background: #0e1926; }
+.composer-modelbar .icon-button { flex: 0 0 28px; width: 28px; height: 28px; font-size: 1.15rem; }
+.model-status { border-left: 1px solid var(--line); border-right: 1px solid var(--line); background: #121e2c; color: var(--faint); font-size: .69rem; line-height: 1.5; padding: 0 12px 7px; overflow-wrap: anywhere; }
+.model-status.model-error { color: #efbd93; }
+.composer .composer-modelbar ~ textarea { border-radius: 0; border-top: 1px solid var(--line-soft); }
+.conversation-actions .delete-session { color: #d7a09c; }
+.conversation-actions .delete-session:hover:not(:disabled) { color: var(--danger); background: var(--danger-bg); }
+#rename-form .confirm-actions .button { margin-top: 0; }
+.conversation-heading { flex: 1; }
 .mobile-sidebar-toggle { display: none; }
 
 /* Management */
@@ -262,6 +273,8 @@ h3 { font-size: 1rem; font-weight: 620; }
   .conversation-heading h1 { font-size: .95rem; }
   .conversation-heading .eyebrow { font-size: .52rem; letter-spacing: .09em; }
   .conversation-actions { gap: 0; }
+  .conversation-header { flex-wrap: wrap; }
+  .conversation-actions { width: 100%; justify-content: flex-end; gap: 7px; }
   .conversation-actions .button { font-size: .7rem; padding: 6px; }
   .empty-state { padding: 30px 23px 40px; }
   .empty-state h2 { font-size: 1.65rem; }
@@ -275,6 +288,9 @@ h3 { font-size: 1rem; font-weight: 620; }
   .composer textarea { min-height: 70px; padding: 12px; }
   .composer-footer { padding: 7px; }
   .composer-footer > .small { font-size: .62rem; max-width: 150px; }
+  .composer-modelbar { gap: 7px; padding: 7px 9px; }
+  .composer-modelbar select { font-size: .73rem; }
+  .model-status { font-size: .63rem; padding: 0 9px 7px; }
   .composer-buttons .button { padding: 7px 8px; font-size: .71rem; gap: 5px; }
   .workspace-notice { margin: 10px 13px 0; font-size: .76rem; }
   .management-view { padding: 27px 19px 40px; }

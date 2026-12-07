@@ -173,3 +173,19 @@ def device_authorized(device_id: str, owner_id: str | None = None) -> bool:
         query += " AND d.user_id=?"
         values.append(owner_id)
     return get_db().execute(query, values).fetchone() is not None
+
+
+def refresh_agent_metadata(device_id: str, owner_id: str, credential_hash: str, version: str, platform: str) -> bool:
+    """Refresh an authenticated hello without accepting a stale authorization.
+
+    Called inside Bridge.attach's lock, so a replaced socket cannot overwrite
+    its successor's metadata after attachment. The single UPDATE rechecks the
+    original owner, credential, revocation and active-account state atomically.
+    """
+    updated = get_db().execute(
+        """UPDATE devices SET version=?, platform=?, last_seen=?
+           WHERE id=? AND user_id=? AND token_hash=? AND revoked_at IS NULL
+             AND EXISTS (SELECT 1 FROM users WHERE users.id=devices.user_id AND users.active=1)""",
+        (version, platform, now(), device_id, owner_id, credential_hash),
+    )
+    return updated.rowcount == 1

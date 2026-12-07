@@ -1,0 +1,15 @@
+{
+  "name": "minicodebridge-browser-checks",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.mjs",
+    "test:browser": "python tests/browser/run_workspace.py"
+  },
+  "devDependencies": {
+    "jsdom": "31.0.1",
+    "playwright-core": "1.62.1"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  }
+}

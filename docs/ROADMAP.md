@@ -8,7 +8,12 @@
 - User-owned devices, single-use pairing and token revocation.
 - Native MiniLang HTTP/TLS/WebSocket connector.
 - Existing OpenCode project/session browsing and continuing a conversation.
-- Bounded relay, explicit offline/timeout states and no automatic prompt retry.
+- Markdown chat formatting, message/code copying and compact expandable activity.
+- Display of local model choices and the model used by historical responses;
+  V2 session model selection and V1 prompt-level overrides.
+- Renaming local conversations and confirmed deletion, including child sessions.
+- Bounded relay, projected model catalogs, explicit offline/timeout states and
+  no automatic mutation retry.
 - Responsive web interface and Linux server deployment scaffold.
 - Linux connector execution, Windows cross-compilation and documented limits.
 
@@ -16,6 +21,7 @@
 
 - Continuous native OpenCode event-stream forwarding and snapshot reconciliation.
 - Permission and form replies, attachments and richer tool/diff presentation.
+- Model variant controls, provider configuration UI and code syntax highlighting.
 - Complete pagination and archived/child-session navigation across supported APIs.
 - Concurrent local/browser interaction and reconnect acceptance against pinned
   real OpenCode versions.
