@@ -1,0 +1,12 @@
+# The named network must already exist and include the trusted reverse proxy.
+services:
+  server:
+    networks:
+      proxy:
+        aliases:
+          - minicodebridge
+
+networks:
+  proxy:
+    external: true
+    name: ${MCB_PROXY_NETWORK:?Set MCB_PROXY_NETWORK to the existing proxy network}

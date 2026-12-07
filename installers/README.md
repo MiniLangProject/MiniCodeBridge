@@ -10,6 +10,10 @@ starts the Flask application behind Caddy with a persistent SQLite database.
 Configure `.env` first; the application does not ship a default administrator or
 password. See the root README for setup and admin creation.
 
+For a server that already has a reverse proxy, use the
+[application-only deployment](server/README.md). It adds one container behind
+the existing proxy without taking host ports 80/443.
+
 ## Planned connector distributions
 
 | Target | Package | User integration |

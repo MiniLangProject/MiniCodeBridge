@@ -1,0 +1,5 @@
+# Use only when the existing reverse proxy runs directly on the Docker host.
+services:
+  server:
+    ports:
+      - "127.0.0.1:${MCB_BIND_PORT:-18080}:8000"

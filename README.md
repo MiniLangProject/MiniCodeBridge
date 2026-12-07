@@ -73,6 +73,10 @@ environment-variable syntax; Gunicorn is a Linux deployment dependency.
 
 ## Deploy the server with Docker Compose
 
+If the server already hosts other sites, use the
+[existing-proxy deployment](installers/server/README.md) to add only the
+application container. It supports a host proxy or an existing Docker network.
+
 The deployment scaffold runs one threaded Gunicorn worker behind Caddy. Caddy
 terminates TLS and is the only service with publicly published ports.
 
