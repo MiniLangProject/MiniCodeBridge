@@ -14,7 +14,7 @@ let pairingFocusTarget;
 const state = {
   me: null, csrf: "", view: "workspace", devices: [], device: null, projects: [], project: null,
   sessions: [], session: null, version: 0, sessionCursor: null, messageCursor: null,
-  sessionPages: 1, messagePages: 1, projectsBusy: null,
+  sessionPages: 1, messagePages: 1, sessionRevision: 0, projectsBusy: null,
   messages: new Map(), drafts: new Map(), scope: 0, readAbort: new AbortController(),
   deviceBusy: false, sessionsBusy: null, messagesBusy: null, promptBusy: false,
   creating: false, olderLoaded: false, source: null, eventTimer: null, lastRender: "",
@@ -155,6 +155,12 @@ function handleError(error, location = "global-notice") {
 
 function draftKey(deviceID = state.device?.id, sessionID = state.session?.id) {
   return deviceID && sessionID ? deviceID + ":" + sessionID : null;
+}
+
+function invalidateSessionReads(deviceID, projectID) {
+  // Changing chats within this project does not make an older list safe, but a
+  // completed write on another workspace must not discard this workspace's list.
+  if (state.device?.id === deviceID && state.project?.id === projectID) state.sessionRevision += 1;
 }
 
 function saveDraft() {
@@ -489,6 +495,7 @@ function renderSessions() {
 async function loadSessions(more = false) {
   if (!state.project || !state.device?.online) return;
   const scope = state.scope;
+  const revision = state.sessionRevision;
   if (state.sessionsBusy === scope) return;
   state.sessionsBusy = scope;
   $("more-sessions").disabled = true;
@@ -503,7 +510,9 @@ async function loadSessions(more = false) {
       const response = await relay(operation(state.version, "sessions", {
         projectID: state.project.id, directory: projectDirectory(state.project), cursor,
       }));
-      if (scope !== state.scope) return;
+      // Pagination may span a rename or model change in the serialized queue.
+      // Never replace confirmed metadata with pages collected before that write.
+      if (scope !== state.scope || revision !== state.sessionRevision) return;
       const page = collectionPage(response);
       for (const value of page.items) {
         const session = sessionInfo(value);
@@ -524,6 +533,9 @@ async function loadSessions(more = false) {
     }
     renderSessions();
     updateComposer();
+  } catch (error) {
+    if (scope !== state.scope || revision !== state.sessionRevision) return;
+    throw error;
   } finally {
     if (state.sessionsBusy === scope) state.sessionsBusy = null;
     $("more-sessions").disabled = false;
@@ -835,6 +847,7 @@ async function loadModels(force = false) {
 async function loadSessionDetails(force = false) {
   if (!state.session || !state.device?.online) return false;
   const scope = state.scope;
+  const revision = state.sessionRevision;
   if (!force && state.detailBusy?.scope === scope) return false;
   const pending = { scope };
   state.detailBusy = pending;
@@ -844,8 +857,9 @@ async function loadSessionDetails(force = false) {
     const response = await relay(operation(state.version, "session", {
       sessionID: id, directory: state.session.directory || projectDirectory(state.project),
     }));
-    if (scope !== state.scope || state.session?.id !== id) return false;
-    const current = sessionInfo(response);
+    if (scope !== state.scope || revision !== state.sessionRevision || state.session?.id !== id) return false;
+    // A detail reply may update this record, but may never select another one.
+    const current = sessionInfo(response, id);
     state.session = current;
     if (state.uncertainModels.delete(key)) state.modelError = "";
     state.sessions = state.sessions.map((session) => session.id === id ? current : session);
@@ -855,7 +869,7 @@ async function loadSessionDetails(force = false) {
     if (state.modelsFor !== modelScope()) await loadModels();
     return true;
   } catch (error) {
-    if (scope !== state.scope || error.name === "AbortError") return false;
+    if (scope !== state.scope || revision !== state.sessionRevision || error.name === "AbortError") return false;
     if (error.status === 404) {
       nextScope();
       resetConversation();
@@ -900,20 +914,24 @@ async function changeModel() {
   }
   if (!chosen) { renderModelPicker(); return; }
   const scope = state.scope;
+  const deviceID = state.device.id;
+  const projectID = state.project.id;
   const pending = { key, model: chosen };
   state.modelBusy = pending;
   state.modelError = "";
   updateComposer();
   try {
     await relay(operation(state.version, "model", { sessionID: state.session.id, model: chosen }), {
-      deviceID: state.device.id, signal: null,
+      deviceID, signal: null,
     });
+    invalidateSessionReads(deviceID, projectID);
     if (scope !== state.scope) return;
     state.session = { ...state.session, model: chosen };
     state.sessions = state.sessions.map((session) => session.id === state.session.id ? state.session : session);
     await loadSessionDetails(true);
   } catch (error) {
     if (mutationOutcomeUnknown(error)) {
+      invalidateSessionReads(deviceID, projectID);
       state.uncertainModels.add(key);
       if (scope === state.scope) {
         updateComposer();
@@ -933,6 +951,7 @@ function openRenameDialog() {
   if (!state.session || !state.device?.online || !conversationControlsAvailable() || state.sessionAction || state.modelBusy || state.promptBusy || state.exportBusy) return;
   state.renameTarget = {
     id: state.session.id, deviceID: state.device.id, scope: state.scope, version: state.version,
+    projectID: state.project.id,
     directory: state.session.directory || projectDirectory(state.project),
   };
   $("rename-input").value = state.session.title;
@@ -961,6 +980,7 @@ async function renameConversation(event) {
     await relay(operation(target.version, "rename", { sessionID: target.id, directory: target.directory, title }), {
       deviceID: target.deviceID, signal: null,
     });
+    invalidateSessionReads(target.deviceID, target.projectID);
     if (target.scope !== state.scope) { $("rename-dialog").close(); return; }
     state.session = { ...state.session, title };
     state.sessions = state.sessions.map((session) => session.id === target.id ? { ...session, title } : session);
@@ -982,6 +1002,7 @@ async function deleteConversation() {
   const target = { ...state.session };
   const scope = state.scope;
   const deviceID = state.device.id;
+  const projectID = state.project.id;
   const version = state.version;
   const directory = target.directory || projectDirectory(state.project);
   const approved = await confirmAction("Delete conversation?", message("Delete “{title}” and its child conversations from local OpenCode? This removes their chat history and cannot be undone.", { title: target.title }), "Delete conversation");
@@ -991,6 +1012,7 @@ async function deleteConversation() {
   updateComposer();
   try {
     await relay(operation(version, "delete", { sessionID: target.id, directory }), { deviceID, signal: null });
+    invalidateSessionReads(deviceID, projectID);
     if (scope !== state.scope) return;
     const removed = new Set([target.id]);
     let count;
@@ -1021,11 +1043,13 @@ async function createConversation() {
   if (!state.project || state.creating || state.exportBusy) return;
   const scope = state.scope;
   const deviceID = state.device.id;
+  const projectID = state.project.id;
   const command = operation(state.version, "create", { directory: projectDirectory(state.project) });
   state.creating = true;
   updateComposer();
   try {
     const response = await relay(command, { deviceID, signal: null });
+    invalidateSessionReads(deviceID, projectID);
     if (scope !== state.scope) return;
     const session = sessionInfo(response);
     state.sessions = [session, ...state.sessions.filter((current) => current.id !== session.id)];

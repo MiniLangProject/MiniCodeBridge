@@ -45,6 +45,51 @@ test("both current message shapes retain IDs, text and structured tool records",
   assert.equal(sessionInfo({ data: { id: "ses_1", location: { directory: "/actual" } } }).directory, "/actual");
 });
 
+test("session detail reads accept only the requested ID in raw V1 and wrapped V2 responses", () => {
+  const raw = { id: "ses_original", title: "Renamed title", directory: "C:\\Work\\original" };
+  const wrapped = { data: { id: "ses_original", title: "Renamed title", location: { directory: "/work/original" } } };
+  for (const response of [raw, wrapped]) {
+    const snapshot = structuredClone(response);
+    const current = sessionInfo(response, "ses_original");
+    assert.equal(current.id, "ses_original");
+    assert.equal(current.title, "Renamed title");
+    assert.equal(current.directory, response.directory || response.data.location.directory);
+    assert.deepEqual(response, snapshot, "normalization must leave upstream records intact");
+  }
+});
+
+test("a mismatched detail ID fails without accepting another conversation or rewriting its source", () => {
+  for (const response of [
+    { id: "ses_other", title: "Old title", parentID: "ses_parent" },
+    { data: { id: "ses_other", title: "Old title", location: { directory: "/other" } } },
+  ]) {
+    const snapshot = structuredClone(response);
+    assert.throws(() => sessionInfo(response, "ses_original"), {
+      name: "Error", message: "OpenCode returned a different conversation than requested.",
+    });
+    assert.deepEqual(response, snapshot);
+    // Collection/create responses still retain the ID actually returned.
+    assert.equal(sessionInfo(response).id, "ses_other");
+  }
+  assert.throws(() => sessionInfo({ data: { title: "Missing ID" } }, "ses_original"), /did not return a session ID/);
+});
+
+test("session normalization preserves same-title identities and original fork or parent metadata", () => {
+  const original = { id: "ses_original", title: "Shared title", parentID: null, location: { directory: "/work/original" } };
+  const fork = { id: "ses_fork", title: "Shared title", fork: { sessionID: "ses_original", boundary: { type: "through", messageID: "msg_boundary" } }, location: { directory: "/work/original" } };
+  const child = { id: "ses_child", title: "Shared title", parentID: "ses_original", directory: "/work/original" };
+  const source = { data: [original, fork, child] };
+  const snapshot = structuredClone(source);
+  const sessions = collectionPage(source).items.map(value => sessionInfo(value));
+  assert.deepEqual(sessions.map(session => session.id), ["ses_original", "ses_fork", "ses_child"]);
+  assert.equal(new Set(sessions.map(session => session.title)).size, 1);
+  assert.equal(Object.hasOwn(sessions[1], "parentID"), false);
+  assert.deepEqual(sessions[1].fork, fork.fork);
+  assert.equal(sessions[2].parentID, "ses_original");
+  assert.deepEqual(sessionInfo({ data: fork }, "ses_fork").fork, fork.fork);
+  assert.deepEqual(source, snapshot);
+});
+
 test("Windows and Linux project paths are named without changing their identity", () => {
   assert.equal(projectName({ canonical: "C:\\work\\MiniCodeBridge\\" }), "MiniCodeBridge");
   assert.equal(projectName({ worktree: "/home/nils/MiniSQL" }), "MiniSQL");
@@ -127,6 +172,27 @@ test("rename and delete address the original session and restrict mutation paylo
     assert.equal(operation(version, "session", options).path, rename.path);
     assert.throws(() => operation(version, "rename", { ...options, title: "  " }), /title/);
     assert.throws(() => operation(version, "rename", { ...options, title: "bad\ntitle" }), /title/);
+  }
+});
+
+test("a renamed session keeps the original V1/V2 prompt address and exact message text", () => {
+  const text = "Continue this original conversation.\nKeep **this** text unchanged. ✓";
+  for (const version of [1, 2]) {
+    const directory = version === 1 ? "C:\\Work\\original" : "/work/original";
+    const original = { id: "ses_original", title: "Old name", directory };
+    const rename = operation(version, "rename", { sessionID: original.id, directory, title: "New name" });
+    const changed = { ...original, title: JSON.parse(rename.body).title };
+    const confirmed = sessionInfo(version === 2 ? { data: changed } : changed, original.id);
+    const prompt = operation(version, "prompt", { sessionID: confirmed.id, directory: confirmed.directory, text, messageID: "msg_original_request" });
+    const url = new URL("https://local.test" + prompt.path);
+    assert.equal(url.pathname, version === 1 ? "/session/ses_original/prompt_async" : "/api/session/ses_original/prompt");
+    assert.equal(prompt.method, "POST");
+    assert.equal(confirmed.id, original.id);
+    assert.equal(confirmed.title, "New name");
+    assert.deepEqual(JSON.parse(prompt.body), version === 1
+      ? { parts: [{ type: "text", text }] }
+      : { text, id: "msg_original_request" });
+    if (version === 1) assert.equal(url.searchParams.get("directory"), directory);
   }
 });
 

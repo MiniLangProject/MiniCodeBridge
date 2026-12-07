@@ -540,5 +540,6 @@
   "Hide conversations": "Unterhaltungen ausblenden",
   "Close conversations": "Unterhaltungen schließen",
   "More conversation actions": "Weitere Aktionen für die Unterhaltung",
-  "Model details": "Modelldetails"
+  "Model details": "Modelldetails",
+  "OpenCode returned a different conversation than requested.": "OpenCode hat eine andere Unterhaltung als die angeforderte zurückgegeben."
 }

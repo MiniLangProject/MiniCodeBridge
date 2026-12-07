@@ -32,7 +32,7 @@ from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, validate_re
 from .statistics import CountingInput, CountingIterable, MeteredSocket, StatisticsStore, validate_export_report
 
 
-__version__ = "0.1.0.dev7"
+__version__ = "0.1.0.dev8"
 
 
 class RateLimiter:

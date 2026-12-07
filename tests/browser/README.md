@@ -99,13 +99,28 @@ The flow checks:
   permitted. An isolated CSS check displays invented long model/workspace
   diagnostics, verifies that their complete text remains scrollable and keyboard
   accessible without consuming all chat space, then restores the display state.
+- Renaming a V1/V2 source session and then sending retains its original ID and
+  history, including the newly accepted message. Explicit/periodic refresh and
+  browser reload preserve the renamed entry; the request trace contains no
+  create-session call or mutation replay.
+- A controlled three-page session list spans an actual SSE-triggered refresh,
+  rename and confirming detail read. Its older first page cannot restore the
+  old title after the write. Distinct original IDs sharing a title stay visible.
+- A deliberately malformed detail reply containing another session ID cannot
+  replace the selection, duplicate that other list entry or retarget the next
+  prompt. This is explicit fault input, not a claim about normal OpenCode replies.
+- A delayed metadata write for one computer does not discard another computer's
+  fresh first session list after switching workspaces.
 
 The rich activity fixture contains invented messages, commands, filenames and
 logs. It is enabled after the export/statistics assertions so that its records do
 not alter their expected counts. Responsive checks run afterwards and verify that
 navigation introduces no additional prompts or source mutations. They retain the
-143 existing feature and rich-activity assertions and add 65 responsive checks,
-for 208 assertions in total. Native dialog tests allow focus to move temporarily
+143 existing feature and rich-activity assertions and add 65 responsive checks.
+The isolated identity/rename cases add 25 further assertions, for 233 in total.
+The completed administrator/touch contexts close before these cases so their
+background queues do not compete for the same device's single pending slot.
+Native dialog tests allow focus to move temporarily
 to browser chrome, while checking that background app controls remain inert.
 
 This is a browser test with fixture OpenCode responses. The separate native TLS

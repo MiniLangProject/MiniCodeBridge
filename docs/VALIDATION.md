@@ -4,6 +4,78 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Rename refresh ordering and original session identity — 2026-12-07
+
+Server/package `0.1.0.dev8` prevents session snapshots collected before a
+confirmed metadata change from replacing the newer state. It also checks the
+requested original ID before adopting a session-detail response. Native
+connector `0.1.1`, wire protocol 1 and the database schema are unchanged.
+
+The investigation demonstrated two specific frontend defects. A list refresh
+spanning three pages could interleave a rename and its confirming detail read,
+then restore the old title when its earlier snapshot was committed. This kept
+one original session ID; it did not create another local session. Separately,
+an inconsistent detail reply containing another session's ID could replace the
+selection and duplicate that other record in the displayed list, also changing
+the next prompt target. The latter requires a mismatched response; it was
+tested as an explicit fault, not observed against a user's local OpenCode.
+
+The correction invalidates earlier list/detail reads after a successful
+metadata write in the same computer/project. Switching to another chat within
+that project remains protected. A pending write finishing on another workspace
+does not invalidate the current workspace's first list. Mismatched detail IDs
+are rejected before selection, list records, headings or model-uncertainty state
+can change. No session is merged or deleted by title, and mutations are not
+automatically replayed.
+
+| Area | Result |
+| --- | --- |
+| Complete JavaScript regression suite | **153 passed**, including four new adapter cases |
+| Focused adapter/queue and language tests | **23 passed**, included in the JavaScript total |
+| Actual Flask UI in Chromium **158.0.8127.0** | **233 assertions passed**: all 208 preceding checks plus 25 session-identity/refresh checks; no browser JavaScript errors or external runtime requests |
+| Production wheel | **175 smoke assertions passed**; all 41 packaged application files byte-matched source and all 31 static responses matched the packaged bytes |
+| Source checks | JavaScript syntax and `git diff --check` passed |
+
+The adapter cases cover raw V1 and wrapped V2 responses, requested-ID checks,
+untouched source records, distinct same-title IDs, original fork/parent metadata,
+and the original prompt address/directory/text after a rename. Isolated probes
+using the actual application functions confirmed the two- and three-page race
+fix, retained prompt targeting after a rejected detail ID, and preservation of
+an unrelated workspace's fresh initial list.
+
+The browser fixture now retains authoritative per-session history when a prompt
+is accepted, including the exact submitted V2 message ID. Rename followed by
+send, explicit refresh, the real periodic list/detail refresh and a browser
+reload retain the original session, previous history and accepted prompt; the
+request trace contains no create or replay. The ordinary V2 lifecycle also
+passed against the unchanged preceding version, so it is not presented as a
+reproduction of extra-session creation. V1 identity and directory retention are
+checked independently. Different IDs with equal titles remain separate.
+
+A separate regression loads 105 invented sessions in three pages, publishes an
+actual fixture SSE update, holds page one's snapshot, and queues a rename. On
+the isolated preceding commit, the observed order was page one, rename, page
+two, confirming detail read, page three; the final visible title reverted while
+the original session ID remained unchanged. The fixed version discards that
+obsolete snapshot. An explicitly malformed detail reply verifies both unchanged
+selection/list identities and the subsequent original prompt target. A delayed
+model write on computer A completing while computer B's first list is held
+verifies that unrelated workspace reads survive.
+
+Previously completed touch/administrator browser contexts are closed before
+these isolated cases so their background queues do not compete for the same
+device. The actual one-request-per-device limit is retained. Browser fixtures
+contain invented records; no user's exported conversation is used by these
+regressions. They do not establish the source of a separate local automation,
+child or fork session.
+
+The wheel smoke verifies module/distribution/health version `0.1.0.dev8`,
+authentication, German templates and the new error translation, the 543-entry
+catalog, production cookies/headers, static MIME types, all three vendor
+hashes/licenses and administrator statistics. Packaging uses six Python modules,
+31 static assets and four templates. No native executable or production runtime
+dependency changes. No live-server deployment is established by these checks.
+
 ## Compact laptop and responsive touch workspace — 2026-12-07
 
 Server/package `0.1.0.dev7` reduces fixed workspace chrome, adds a remembered

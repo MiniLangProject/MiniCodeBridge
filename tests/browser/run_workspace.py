@@ -9,6 +9,7 @@ import sys
 import subprocess
 import tempfile
 import threading
+from copy import deepcopy
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -56,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
             item["revision"] += 1
         if "model" in value:
             item["sessions"]["ses_primary"]["model"] = value["model"]
-        for key in ("postMode", "failDetail", "failCatalog", "long_history", "failHistoryPage", "holdHistoryPage"):
+        for key in ("postMode", "failDetail", "failCatalog", "long_history", "failHistoryPage", "holdHistoryPage", "session_pages", "malformedDetailID"):
             if key in value:
                 item[key] = value[key]
         if "holdHistoryPage" in value:
@@ -64,6 +65,29 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
             gate.clear() if value["holdHistoryPage"] else gate.set()
         if value.get("rich_activity"):
             item["sessions"]["ses_rich"] = {"id": "ses_rich", "title": "Rich activity fixture", "location": {"directory": directory}, "directory": directory, "model": {"id": "chat-fast", "providerID": "local-provider"}}
+        if value.get("rename_regression"):
+            item["sessions"]["ses_rename"] = {"id": "ses_rename", "title": "Rename lifecycle fixture", "location": {"directory": directory}, "directory": directory, "model": {"id": "chat-fast", "providerID": "local-provider"}}
+            item.setdefault("histories", {})["ses_rename"] = [
+                {"id": "msg_rename_original_user", "sessionID": "ses_rename", "type": "user", "text": "An existing fixture request.", "time": {"created": 1796633500000}},
+                {"id": "msg_rename_original_assistant", "sessionID": "ses_rename", "type": "assistant", "model": {"id": "chat-fast", "providerID": "local-provider"}, "content": [{"id": "part_rename_original", "type": "text", "text": "Existing **fixture history** remains in its original session."}], "time": {"created": 1796633501000}},
+            ]
+        if value.get("session_pages"):
+            for index in range(100):
+                sid = f"ses_page_{index:03d}"
+                item["sessions"][sid] = {"id": sid, "title": f"Pagination fixture {index:03d}", "directory": directory}
+            for suffix in ("a", "b"):
+                sid = "ses_same_" + suffix
+                item["sessions"][sid] = {"id": sid, "title": "Identical fixture title", "directory": directory}
+        if "holdSessionFirstPage" in value:
+            item["holdSessionFirstPage"] = value["holdSessionFirstPage"]
+            gate = session_gates[value.get("device", "Windows workstation")]
+            gate.clear() if value["holdSessionFirstPage"] else gate.set()
+        if "holdModelWrite" in value:
+            item["holdModelWrite"] = value["holdModelWrite"]
+            gate = model_gates[value.get("device", "Windows workstation")]
+            gate.clear() if value["holdModelWrite"] else gate.set()
+        if value.get("session_event"):
+            app.extensions["bridge"].publish(item["id"], "opencode", {"type": "session.updated", "sessionID": "ses_rename"})
         return jsonify(ok=True)
 
     with app.app_context():
@@ -134,6 +158,8 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
     devices = {}
     records = []
     history_gates = {}
+    session_gates = {}
+    model_gates = {}
     for label, api_version, agent_version in (("Windows workstation", 2, "0.1.1"), ("Linux legacy API", 1, "0.1.1"), ("Older connector", 2, "0.1.0")):
         code = client.post("/api/pairing-codes", headers=headers, json={}).json["code"]
         paired = app.test_client().post("/api/agent/register", json={"code": code, "name": label, "platform": "windows" if api_version == 2 else "linux", "version": agent_version}).json
@@ -148,12 +174,18 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
         history_gate = threading.Event()
         history_gate.set()
         history_gates[label] = history_gate
+        session_gate = threading.Event()
+        session_gate.set()
+        session_gates[label] = session_gate
+        model_gate = threading.Event()
+        model_gate.set()
+        model_gates[label] = model_gate
         socket = FixtureSocket()
         connection = AgentConnection(device_id, socket)
         with app.app_context():
             app.extensions["bridge"].attach(connection, lambda device_id=device_id: db.device_authorized(device_id))
 
-        def respond(message, entry=entry, connection=connection, history_gate=history_gate):
+        def respond(message, entry=entry, connection=connection, history_gate=history_gate, session_gate=session_gate, model_gate=model_gate):
             method, path = message["method"], urlsplit(message["path"]).path
             query = parse_qs(urlsplit(message["path"]).query)
             body = json.loads(message["body"]) if message.get("body") else None
@@ -180,7 +212,21 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                 if entry.get("failCatalog"):
                     status, payload = 503, {"error": "Catalog unavailable"}
             elif path == prefix + "/session":
-                payload = {"data": list(entry["sessions"].values())}
+                sessions = list(entry["sessions"].values())
+                if entry["version"] == 2 and entry.get("session_pages"):
+                    # Keep the renamed target on page one. Each response is a
+                    # genuine snapshot of the source state when it is read.
+                    sessions.sort(key=lambda session: (session["id"] != "ses_rename", session["id"]))
+                    offset = int(query.get("cursor", ["session-page-0"])[0].removeprefix("session-page-"))
+                    limit = int(query.get("limit", ["50"])[0])
+                    following = offset + limit
+                    payload = {"data": deepcopy(sessions[offset:following]), "cursor": {"next": f"session-page-{following}" if following < len(sessions) else None}}
+                else:
+                    payload = {"data": deepcopy(sessions)}
+                if not query.get("cursor") and entry.get("holdSessionFirstPage"):
+                    entry["holdingSessionFirstPage"] = True
+                    session_gate.wait(timeout=6)
+                    entry["holdingSessionFirstPage"] = False
             elif path.startswith(prefix + "/session/"):
                 sid = path.split("/")[3 if prefix else 2]
                 session = entry["sessions"].get(sid)
@@ -193,7 +239,11 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                         {"id": "msg_answer", "role": "assistant", "parentID": "msg_user", "time": {"created": 1796633420000, "firstToken": 1796633420200, "streamed": 1796633424200, "completed": 1796633424500}, "tokens": {"input": 1600, "output": 80, "reasoning": 20, "cache": {"read": 800, "write": 0}}, "model": {"id": "chat-fast", "providerID": "local-provider"}, "content": [{"type": "text", "text": sample_markdown}]},
                         {"id": "msg_idle", "type": "idle", "time": {"created": 1796633430000}, "revision": entry["revision"]},
                     ]
-                    if sid == "ses_rich":
+                    if sid in entry.get("histories", {}):
+                        # The authoritative fixture keeps chronological source
+                        # history; response pagination/reversal must not alter it.
+                        messages = deepcopy(entry["histories"][sid])
+                    elif sid == "ses_rich":
                         messages = rich_messages(entry)
                     elif sid != "ses_primary":
                         messages = [{"id": "msg_other", "role": "user", "content": [{"type": "text", "text": "Andere Session"}]}]
@@ -234,6 +284,10 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                         entry["sessions"].pop(child_id, None)
                     status, payload = 204, None
                 elif path.endswith("/model"):
+                    if entry.get("holdModelWrite"):
+                        entry["holdingModelWrite"] = True
+                        model_gate.wait(timeout=6)
+                        entry["holdingModelWrite"] = False
                     session["model"] = body["model"]
                     status, payload = 204, None
                     mode = entry.pop("postMode", None)
@@ -242,9 +296,19 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                         if mode == "unconfirmed":
                             entry["failDetail"] = True
                 elif path.endswith("/prompt") or path.endswith("/prompt_async"):
+                    if method == "POST" and sid in entry.get("histories", {}):
+                        history = entry["histories"][sid]
+                        prompt_id = body.get("id") or f"msg_fixture_prompt_{len(history)}"
+                        prompt_text = body.get("text") or "\n".join(part.get("text", "") for part in body.get("parts", []) if part.get("type") == "text")
+                        history.append({"id": prompt_id, "sessionID": sid, "type": "user", "text": prompt_text, "time": {"created": 1796633510000}})
+                        history.append({"id": "reply_" + prompt_id, "sessionID": sid, "type": "assistant", "parentID": prompt_id, "model": {"id": "chat-fast", "providerID": "local-provider"}, "content": [{"type": "text", "text": "The same fixture session received this message."}], "time": {"created": 1796633511000}})
                     status, payload = 204, None
                 else:
                     payload = session
+                    if sid == "ses_rename" and entry.get("malformedDetailID"):
+                        # Explicitly malformed API response for identity-guard
+                        # coverage; never claim this is normal OpenCode behavior.
+                        payload = deepcopy(entry["sessions"][entry["malformedDetailID"]])
                     if entry.get("failDetail"):
                         status, payload = 503, {"error": "Session read unavailable"}
             else:

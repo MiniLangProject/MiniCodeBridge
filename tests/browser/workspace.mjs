@@ -27,6 +27,17 @@ let checks = 0;
 function check(value, message) { assert.ok(value, message); checks++; }
 const fixture = async () => (await context.request.get(base + "/_fixture")).json();
 const mutateFixture = (value) => context.request.post(base + "/_fixture", {data: value});
+const waitFixtureFlag = async (device, flag) => {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    if ((await fixture()).devices[device][flag] === true) return;
+    await page.waitForTimeout(50);
+  }
+  throw new Error("Fixture did not reach " + device + ": " + flag);
+};
+const isRelayResponse = (response, deviceID, method, path) => {
+  try {const payload = response.request().postDataJSON(); return response.url().includes("/api/devices/" + deviceID + "/") && payload?.method === method && payload?.path?.split("?")[0] === path;} catch {return false;}
+};
 const waitText = (selector, text, tab = page) => tab.waitForFunction(({selector, text}) => document.querySelector(selector)?.textContent.includes(text), {selector, text});
 const waitEnabled = (selector, tab = page) => tab.waitForFunction((selector) => !document.querySelector(selector)?.disabled, selector);
 const waitTheme = (theme, tab = page) => tab.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
@@ -687,6 +698,189 @@ try {
   await adminPage.waitForSelector("#view-statistics:not([hidden])");
   check(!await adminPage.locator("#app-menu-dialog").evaluate(el => el.open) && await adminPage.locator("dialog:modal").count() === 0, "statistics remain directly accessible after returning from another management view");
   check((await fixture()).records.filter(record => record.method !== "GET").length === mutationsBeforeResponsive, "responsive navigation and layout checks do not send prompts or mutate source conversations");
+
+  // Rename/send identity regression runs after exact export and statistics
+  // totals. This source fixture really appends accepted prompts to that session.
+  // The earlier independent touch/admin contexts have completed their checks;
+  // close them so a deliberate device-event gate tests one browser's ordering,
+  // not competing requests from unrelated browser windows.
+  await touchContext.close();
+  touchPage = null;
+  await adminPage.context().close();
+  adminPage = null;
+  await page.bringToFront();
+  await resizeViewport(page, 1366, 768);
+  await setPreference("[data-language-select]", "en");
+  await mutateFixture({rename_regression: true});
+  await selectDevice("Windows workstation");
+  await openSession("Rename lifecycle fixture");
+  await waitEnabled("#model-select");
+  const lifecycleBefore = await fixture();
+  const lifecycleDeviceID = lifecycleBefore.devices["Windows workstation"].id;
+  const lifecycleIDs = Object.keys(lifecycleBefore.devices["Windows workstation"].sessions).sort();
+  const lifecycleHistory = structuredClone(lifecycleBefore.devices["Windows workstation"].histories.ses_rename);
+  const lifecycleRecordStart = lifecycleBefore.records.length;
+  const lifecycleTitle = "Renamed lifecycle fixture ✓";
+  const lifecyclePrompt = "Continue the renamed fixture in this same session.";
+  await clickAction("#rename-session-button");
+  await page.fill("#rename-input", lifecycleTitle);
+  await page.click("#rename-submit");
+  await page.waitForSelector("#rename-dialog:not([open])", {state: "attached"});
+  await waitEnabled("#rename-session-button");
+  check((await fixture()).devices["Windows workstation"].sessions.ses_rename.title === lifecycleTitle && await page.locator("#conversation-title").textContent() === lifecycleTitle, "renaming an existing conversation updates its original source identity and displayed title");
+  await page.fill("#prompt-input", lifecyclePrompt);
+  await page.click("#send-button");
+  await page.waitForFunction(() => document.getElementById("prompt-input").value === "");
+  await waitEnabled("#rename-session-button");
+  const lifecycleSent = await fixture();
+  const lifecycleWrites = lifecycleSent.records.slice(lifecycleRecordStart).filter(record => record.method !== "GET");
+  check(lifecycleWrites.length === 2 && lifecycleWrites[0].method === "PATCH" && lifecycleWrites[0].path === "/api/session/ses_rename" && lifecycleWrites[1].method === "POST" && lifecycleWrites[1].path === "/api/session/ses_rename/prompt", "rename followed by send issues one PATCH and one prompt to the same original session ID");
+  const lifecycleMessageID = lifecycleWrites[1].body.id;
+  check(lifecycleSent.devices["Windows workstation"].histories.ses_rename.some(message => message.id === lifecycleMessageID && message.sessionID === "ses_rename" && message.text === lifecyclePrompt), "the source history retains the accepted prompt's exact message ID, text and renamed session ID");
+  const verifyLifecycle = async stage => {
+    const snapshot = await fixture();
+    const device = snapshot.devices["Windows workstation"];
+    const titles = await page.locator("#session-list .session-title").allTextContents();
+    const visibleIDs = await page.locator("#message-list [data-message-id]").evaluateAll(items => [...new Set(items.map(item => item.dataset.messageId))]);
+    check(Object.keys(device.sessions).sort().join("\n") === lifecycleIDs.join("\n") && titles.filter(title => title === lifecycleTitle).length === 1 && !titles.includes("Rename lifecycle fixture") && await page.locator("#conversation-title").textContent() === lifecycleTitle, stage + ": one renamed source session remains, with no parallel old-title row");
+    check(JSON.stringify(device.histories.ses_rename.slice(0, lifecycleHistory.length)) === JSON.stringify(lifecycleHistory) && lifecycleHistory.every(message => visibleIDs.includes(message.id)) && visibleIDs.includes(lifecycleMessageID), stage + ": original history and the accepted prompt remain in the same visible conversation");
+  };
+  await verifyLifecycle("After send");
+  const lifecycleResponse = (response, method, path) => {
+    try {const payload = response.request().postDataJSON(); return response.url().includes("/api/devices/" + lifecycleDeviceID + "/") && payload?.method === method && payload?.path?.split("?")[0] === path;} catch {return false;}
+  };
+  const forcedLifecycleDetail = page.waitForResponse(response => lifecycleResponse(response, "GET", "/api/session/ses_rename"));
+  await page.click("#refresh-chat-button");
+  await forcedLifecycleDetail;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  await verifyLifecycle("After explicit refresh");
+  // Exercise the real periodic list/detail path, without manually replacing
+  // any response, title, source identifier or browser application state.
+  await Promise.all([
+    page.waitForResponse(response => lifecycleResponse(response, "GET", "/api/session"), {timeout: 20000}),
+    page.waitForResponse(response => lifecycleResponse(response, "GET", "/api/session/ses_rename"), {timeout: 20000}),
+  ]);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  await verifyLifecycle("After background list/detail refresh");
+  await page.reload();
+  await page.waitForSelector("#device-select option:nth-child(4)", {state: "attached"});
+  await selectDevice("Windows workstation");
+  await openSession(lifecycleTitle);
+  await waitEnabled("#model-select");
+  await verifyLifecycle("After browser reload");
+  const lifecycleFinalWrites = (await fixture()).records.slice(lifecycleRecordStart).filter(record => record.method !== "GET");
+  check(lifecycleFinalWrites.length === 2 && lifecycleFinalWrites.every(record => record.device === lifecycleDeviceID && record.path.startsWith("/api/session/ses_rename")) && !lifecycleFinalWrites.some(record => record.method === "POST" && record.path.split("?")[0] === "/api/session"), "all refreshes preserve the original identity without creating a conversation or replaying rename/send");
+
+  // A real SSE-driven paginated read captures the old title on page one. The
+  // queued rename then succeeds while the remaining source pages are read.
+  await mutateFixture({session_pages: true});
+  await page.reload();
+  await page.waitForSelector("#device-select option:nth-child(4)", {state: "attached"});
+  await selectDevice("Windows workstation");
+  await page.click("#more-sessions");
+  await page.waitForFunction(() => document.querySelectorAll("#session-list .session-item").length === 100);
+  await page.click("#more-sessions");
+  await page.waitForFunction(() => document.querySelectorAll("#session-list .session-item").length === 105);
+  await openSession(lifecycleTitle);
+  await waitEnabled("#model-select");
+  check(await page.locator("#session-list .session-title").filter({hasText: /^Identical fixture title$/}).count() === 2, "distinct original session IDs with identical titles both remain visible");
+  const raceStart = (await fixture()).records.length;
+  const raceTitle = "Renamed during paginated refresh ✓";
+  await mutateFixture({holdSessionFirstPage: true, session_event: true});
+  await waitFixtureFlag("Windows workstation", "holdingSessionFirstPage");
+  await clickAction("#rename-session-button");
+  await page.fill("#rename-input", raceTitle);
+  await page.click("#rename-submit");
+  check(!(await fixture()).records.slice(raceStart).some(record => record.method === "PATCH"), "the metadata write queues behind the held first source page");
+  await mutateFixture({holdSessionFirstPage: false});
+  await page.waitForSelector("#rename-dialog:not([open])", {state: "attached"});
+  await waitEnabled("#rename-session-button");
+  await waitEnabled("#more-sessions");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const raceSource = await fixture();
+  const raceTrace = raceSource.records.slice(raceStart).map(record => ({method: record.method, path: record.path}));
+  check(await page.locator("#conversation-title").textContent() === raceTitle && await page.locator("#session-list .session-title").filter({hasText: new RegExp("^" + raceTitle + "$")}).count() === 1 && !((await page.locator("#session-list .session-title").allTextContents()).includes(lifecycleTitle)), "a pre-rename paginated snapshot cannot overwrite the confirmed title: " + JSON.stringify(raceTrace));
+  check(raceSource.devices["Windows workstation"].sessions.ses_rename.title === raceTitle && await page.locator("#session-list .session-item").count() === 105 && await page.locator("#session-list .session-title").filter({hasText: /^Identical fixture title$/}).count() === 2, "discarding an obsolete snapshot retains all original sessions, including equal-title identities");
+  check(raceTrace.filter(record => record.method === "PATCH").length === 1 && !raceTrace.some(record => record.method === "POST" && record.path.split("?")[0] === "/api/session"), "the paginated rename race neither replays the write nor creates a session");
+
+  // This is an explicitly malformed detail response, not a claimed native API
+  // behavior: the route asks for ses_rename while the record identifies another.
+  await mutateFixture({malformedDetailID: "ses_same_a"});
+  const malformedResponse = page.waitForResponse(response => isRelayResponse(response, lifecycleDeviceID, "GET", "/api/session/ses_rename"));
+  await page.click("#refresh-chat-button");
+  await malformedResponse;
+  await page.waitForSelector("#workspace-notice.notice-error:not([hidden])");
+  check(await page.locator("#conversation-title").textContent() === raceTitle && await page.locator("#session-list .session-title").filter({hasText: /^Identical fixture title$/}).count() === 2 && await page.locator("#session-list .session-item").count() === 105, "a mismatched detail ID is rejected without replacing the selected session or duplicating another row");
+  const malformedWriteStart = (await fixture()).records.length;
+  await page.fill("#prompt-input", "Identity guard continuation fixture.");
+  await page.click("#send-button");
+  await page.waitForFunction(() => document.getElementById("prompt-input").value === "");
+  await waitEnabled("#rename-session-button");
+  const malformedWrites = (await fixture()).records.slice(malformedWriteStart).filter(record => record.method !== "GET");
+  check(malformedWrites.length === 1 && malformedWrites[0].method === "POST" && malformedWrites[0].path === "/api/session/ses_rename/prompt", "sending after a rejected detail response still targets the originally selected source session");
+  await mutateFixture({malformedDetailID: null});
+
+  // The legacy adapter must retain the same identity and directory as well.
+  await mutateFixture({device: "Linux legacy API", rename_regression: true});
+  await selectDevice("Linux legacy API");
+  await openSession("Rename lifecycle fixture");
+  await waitEnabled("#model-select");
+  const legacyBefore = await fixture();
+  const legacyDeviceID = legacyBefore.devices["Linux legacy API"].id;
+  const legacySessionIDs = Object.keys(legacyBefore.devices["Linux legacy API"].sessions).sort();
+  const legacyHistory = structuredClone(legacyBefore.devices["Linux legacy API"].histories.ses_rename);
+  const legacyWriteStart = legacyBefore.records.length;
+  const legacyTitle = "Renamed legacy fixture ✓";
+  const legacyText = "Continue the same legacy fixture session.";
+  await clickAction("#rename-session-button");
+  await page.fill("#rename-input", legacyTitle);
+  await page.click("#rename-submit");
+  await page.waitForSelector("#rename-dialog:not([open])", {state: "attached"});
+  await waitEnabled("#rename-session-button");
+  await page.fill("#prompt-input", legacyText);
+  await page.click("#send-button");
+  await page.waitForFunction(() => document.getElementById("prompt-input").value === "");
+  await waitEnabled("#rename-session-button");
+  const legacySent = await fixture();
+  const legacyWrites = legacySent.records.slice(legacyWriteStart).filter(record => record.method !== "GET");
+  check(legacyWrites.length === 2 && legacyWrites[0].method === "PATCH" && legacyWrites[0].path.split("?")[0] === "/session/ses_rename" && legacyWrites[1].method === "POST" && legacyWrites[1].path.split("?")[0] === "/session/ses_rename/prompt_async" && legacyWrites.every(record => record.device === legacyDeviceID && new URL("http://fixture" + record.path).searchParams.get("directory") === "K:\\Projects\\MiniCodeBridge"), "legacy rename and send target one original session with the same original directory");
+  const legacyPrompt = legacySent.devices["Linux legacy API"].histories.ses_rename.find(message => message.text === legacyText);
+  check(legacyPrompt?.sessionID === "ses_rename" && legacyWrites[1].body.parts[0].text === legacyText, "legacy source history appends the accepted message under the renamed session ID");
+  const legacyDetail = page.waitForResponse(response => isRelayResponse(response, legacyDeviceID, "GET", "/session/ses_rename"));
+  await page.click("#refresh-chat-button");
+  await legacyDetail;
+  await page.reload();
+  await page.waitForSelector("#device-select option:nth-child(4)", {state: "attached"});
+  await selectDevice("Linux legacy API");
+  await openSession(legacyTitle);
+  await waitEnabled("#model-select");
+  const legacyReloaded = await fixture();
+  const legacyVisibleIDs = await page.locator("#message-list [data-message-id]").evaluateAll(items => [...new Set(items.map(item => item.dataset.messageId))]);
+  check(Object.keys(legacyReloaded.devices["Linux legacy API"].sessions).sort().join("\n") === legacySessionIDs.join("\n") && await page.locator("#session-list .session-title").filter({hasText: new RegExp("^" + legacyTitle + "$")}).count() === 1 && await page.locator("#conversation-title").textContent() === legacyTitle, "legacy refresh and reload retain the renamed identity once without creating a parallel session");
+  check(JSON.stringify(legacyReloaded.devices["Linux legacy API"].histories.ses_rename.slice(0, legacyHistory.length)) === JSON.stringify(legacyHistory) && legacyHistory.every(message => legacyVisibleIDs.includes(message.id)) && legacyVisibleIDs.includes(legacyPrompt.id), "legacy reload preserves both original history and the accepted continuation");
+  check(legacyReloaded.records.slice(legacyWriteStart).filter(record => record.method !== "GET").length === 2, "legacy refresh/reload never repeats rename, prompt or session creation");
+
+  // A delayed metadata write for computer A must not invalidate computer B's
+  // first list while the user changes computers through the ordinary controls.
+  await selectDevice("Windows workstation");
+  await openSession(raceTitle);
+  await waitEnabled("#model-select");
+  await mutateFixture({holdModelWrite: true});
+  await mutateFixture({device: "Older connector", holdSessionFirstPage: true});
+  await page.selectOption("#model-select", '["local-provider","chat-deep",""]');
+  await waitFixtureFlag("Windows workstation", "holdingModelWrite");
+  await page.selectOption("#device-select", {label: "Older connector"});
+  await waitFixtureFlag("Older connector", "holdingSessionFirstPage");
+  const completedOldModel = page.waitForResponse(response => isRelayResponse(response, lifecycleDeviceID, "POST", "/api/session/ses_rename/model"));
+  await mutateFixture({holdModelWrite: false});
+  await completedOldModel;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  const otherDeviceID = (await fixture()).devices["Older connector"].id;
+  const completedNewList = page.waitForResponse(response => isRelayResponse(response, otherDeviceID, "GET", "/api/session"));
+  await mutateFixture({device: "Older connector", holdSessionFirstPage: false});
+  await completedNewList;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  check(await page.locator("#device-select option:checked").textContent() === "Older connector" && await page.locator("#session-list .session-item").count() === 3 && (await page.locator("#session-list .session-title").allTextContents()).includes("MiniCodeBridge · Überblick"), "finishing a metadata write for the previous computer does not discard the new computer's first source list");
 
   await writeFile(join(screenshotDir, "workspace-layout-measurements.json"), JSON.stringify(layoutMeasurements, null, 2));
   check(errors.length === 0, "no browser JavaScript errors: " + errors.join("; "));

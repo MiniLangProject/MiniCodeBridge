@@ -12,7 +12,7 @@ by the OpenCode team.
 
 ## Development status
 
-The current server development version is `0.1.0.dev7`, with native connector
+The current server development version is `0.1.0.dev8`, with native connector
 `0.1.1`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
@@ -184,13 +184,14 @@ administrator-only and does not grant access to another user's chats. See
 
 ### Upgrade an existing installation
 
-For `0.1.0.dev7`, update the server and reload the browser. The responsive
-workspace and rich activity views use existing history responses, so an
-installed **`0.1.1` connector needs no rebuild or re-pairing**. This update adds
+For `0.1.0.dev8`, update the server and reload the browser. The session-refresh
+corrections, responsive workspace and rich activity views use existing history
+responses, so an installed **`0.1.1` connector needs no rebuild or re-pairing**.
+This update adds
 no connector operations or database schema changes. Earlier installations also
-receive the appearance, language,
-export, usage and statistics features; their additive statistics tables are
-created automatically at startup, with no manual migration and with existing
+receive the appearance, language, export, usage and statistics features; their
+additive statistics tables are created automatically at startup, with no manual
+migration and with existing
 accounts and paired devices preserved.
 Keep the existing database, signing secret and connector configuration.
 

@@ -6,12 +6,12 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev7` with native connector `0.1.1`.
+This document describes server `0.1.0.dev8` with native connector `0.1.1`.
 The newer connector is required for model catalogs, model selection, renaming
 and deletion. Upgrading keeps the existing pairing and database; the wire
 protocol remains version 1. Rich activity rendering and the preceding
 appearance, language, JSON export, measurement and administrator statistics
-features require no additional connector build or routes. Version `0.1.0.dev7`
+features require no additional connector build or routes. Version `0.1.0.dev8`
 adds no schema change; earlier additive statistics tables are created
 automatically on server startup. No manual database migration is needed.
 
@@ -113,6 +113,17 @@ conversation cannot cancel a request already running on the computer. Mutations
 are sent once and are never automatically replayed. The initial native connector
 handles one request at a time; a competing browser can receive a busy response
 and must try the action again explicitly.
+
+Session metadata reads also capture a mutation revision. A successful rename,
+model change, creation or deletion in the current computer/project advances that
+revision; list pages and detail reads started before it cannot replace the
+confirmed state. A completed write on another workspace does not invalidate the
+current workspace's first list. This matters when a write runs between pages of
+a previously started list. An uncertain model write also invalidates older reads
+before reconciliation.
+These checks do not retry mutations or merge records by title. A detail response
+whose original session ID differs from the requested ID is rejected before it
+can replace the selected session or retarget the next prompt.
 
 Each refresh replaces the previously loaded pages with an authoritative
 snapshot, including removals and changed message parts. On reconnect/resync

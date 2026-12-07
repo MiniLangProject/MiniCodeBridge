@@ -34,10 +34,13 @@ export function collectionPage(payload) {
   return { items, next: payload.cursor?.next ?? null, previous: payload.cursor?.previous ?? null };
 }
 
-export function sessionInfo(value) {
+export function sessionInfo(value, expectedID) {
   const item = unwrap(value);
   if (!item || typeof item !== "object" || typeof item.id !== "string") {
     throw new Error("OpenCode did not return a session ID.");
+  }
+  if (expectedID !== undefined && item.id !== expectedID) {
+    throw new Error("OpenCode returned a different conversation than requested.");
   }
   return {
     ...item,

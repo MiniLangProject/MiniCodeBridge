@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev7` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev8` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -115,7 +115,7 @@ hardening are subsequent work; their presence is not implied by this release.
 ### Upgrade from an earlier development version
 
 Keep the existing SQLite database, signing secret and device configuration when
-rebuilding the server container. Version `0.1.0.dev7` adds no schema change and
+rebuilding the server container. Version `0.1.0.dev8` adds no schema change and
 requires no manual migration. When upgrading an earlier installation, startup
 also creates the additive statistics tables introduced in `0.1.0.dev5`.
 Existing accounts and paired-device credentials remain valid.
@@ -216,6 +216,13 @@ in a confirmation dialog and warns that the session and its child conversations
 will be deleted with their chat history. The bridge provides no undo or backup
 of this data. Rename, model changes and deletion are sent once; an uncertain
 result must be checked against OpenCode before trying again.
+
+A confirmed session change invalidates older in-flight list/detail snapshots.
+In particular, a multi-page list that started before a rename cannot restore the
+old title after the confirming detail read. Detail responses must contain the
+requested original session ID; an inconsistent response is reported while the
+existing selection and records are retained. Titles never determine identity,
+and distinct sessions with identical titles remain distinct.
 
 **Export JSON** reads the complete selected session through the existing
 authenticated relay, independently of visible pagination. It preserves original
