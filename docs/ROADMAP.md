@@ -9,6 +9,13 @@
 - Native MiniLang HTTP/TLS/WebSocket connector.
 - Existing OpenCode project/session browsing and continuing a conversation.
 - Markdown chat formatting, message/code copying and compact expandable activity.
+- Source-backed background-result cards with exact command/output matching,
+  raw fallback, reported exit/truncation and explicit test-summary displays.
+- Structured tool inputs and typed outputs, readable terminal/JSON logs,
+  supplied file diffs, before/after fallback and inspectable original records.
+- Self-hosted, bounded/deferred source highlighting, including a classic
+  MiniLang lexical subset, with wrapping and exact-source copying.
+- Compact native context and explicit automation-task presentation.
 - System/light/dark appearance and English/German browser preferences.
 - Complete selected-session JSON export with original records and explicit
   snapshot scope/consistency metadata.
@@ -28,8 +35,8 @@
 ## 0.2 — Complete live session interaction
 
 - Continuous native OpenCode event-stream forwarding and snapshot reconciliation.
-- Permission and form replies, attachments and richer tool/diff presentation.
-- Model variant controls, provider configuration UI and code syntax highlighting.
+- Permission and form replies, attachments and additional native tool formats.
+- Model variant controls and provider configuration UI.
 - Complete pagination and archived/child-session navigation across supported APIs.
 - Concurrent local/browser interaction and reconnect acceptance against pinned
   real OpenCode versions.

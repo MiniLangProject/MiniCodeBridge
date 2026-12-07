@@ -12,7 +12,7 @@ by the OpenCode team.
 
 ## Development status
 
-The current server development version is `0.1.0.dev5`, with native connector
+The current server development version is `0.1.0.dev6`, with native connector
 `0.1.1`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
@@ -21,6 +21,9 @@ delete local sessions. It also provides light/dark appearance, English/German
 controls, complete selected-conversation JSON downloads, and reported token
 counts with measured response rates when OpenCode supplies sufficient data.
 Administrators can view persistent server usage and transfer statistics.
+Native background results, structured tool output, supplied file patches and
+highlighted source blocks have dedicated reading views with original data
+available for inspection.
 See [validation](docs/VALIDATION.md) for what has actually been executed and
 [the roadmap](docs/ROADMAP.md) for remaining work.
 
@@ -59,6 +62,25 @@ as Markdown, or copy an individual code block. Consecutive OpenCode records
 share a response header; reasoning, tool calls and events appear in compact
 expandable activity sections. Running and failed activity stays visible in the
 summary, and the original records remain inspectable.
+
+Background shell results appear as compact cards with the process state,
+reported exit code and any recognized test-summary failures. A finished process
+or exit zero does not establish that its tests passed. Background launch
+acknowledgements are distinguished from later results. The command and output
+are separated only when the loaded history provides an exact original match;
+otherwise the complete source text remains available. Native system context,
+compaction and idle records are collapsed, and tasks explicitly identified by
+OpenCode's automation metadata have a separate label.
+
+Expand a tool to read its command, file content, typed output blocks or supplied
+diffs. Edits without a supplied patch show their original before/after text.
+Logs retain line breaks, with wrapping and exact-source copying; terminal
+controls can be hidden for display and JSON log strings formatted without
+changing their values. Upstream truncation remains visible. Code blocks use
+local, bounded syntax highlighting, including classic MiniLang, and retain plain
+text when a language or input is unsupported. Formatting changes neither the
+OpenCode records nor their JSON export. See
+[the rendering boundaries](docs/OPENCODE_COMPATIBILITY.md#rendering-and-current-boundaries).
 
 Use the **Language** and **Appearance** controls on the sign-in page or in the
 application header. English and German translate the interface, dialogs and
@@ -144,12 +166,13 @@ administrator-only and does not grant access to another user's chats. See
 
 ### Upgrade an existing installation
 
-For `0.1.0.dev5`, update the server and reload the browser. The new appearance,
-language, export, measurement and statistics features need no new connector
-operations, so an already installed **`0.1.1` connector needs no rebuild or
-re-pairing**. There is
-no manual database migration: additive statistics tables are created
-automatically at startup, preserving existing accounts and paired devices.
+For `0.1.0.dev6`, update the server and reload the browser. The rich activity
+views use existing history responses, so an installed **`0.1.1` connector needs
+no rebuild or re-pairing**. This update adds no connector operations or database
+schema changes. Earlier installations also receive the appearance, language,
+export, usage and statistics features; their additive statistics tables are
+created automatically at startup, with no manual migration and with existing
+accounts and paired devices preserved.
 Keep the existing database, signing secret and connector configuration.
 
 If the connector is still `0.1.0`, model selection, renaming and deletion from
@@ -238,7 +261,7 @@ npm test
 The JavaScript checks require a Node.js version matching `package.json`:
 `^22.22.2 || ^24.15.0 || >=26.0.0`. Node.js and the installed npm dependencies
 are development tools. The running Flask application serves the committed
-browser modules directly; Markdown dependencies are vendored with licenses and
+browser modules directly; Markdown and highlighting dependencies are vendored with licenses and
 do not load from a runtime CDN.
 
 For the optional Chromium check of the actual Flask UI, see

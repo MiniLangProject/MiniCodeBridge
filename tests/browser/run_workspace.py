@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
     })
     @app.get("/_fixture")
     def fixture_state():
-        return jsonify(devices=devices, records=records)
+        return jsonify(devices=devices, records=records, rich_fixture={"command": rich_command, "output": rich_output, "patch": rich_patch})
 
     @app.post("/_fixture")
     def fixture_change():
@@ -62,6 +62,8 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
         if "holdHistoryPage" in value:
             gate = history_gates[value.get("device", "Windows workstation")]
             gate.clear() if value["holdHistoryPage"] else gate.set()
+        if value.get("rich_activity"):
+            item["sessions"]["ses_rich"] = {"id": "ses_rich", "title": "Rich activity fixture", "location": {"directory": directory}, "directory": directory, "model": {"id": "chat-fast", "providerID": "local-provider"}}
         return jsonify(ok=True)
 
     with app.app_context():
@@ -95,6 +97,40 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
 
 > Nächster Schritt: Die Änderungen ausprobieren.
 """
+    # Entirely invented activity fixtures; never import a user's export here.
+    rich_command = 'pwsh -NoProfile -File "C:\\Example Project\\check.ps1"\nWrite-Output "<fixture>"'
+    rich_output = "\x1b[33m" + "fixture diagnostic " * 80 + "\x1b[0m\r\n    bad syntax\r\n    ^\r\n<img src=\"https://example.test/never-fetch\" onerror=\"alert(1)\">\r\n\r\n==== SUMMARY ====\r\n" + "\r\n".join(f"fixture_{name} COMPILE_FAIL" for name in ("alpha", "beta", "gamma", "delta", "epsilon"))
+    rich_patch = "--- before.py\n+++ after.py\n@@ -1 +1 @@\n-print('before')\n+print('after')\n"
+
+    def rich_messages(entry):
+        result = [
+            {"id": "rich_user", "type": "user", "text": "Please show the fixture results."},
+            {"id": "rich_launch", "type": "assistant", "content": [{"id": "rich_launch_part", "type": "tool", "name": "shell", "executed": False, "state": {"status": "completed", "input": {"command": rich_command, "background": True, "workdir": "C:\\Example Project"}, "metadata": {"status": "running", "shellID": "fixture-job-a", "pid": 1234, "truncated": False}, "content": [{"type": "text", "text": "Background task accepted."}]}}]},
+            {"id": "rich_background", "type": "synthetic", "metadata": {"source": "shell", "shellID": "fixture-job-a", "jobID": "fixture-job-a", "state": "completed", "exit": 0, "truncated": False}, "text": '<background-result kind="shell" id="fixture-job-a" state="completed" command="' + rich_command + '">\r\n' + rich_output + '\r\n</background-result>'},
+            {"id": "rich_tools", "type": "assistant", "content": [
+                {"type": "text", "text": "## Rendering fixture\n\nThe process ended. **Reported compilations failed.**"},
+                {"id": "rich_terminal", "type": "tool", "name": "shell", "state": {"status": "completed", "input": {"command": "example-command"}, "metadata": {"exit": 1, "truncated": True}, "content": [{"type": "text", "text": "\x1b[31mexample error\x1b[0m\r\n    problem\r\n    ^\r\n"}, {"type": "text", "text": '{"id":900719925474099312345,"same":1,"same":2}'}]}},
+                {"id": "rich_write", "type": "tool", "name": "write", "state": {"status": "completed", "input": {"path": "example.py", "content": 'print("fixture")\n'}, "metadata": {"truncated": False}, "content": [{"type": "text", "text": "File saved."}]}},
+                {"id": "rich_patch", "type": "tool", "name": "edit", "state": {"status": "completed", "input": {"path": "example.py", "oldString": "print('before')", "newString": "print('after')"}, "metadata": {"files": [{"file": "example.py", "patch": rich_patch, "additions": 1, "deletions": 1, "status": "modified"}], "truncated": False}, "content": [{"type": "text", "text": "One file changed."}]}},
+                {"id": "rich_execute", "type": "tool", "name": "execute", "state": {"status": "completed", "input": {"code": "const value = await example();\nreturn value;"}, "metadata": {"toolCalls": [{"tool": "query", "status": "completed", "input": {"query": "fixture"}}]}, "content": [{"type": "text", "text": '{"fixture":true}'}]}},
+            ]},
+            {"id": "rich_automation", "type": "user", "text": "## Scheduled fixture\n\n" + "Run the example checks and report their recorded outcome.\n" * 20, "metadata": {"automation": {"id": "fixture-schedule", "name": "Nightly fixture", "run": 3, "dueAt": 1796633400000, "late": False}}},
+            {"id": "rich_reply", "type": "assistant", "content": [{"type": "text", "text": "Scheduled fixture **ready**."}]},
+            {"id": "rich_compaction", "type": "compaction", "status": "completed", "reason": "auto", "summary": "## Retained context\n\n- Invented fixture state\n- Original records remain local", "metadata": {"keepID": "rich_reply"}},
+            {"id": "rich_system", "type": "system", "description": "Fixture instruction source", "text": "## Project instructions\n\nThis is example context, displayed as source text.", "metadata": {"notice": "instructions", "instructionSources": ["EXAMPLE.md"]}},
+            {"id": "rich_idle", "type": "idle", "outcome": "succeeded", "revision": entry["revision"]},
+            {"id": "rich_unpaired", "type": "synthetic", "metadata": {"source": "shell", "shellID": "fixture-missing", "jobID": "fixture-missing", "state": "completed", "exit": 0, "truncated": False}, "text": '<background-result kind="shell" id="fixture-missing" state="completed" command="unpaired <literal>">\nopaque original output\n</background-result>'},
+            {"id": "rich_unknown", "type": "assistant", "content": [{"type": "future-part", "value": "retained future field"}]},
+        ]
+        for index, message in enumerate(result):
+            created = 1796633500000 + index * 1000
+            message["time"] = {"created": created}
+            message["sessionID"] = "ses_rich"
+            if message["type"] == "assistant":
+                message["model"] = {"id": "chat-fast", "providerID": "local-provider"}
+                message["time"].update(firstToken=created + 10, streamed=created + 100, completed=created + 100)
+                message["tokens"] = {"input": 100, "output": 5, "reasoning": 0, "cache": {"read": 0, "write": 0}}
+        return result
     devices = {}
     records = []
     history_gates = {}
@@ -157,7 +193,9 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                         {"id": "msg_answer", "role": "assistant", "parentID": "msg_user", "time": {"created": 1796633420000, "firstToken": 1796633420200, "streamed": 1796633424200, "completed": 1796633424500}, "tokens": {"input": 1600, "output": 80, "reasoning": 20, "cache": {"read": 800, "write": 0}}, "model": {"id": "chat-fast", "providerID": "local-provider"}, "content": [{"type": "text", "text": sample_markdown}]},
                         {"id": "msg_idle", "type": "idle", "time": {"created": 1796633430000}, "revision": entry["revision"]},
                     ]
-                    if sid != "ses_primary":
+                    if sid == "ses_rich":
+                        messages = rich_messages(entry)
+                    elif sid != "ses_primary":
                         messages = [{"id": "msg_other", "role": "user", "content": [{"type": "text", "text": "Andere Session"}]}]
                     elif entry.get("long_history"):
                         # The visible workspace starts with four records. Export

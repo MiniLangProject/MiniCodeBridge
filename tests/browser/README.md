@@ -4,7 +4,7 @@ This optional check starts the actual Flask application on an ephemeral loopback
 port with a temporary database and controlled connector responses. Playwright
 drives the production templates and browser modules through sign-in, appearance
 and language settings, chat rendering, exports, model selection, rename and
-deletion, plus administrator statistics. It never uses an existing
+deletion, plus administrator statistics and rich tool/background activity. It never uses an existing
 database, device token, user account, or local OpenCode service.
 
 Install the Python development dependencies and the pinned Node development
@@ -60,9 +60,31 @@ The flow checks:
   contribute. Statistics contain aggregates without original chat records.
 - Administrator charts, exact channel/daily tables, 7/30/90-day filters, manual
   refresh, German/English labels, theme styling and the 320-pixel layout.
+- Native synthetic background results use their original metadata and a matching
+  shell invocation. A quoted multiline command and its later result stay linked;
+  process completion with exit code zero remains distinct from five explicitly
+  reported compilation failures. Missing origins retain the literal source.
+- Typed tool output blocks stay separate and ordered. Terminal display removes
+  ANSI control sequences and normalizes line endings while preserving every log
+  line, indentation and carets; copying retains the exact original text.
+- JSON formatting preserves large numeric tokens and duplicate keys. Written
+  source receives local syntax highlighting, supplied file patches remain exact,
+  nested tool calls are listed and unfamiliar parts stay inspectable.
+- Automation metadata marks automated tasks, with their instructions collapsed;
+  compaction, system and idle details are also initially collapsed.
+- Code wrapping, scroll position, keyboard focus and nested disclosure state
+  survive polling and language changes. Literal HTML-like output stays inert,
+  and upstream truncation remains visible.
 - Desktop and 390/320-pixel light/German layouts, reachable composer and
   preference controls, browser errors and external requests. Screenshots include
-  dark/English and light/German views, plus response measurement details.
+  dark/English and light/German views, plus response measurement details. Rich
+  activity screenshots also cover the expanded background summary, full raw
+  record, code output and supplied diffs at 320 pixels without page overflow.
+
+The rich activity fixture contains invented messages, commands, filenames and
+logs. It is enabled after the export/statistics assertions so that its records do
+not alter their expected counts. The current flow contains 143 assertions; the
+27 rich activity assertions extend the previous 116 checks.
 
 This is a browser test with fixture OpenCode responses. The separate native TLS
 integration in `tests/test_native_integration.py` verifies the compiled connector.

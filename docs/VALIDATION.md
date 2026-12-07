@@ -4,6 +4,67 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Rich native activity, logs and source views — 2026-12-07
+
+Server/package `0.1.0.dev6` adds source-backed background-result cards,
+structured tool/log/JSON views, supplied file patches, bounded code highlighting,
+and compact native context and automation records. Native connector `0.1.1`,
+wire protocol 1, database schema and the original-record JSON export format are
+unchanged. This update changes presentation of existing history responses.
+
+| Area | Result |
+| --- | --- |
+| Complete Python regression suite | **152 passed**, zero skipped, with the existing actual native `0.1.1` Linux connector |
+| JavaScript adapters, activity, rendering and existing features | **134 passed** |
+| Actual Flask UI in Chromium **158.0.8127.0** | **143 assertions passed**, including all 116 preceding browser checks; no browser JavaScript errors or external runtime requests |
+| Production wheel | Built outside the repository; all 38 packaged application files byte-matched the source snapshot, with 15 static HTTP responses checked against packaged bytes |
+| Source checks | Python compilation, JavaScript syntax and `git diff --check` passed |
+
+The new pure-data and DOM tests use invented fixtures. They require original
+synthetic-shell provenance and a unique preceding shell tool before separating
+a background wrapper. Literal quotes, multiline commands, redirections and
+tag-shaped output do not require XML parsing. Missing, ambiguous, crossed or
+partial source data keeps its complete raw fallback; original identities,
+record order and fields are retained. The user's diagnostic export was inspected
+privately and was not copied into repository fixtures or documentation.
+
+Process completion, numeric exit code and explicit reported test-summary rows
+are checked independently. Five reported compilation failures remain visible
+even with exit zero. Historical launch acknowledgements do not stay falsely
+marked as running, matching results are reachable, and nonzero exits and
+upstream truncation remain visible with details closed. Quoted examples, unknown
+summary formats and bounded-work failures do not invent result totals.
+
+Tool regressions cover typed text order, commands/directories, source writes,
+supplied patches, before/after fallback, nested calls, unknown parts and complete
+original records. JSON log formatting retains numeric lexemes, duplicate keys,
+escapes and field order; terminal presentation cleanup preserves the exact
+original clipboard string. Markup, paths and source-language labels remain
+inert. Highlighting covers explicit languages, classic MiniLang and diff tokens,
+with size/line/token/depth fallbacks and deferred work inside closed disclosures.
+Copy/manual-copy, wrapping, focus and internal scrolling are checked through
+polling and language changes. Invalid native dates cannot abort chat rendering.
+
+The additional browser scenario runs after the existing exact export and
+administrator-statistics checks. It exercises a quoted multiline background
+command, exit-zero compilation failures, raw fallback, ANSI/caret output,
+lossless JSON, supplied patches, native context and explicit automation metadata.
+Actual clipboard text is compared with the original fixture strings. Desktop
+dark/English and light/German screenshots, plus expanded activity and diff
+views at 320 pixels, were inspected; the document has no horizontal overflow.
+
+The isolated wheel smoke verifies package/distribution/health version `0.1.0.dev6`,
+login protection, German login and authenticated application rendering, new
+stylesheet links, the 30-day administrator API, static bytes/MIME types, the
+vendored Prism hash/license and the 534-entry German catalog. All runtime assets
+remain self-hosted; no production Node dependency is added.
+
+The Python/native suite took 45.20 seconds and emitted only the previously known
+upstream AnyIO/pytest deprecation warning. The existing Linux executable was
+reused. No new Windows execution, Docker image execution or live-server
+deployment is established by these checks. See the
+[repeatable browser flow](../tests/browser/README.md).
+
 ## Appearance, export, language, usage and administrator statistics — 2026-12-07
 
 Server/package `0.1.0.dev5` adds System/Light/Dark appearance, English/German

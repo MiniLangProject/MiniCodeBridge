@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev5` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev6` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -8,6 +8,8 @@ and renames or deletes conversations. Appearance and language preferences,
 complete selected-session JSON exports, and reported usage/rate displays are
 implemented in the same interface. An administrator-only statistics page
 reports server usage, payload transfers and current account/computer inventory.
+Native activity cards, structured tools/logs, supplied diffs and source-code
+highlighting use the same original history responses.
 The native connector remains version
 `0.1.1` and lives in the same repository.
 
@@ -43,7 +45,7 @@ server or enable this setting in a deployment.
 Keep the production secret stable across restarts and store it outside source
 control. The example above generates a new development secret for that shell.
 
-Browser JavaScript, Marked and DOMPurify are served from the packaged static
+Browser JavaScript, Marked, DOMPurify and Prism are served from the packaged static
 files. Production startup requires neither Node.js nor a CDN connection.
 Dependency versions, upstream locations and licenses are recorded in
 [`static/vendor/README.md`](minicodebridge/static/vendor/README.md).
@@ -111,13 +113,14 @@ hardening are subsequent work; their presence is not implied by this release.
 ### Upgrade from an earlier development version
 
 Keep the existing SQLite database, signing secret and device configuration when
-rebuilding the server container. Version `0.1.0.dev5` requires no manual database
-migration: startup creates additive statistics tables automatically. Existing
-accounts and paired-device credentials remain valid.
+rebuilding the server container. Version `0.1.0.dev6` adds no schema change and
+requires no manual migration. When upgrading an earlier installation, startup
+also creates the additive statistics tables introduced in `0.1.0.dev5`.
+Existing accounts and paired-device credentials remain valid.
 
-The `0.1.0.dev5` appearance, language, export, measurement and statistics features
-need only the server update and a browser reload; they need no new connector
-operations.
+Rich activity rendering, appearance, language, export, measurements and
+statistics need only the server update and a browser reload; they need no new
+connector operations.
 An installed `0.1.1` connector requires no rebuild or re-pairing. Users still on
 `0.1.0` need `0.1.1` for the preceding model catalog, model-change, rename and
 delete additions. The browser explains this restriction for that older version.
@@ -135,6 +138,34 @@ events are grouped into expandable activity; running and failed activity stays
 visible in its summary. Original message IDs, order and unknown record content
 remain available. Polling preserves open activity sections. This presentation
 does not rewrite the local transcript.
+
+Synthetic shell results are identified from native source metadata. A unique
+preceding shell tool in the loaded history supplies the exact command used to
+split a matching background-result wrapper. Missing, ambiguous or mismatched
+origins retain the complete original text instead of guessing its structure.
+The result card separates process completion, numeric exit code and explicitly
+reported test-summary rows. An invocation that returned after starting a
+background process is a historical launch acknowledgement; a matching later
+result is linked separately. Upstream truncation is identified in both headers
+and expanded content.
+
+Typed tool text parts are rendered in order. Commands, file content, supplied
+patches, nested tool calls and unknown data each remain inspectable. An edit
+with no supplied patch shows the original before/after strings. JSON-encoded
+log strings are indented from their original lexemes, retaining duplicate keys,
+number text and escapes; terminal controls are hidden for display without
+changing the text copied to the clipboard. Every tool retains an original-record
+view, including fields that its dedicated view does not recognize.
+
+Code blocks have wrapping, independent scrolling and exact-source copy
+controls. Self-hosted Prism grammars and a classic MiniLang lexical subset
+highlight explicitly identified languages or known file extensions. Work is
+bounded, and highlighting inside closed disclosures waits until they are opened.
+Unsupported or large input remains complete plain text. This is presentation,
+not code execution or validation. Native system/compaction/idle context stays
+collapsed; source automation metadata labels automated tasks without classifying
+ordinary user messages from their wording. See
+[rendering definitions and limits](../docs/OPENCODE_COMPATIBILITY.md#rendering-and-current-boundaries).
 
 English/German interface controls and System/Light/Dark appearance selectors
 are available on the sign-in page and in the application header. Preferences

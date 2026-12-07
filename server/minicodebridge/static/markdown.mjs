@@ -5,6 +5,7 @@
  */
 import { Marked } from "./vendor/marked-18.4.0.mjs";
 import createDOMPurify from "./vendor/dompurify-3.5.1.mjs";
+import { renderCodeBlock } from "./code-view.mjs";
 import { t } from "./i18n.mjs";
 
 const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -88,51 +89,17 @@ function prepareLinks(root) {
   }
 }
 
-function prepareCode(root) {
+function prepareCode(root, key) {
   const document = root.ownerDocument;
+  let index = 0;
   for (const pre of root.querySelectorAll("pre")) {
     const code = pre.querySelector("code");
     if (!code) continue;
     const language = code.getAttribute("data-language") || "text";
-    code.removeAttribute("data-language");
-    const block = document.createElement("div");
-    block.className = "markdown-code";
-    const header = document.createElement("div");
-    header.className = "markdown-code-header";
-    const label = document.createElement("span");
-    label.className = "markdown-code-language";
-    label.textContent = language;
-    const copy = document.createElement("button");
-    copy.type = "button";
-    copy.className = "markdown-copy";
-    copy.textContent = t("Copy");
-    copy.setAttribute("aria-label", t("Copy code"));
-    copy.setAttribute("aria-live", "polite");
-    copy.addEventListener("click", async () => {
-      copy.disabled = true;
-      try {
-        const clipboard = document.defaultView.navigator.clipboard;
-        if (!clipboard?.writeText) throw new Error("Clipboard unavailable");
-        await clipboard.writeText(code.textContent);
-        copy.textContent = t("Copied");
-        copy.setAttribute("aria-label", t("Code copied"));
-      } catch {
-        copy.textContent = t("Select code");
-        copy.setAttribute("aria-label", t("Select code to copy manually"));
-        const selection = document.defaultView.getSelection();
-        if (selection) {
-          const range = document.createRange();
-          range.selectNodeContents(code);
-          selection.removeAllRanges();
-          selection.addRange(range);
-        }
-      } finally {
-        copy.disabled = false;
-      }
-    });
-    header.append(label, copy);
-    pre.replaceWith(block);
-    block.append(header, pre);
+    pre.replaceWith(renderCodeBlock(code.textContent, {
+      document, language, key: typeof key === "string" && key ? key + ":fence:" + index : undefined,
+    }));
+    index += 1;
   }
 }
 
@@ -159,14 +126,14 @@ function prepareTablesAndTasks(root) {
 }
 
 /** Return a fresh DOM element; callers must append it, never stringify it as HTML. */
-export function renderMarkdown(text, { document = globalThis.document } = {}) {
+export function renderMarkdown(text, { document = globalThis.document, key } = {}) {
   const root = document.createElement("div");
   root.className = "markdown-body";
   const source = String(text ?? "");
   try {
     root.append(sanitizer(document).sanitize(parser.parse(source), SANITIZE));
     prepareLinks(root);
-    prepareCode(root);
+    prepareCode(root, key);
     prepareTablesAndTasks(root);
   } catch {
     // Preserve original text if parsing or DOM sanitization is unavailable.

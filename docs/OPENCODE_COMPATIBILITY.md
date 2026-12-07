@@ -6,13 +6,14 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev5` with native connector `0.1.1`.
+This document describes server `0.1.0.dev6` with native connector `0.1.1`.
 The newer connector is required for model catalogs, model selection, renaming
 and deletion. Upgrading keeps the existing pairing and database; the wire
-protocol remains version 1. The `0.1.0.dev5` appearance, language, JSON export,
-measurement and administrator statistics features require no additional
-connector build or routes. Additive statistics tables are created automatically
-on server startup; no manual database migration is needed.
+protocol remains version 1. Rich activity rendering and the preceding
+appearance, language, JSON export, measurement and administrator statistics
+features require no additional connector build or routes. Version `0.1.0.dev6`
+adds no schema change; earlier additive statistics tables are created
+automatically on server startup. No manual database migration is needed.
 
 The browser probes `GET /api/info` for OpenCode 2. If the route is absent, it
 checks the legacy `GET /global/health` endpoint and uses the OpenCode 1 adapter.
@@ -257,20 +258,93 @@ The UI renders both legacy `info`/`parts` messages and V2 `type`/`content`
 messages. Markdown supports headings, paragraphs, emphasis, links, lists,
 read-only task checkboxes, tables, blockquotes, inline code and fenced code.
 Messages can copy their visible source Markdown; code fences have a separate
-copy button and language label. Code syntax highlighting is not included.
+copy button, language label and line-wrapping control.
 
 Consecutive assistant records share a header, and adjacent reasoning, tool
 calls and status events form a compact expandable activity section. Running and
-failed activity remains visible in its summary. Tool details include structured
-inputs and both V1 `state.output` and V2 `state.content`. Unknown parts and
-events remain inspectable as text. Visual grouping keeps original record IDs
-and order; it does not combine or change messages in OpenCode. Open/closed
-activity state is retained during polling.
+failed activity remains visible in its summary. Visual grouping keeps original
+record IDs and order; it does not combine or change messages in OpenCode.
+Disclosure choices, source-block wrapping, focus and internal scrolling are
+retained during polling. The JSON export continues to contain original source
+records, independently of these display projections.
 
-Marked and DOMPurify are vendored and served by Flask without a runtime CDN.
+### Native background results and context
+
+A background card requires an original synthetic record with shell provenance
+in its native metadata. Quoting `<background-result>` in an ordinary user or
+assistant message does not create that classification. System, compaction,
+idle and other synthetic context records have compact, initially closed
+disclosures. A user record with explicit native automation metadata has an
+automated-task label and expandable instructions; no wording heuristic is used.
+
+To separate a background command from its output, the view matches the native
+job/shell identity to a unique **preceding** shell tool in the loaded history.
+It reconstructs the complete wrapper prefix using that tool's original
+`state.input.command`, then requires an exact prefix and closing-suffix match.
+Commands may contain unescaped quotes, line breaks and `>` characters; the
+wrapper is not interpreted as XML/HTML. Missing or duplicate origins,
+inconsistent IDs, partial wrappers and bounded-work failures retain a complete
+raw-text fallback. Loading earlier history can make the original tool available
+for a later render; the view does not silently fetch files or invent a command.
+
+Three independent facts remain distinct:
+
+| Source | Display meaning |
+| --- | --- |
+| Tool invocation status | Whether that invocation returned, is pending or reported an error |
+| Background state and numeric `metadata.exit` | The process state and its reported exit code; completion or exit zero does not establish test success |
+| Explicit output `SUMMARY` rows | Results reported by the log, independently of the process exit |
+
+A completed shell invocation whose metadata says the background job is running
+is labeled as a historical launch acknowledgement. A later matching result can
+be linked without rewriting either record or claiming that the old launch is
+still running. Numeric nonzero exits and `metadata.truncated === true` are
+visible; expanding a truncated log cannot recover bytes omitted by OpenCode.
+
+Summary extraction accepts one bounded, unquoted `==== SUMMARY ====`-style
+section containing simple named rows with `PASS`, `FAIL`, `COMPILE_FAIL`,
+`RUN_FAIL`, `TIMEOUT`, `SKIP` or `SKIPPED` results. ANSI SGR color sequences are
+ignored for this parsing projection. Prose, code examples, unknown row formats,
+multiple sections and exceeded bounds do not produce inferred totals. These
+are observed reported rows, not independent test verification or counts of
+failed tool calls. The complete original log remains available.
+
+### Structured tools, logs and changes
+
+Tool views support V1 `state.output` and V2 typed `state.content` arrays, with
+text parts shown in order and unknown parts retained as inspectable data.
+Recognized inputs expose commands, working directories, file content and edit
+before/after strings. A supplied `metadata.files[].patch` is shown as a diff;
+when no matching patch is supplied, the original before/after strings remain
+separate. No repository diff is invented or fetched. Nested `metadata.toolCalls`
+receive a compact table with complete call details.
+
+Logs preserve indentation and line order. Complete terminal control sequences
+can be hidden for display, while copying retains the exact original string.
+For bounded JSON-encoded log strings, formatting indents the original lexemes
+after validation, retaining duplicate keys, numeric text, escapes and key order.
+Parsed structured objects retain all supplied fields in the original-record
+view. Large, unsupported or unfamiliar content has a complete plain/raw fallback.
+
+### Highlighting and rendering safety
+
+The shared source-block control highlights explicitly named languages or known
+file extensions: JSON, Python, JavaScript/TypeScript, JSX/TSX, PowerShell/shell,
+SQL, C/C++/C#, HTML/XML/CSS, diffs and classic MiniLang. The MiniLang grammar is
+a lexical subset based on the pinned classic compiler; it is not a compiler,
+semantic check or a claim of MiniLang 2 syntax support. Unknown languages remain
+literal text. Highlighting is bounded by source length, line size/count and
+token/depth limits, and waits while an enclosing disclosure is closed. Source
+text is retained even when highlighting is skipped.
+
+Marked, DOMPurify and Prism are vendored and served by Flask without a runtime CDN.
 Raw HTML in Markdown is escaped and generated markup is sanitized. Only safe
 link schemes are clickable; images are shown as explicit links and are not
-fetched automatically. See [the vendored dependencies](../server/minicodebridge/static/vendor/README.md).
+fetched automatically. Syntax tokens become text nodes and spans; log content,
+paths, commands, patches and native wrapper attributes never become executable
+HTML. See [the vendored dependencies](../server/minicodebridge/static/vendor/README.md).
+
+### Remaining UI boundaries
 
 This is not yet a complete replacement for every OpenCode UI feature:
 
@@ -278,7 +352,7 @@ This is not yet a complete replacement for every OpenCode UI feature:
 - File attachments are identified but are not downloaded or uploaded.
 - Provider configuration, a separate model-variant selector, and resetting an
   explicit V2 session model to its default are not exposed in the browser.
-- Plugin UI panels, terminals, rich diffs and archiving need dedicated controls;
+- Plugin UI panels, interactive terminals, additional tool formats and archiving need dedicated controls;
   child-session navigation is not a complete hierarchy view.
 - Native event forwarding and token-by-token streaming remain incomplete; the
   native connector currently refreshes through RPC polling.

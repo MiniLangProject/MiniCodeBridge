@@ -17,6 +17,86 @@
       "file": "dompurify-3.5.1.mjs",
       "sha256": "28fc777156fb3fcd565e6cd6521743b8928191517ea795c8a86913bfd1c8b8d7",
       "license_file": "dompurify-LICENSE.txt"
+    },
+    {
+      "name": "prismjs",
+      "version": "1.30.0",
+      "source": "https://registry.npmjs.org/prismjs/-/prismjs-1.30.0.tgz",
+      "source_sha512": "DEvV2ZF2r2/63V+tK8hQvrR2ZGn10srHbXviTlcv7Kpzw8jWiNTqbVgjO3IY8RxrrOUF8VPMQQFysYYYv0YZxw==",
+      "upstream_files": [
+        {
+          "path": "components/prism-core.min.js",
+          "sha256": "6caad316dd991f24f8004e0b9c19c055cb5829ff65e973fbee406f96d81b8e7e"
+        },
+        {
+          "path": "components/prism-markup.min.js",
+          "sha256": "879fc9d256c352d980e053857fa707330853b8bfb67ce284ea661a24dec5756e"
+        },
+        {
+          "path": "components/prism-css.min.js",
+          "sha256": "8c9760dba7f26ea842016919544dd9b73a78a36d5b07a1e9842c333ed18ab6ae"
+        },
+        {
+          "path": "components/prism-clike.min.js",
+          "sha256": "c76ba4e240932bdc75546be30e550f5ba5e13815ff71511c76e9e27ac3072444"
+        },
+        {
+          "path": "components/prism-javascript.min.js",
+          "sha256": "0345ea83e12b7b974e953c79a64dea35a40308309449db70b82020fb688ac321"
+        },
+        {
+          "path": "components/prism-json.min.js",
+          "sha256": "956d86baa5ae7ec4106758f354ac2d140bdcd7fc103dece02f73ed12b8d663e4"
+        },
+        {
+          "path": "components/prism-python.min.js",
+          "sha256": "ed4385685bcf2d4935c8dbbab4bde16603da1329e092d2bf36c3dadd67e9a85c"
+        },
+        {
+          "path": "components/prism-powershell.min.js",
+          "sha256": "1ed401e08fc42847849774f9c9e171545ead0e0495958ea050aa9188db6c9849"
+        },
+        {
+          "path": "components/prism-bash.min.js",
+          "sha256": "6260814110e5182f2956e3bd257429548d9dbf2a9b66a63719b26cf9fac966a7"
+        },
+        {
+          "path": "components/prism-sql.min.js",
+          "sha256": "3fc5f8ce69950ec73adc972f061df42aaea78faa4864709134ea2adc083f3a33"
+        },
+        {
+          "path": "components/prism-c.min.js",
+          "sha256": "9e05cf21207bff46afbf80cb8f43bb58bc4a4a87b68f28bc0470342f69345209"
+        },
+        {
+          "path": "components/prism-cpp.min.js",
+          "sha256": "12077d9ea67882c149066e94843a6ede9036994b3724bfc45b31d97619328e14"
+        },
+        {
+          "path": "components/prism-csharp.min.js",
+          "sha256": "f4eca14394e584a4a3a747fe6dc0a93ddbc657880f7dbac3f8d119ccb206107e"
+        },
+        {
+          "path": "components/prism-typescript.min.js",
+          "sha256": "852f5513bb9ca9db247f86ecfce74acc91c541749d34929157240518fef8152a"
+        },
+        {
+          "path": "components/prism-jsx.min.js",
+          "sha256": "0c8b80e4d98f6813ef95fd0e7ae2862cc0804ec305e0ad1f99c0a4bb7c28f865"
+        },
+        {
+          "path": "components/prism-tsx.min.js",
+          "sha256": "752c15ed4ff1d03e042b407b332892e1097d5f5e348861e2e26db20d71b349bf"
+        },
+        {
+          "path": "components/prism-diff.min.js",
+          "sha256": "f16816fb2242a84c6ff6715a48c6d0a3e469e3250912cb9f1b755ca537d02f48"
+        }
+      ],
+      "file": "prism-1.30.0.mjs",
+      "sha256": "4fa51d765d4f71bf032662e0ee7335fbe47dab25ba22f1f5f012fa1420028017",
+      "license_file": "prism-LICENSE.txt",
+      "wrapper": "Selected unchanged minified core/grammars concatenated inside an isolated lexical scope; default ES-module export appended."
     }
   ]
 }
