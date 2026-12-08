@@ -40,6 +40,45 @@ path. `MCB_BROWSER_ARGS` can contain a JSON array of extra launch arguments for
 special test environments. Screenshots are temporary by default. To retain them,
 set `MCB_BROWSER_SCREENSHOT_DIR` to a directory outside the repository.
 
+## Focused questions and forms scenario
+
+Run only the question/form acceptance flow against the same production Flask
+fixture and browser modules:
+
+```sh
+MCB_BROWSER_SCENARIO=questions \
+MCB_BROWSER_EXECUTABLE=/usr/bin/chromium \
+MCB_BROWSER_SCREENSHOT_DIR=/tmp/minicodebridge-questions \
+npm run test:browser
+```
+
+This separate scenario uses connector **0.1.6** fixtures for OpenCode 1 and 2.
+It checks pending question discovery, explicit waiting status, original
+request/session routing, option values versus labels, free text, multiple
+questions/selections, decimal values, drafts across refresh, a hidden child
+session's question, another client's answer and a genuine bridge timeout after
+fixture acceptance. Replies are never automatically repeated. External steps
+require explicit acknowledgement and their displayed URLs are never fetched.
+Cancellation requires confirmation. German desktop and 390/320-pixel Chromium
+viewports check horizontal overflow and reachable answer actions, with screenshots
+and a JSON report written outside the repository.
+
+These are controlled OpenCode responses: the production server, authorization,
+relay, templates and JavaScript execute, while a local fixture supplies the
+OpenCode side. The scenario does not run the native Windows connector or contact
+a real OpenCode instance. A completed questions run does not establish that the
+larger `workspace` scenario below has been executed. Both scenarios report their
+own completed assertion count; `MCB_BROWSER_SCENARIO` defaults to `workspace`.
+
+**Current execution limit:** the focused scenario was prepared and syntax-checked,
+but it completed **zero real browser assertions and no screenshots** in this
+environment. Chromium could not start: `/usr/bin/chromium` points through a
+wrapper to the missing `/opt/codex/browsers/chromium` runtime. The normal
+Playwright browser download then returned HTTP 403. No rendered-layout or
+end-to-end browser result is claimed from those attempts.
+
+## Complete workspace scenario
+
 The scripted flow includes assertions for:
 
 - Markdown, grouped activity, original model badges and code copying.

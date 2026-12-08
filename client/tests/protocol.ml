@@ -8,7 +8,58 @@ import std.test as test
 import std.string as strings
 import std.ds.list as lists
 
+function questionChecks()
+  for each request in [["GET", "/question"], ["GET", "/question?directory=C%3A%5CWork%20Files"], ["POST", "/question/que_original/reply?directory=%2Fwork"], ["POST", "/question/queOriginal/reject"], ["GET", "/api/form?location%5Bdirectory%5D=C%3A%5CWork"], ["GET", "/api/session/ses_original/form"], ["GET", "/api/session/ses_original/form/frm_original"], ["POST", "/api/session/ses_original/form/frm_original/reply"], ["DELETE", "/api/session/ses_original/form/frm_original"]]
+    test.assertEqual(policy.allowed(request[0], request[1]), true, "question/form route " + request[1])
+  end for
+  for each request in [["POST", "/question"], ["GET", "/question/que_original"], ["POST", "/question/ses_other/reply"], ["POST", "/question/que_original/reply?workspace=other"], ["GET", "/question?directory="], ["GET", "/question?directory=%20"], ["GET", "/question?directory=%2Fone&%64irectory=%2Ftwo"], ["GET", "/question?directory=%FF"], ["GET", "/api/question"], ["POST", "/api/form"], ["POST", "/api/form/frm_original/reply"], ["GET", "/api/form?directory=%2Fwork"], ["GET", "/api/form?location%5Bdirectory%5D=%20"], ["GET", "/api/form?location%5Bdirectory%5D=%2Fone&location%5Bdirectory%5D=%2Ftwo"], ["GET", "/api/session/global/form"], ["GET", "/api/session/ses_original/form?directory=%2Fwork"], ["POST", "/api/session/ses_original/form"], ["GET", "/api/session/ses_original/form/frm_"], ["GET", "/api/session/ses_original/form/que_original"], ["GET", "/api/session/ses_original/form/frm_%61"], ["GET", "/api/session/ses_original/form/frm_original/reply"], ["PATCH", "/api/session/ses_original/form/frm_original"], ["POST", "/api/session/ses_original/form/frm_original/cancel"], ["DELETE", "/api/session/ses_original/form/frm_original?message=override"]]
+    test.assertEqual(policy.allowed(request[0], request[1]), false, "deny question/form route " + request[1])
+  end for
+  test.assertEqual(policy.allowed("GET", "/question?directory=" + decode(bytes(4097, 97))), false, "question directory bound")
+  test.assertEqual(policy.allowed("GET", "/api/session/ses_original/form/frm_" + decode(bytes(125, 97))), false, "form identifier bound")
+  question = "/question/que_original/reply?directory=%2Fwork"
+  for each body in ["{\"answers\":[]}", "{\"answers\":[[]]}", "{\"answers\":[[\"Ja\",\"Alternative\"],[\"Eigene Antwort\\nGrüße 🌍\\t\"],[\"\"]]}"]
+    test.assertEqual(policy.allowedBody("POST", question, body), true, "legacy answer preserves options and free text")
+  end for
+  for each body in ["{\"answers\":null}", "{\"answers\":[\"flat\"]}", "{\"answers\":[[true]]}", "{\"answers\":[[{}]]}", "{\"answers\":[[null]]}", "{\"answers\":[],\"permissions\":[]}", "{\"answers\":[],\"answers\":[[\"Yes\"]]}", "{\"answers\":[[\"\\ud800\"]]}"]
+    test.assertEqual(policy.allowedBody("POST", question, body), false, "invalid legacy answer rejected")
+  end for
+  test.assertEqual(policy.allowedBody("POST", "/question/que_original/reject", void), true, "legacy reject has no payload")
+  test.assertEqual(policy.allowedBody("POST", "/question/que_original/reject", "{}"), false, "legacy reject object is not no payload")
+  reply = "/api/session/ses_original/form/frm_original/reply"
+  test.assertEqual(policy.allowedBody("POST", reply, "{\"answer\":{}}"), true, "optional-only form accepts no fields")
+  test.assertEqual(policy.allowedBody("POST", reply, "{\"answer\":{\"choice\":\"Ja\",\"text\":\"Grüße 🌍\\n\\t\",\"many\":[\"A\",\"B\"],\"flag\":false,\"count\":3,\"ratio\":1.25,\"small\":1e-3,\"empty\":\"\"}}"), true, "typed form answers preserve original payload")
+  for each spelling in ["0", "-0", "9007199254740991", "-9007199254740991", "9007199254740991.0", "9.007199254740991e15", "-9.007199254740991e15", "0.0009007199254740991e19", "9007199254740990.999999", "900719925474099100e-2", "0e999999999999999999", "1e-9999999999999999"]
+    test.assertEqual(policy.allowedBody("POST", reply, "{\"answer\":{\"number\":" + spelling + "}}"), true, "bounded exact form number " + spelling)
+  end for
+  for each spelling in ["9007199254740992", "-9007199254740992", "9007199254740991.1", "9.007199254740992e15", "-9.0071992547409910001e15", "1e309", "1e999999999999999999", "NaN", "Infinity", "1e+", "1."]
+    test.assertEqual(policy.allowedBody("POST", reply, "{\"answer\":{\"number\":" + spelling + "}}"), false, "invalid or out-of-range form number " + spelling)
+  end for
+  for each body in ["{\"answer\":null}", "{\"answer\":[]}", "{\"answer\":{\"x\":null}}", "{\"answer\":{\"x\":{\"command\":\"override\"}}}", "{\"answer\":{\"x\":[[\"nested\"]]}}", "{\"answer\":{\"x\":[false]}}", "{\"answer\":{\"\":\"empty key\"}}", "{\"answer\":{\"bad\\nkey\":true}}", "{\"answer\":{\"x\":1,\"\\u0078\":2}}", "{\"answer\":{},\"permissions\":[]}"]
+    test.assertEqual(policy.allowedBody("POST", reply, body), false, "invalid form answer rejected")
+  end for
+  test.assertEqual(policy.allowedBody("DELETE", "/api/session/ses_original/form/frm_original", void), true, "form cancellation has no payload")
+  test.assertEqual(policy.allowedBody("DELETE", "/api/session/ses_original/form/frm_original", "{}"), false, "form cancellation rejects body")
+  textValue = json.quote(decode(bytes(65536, 97)))
+  test.assertEqual(policy.allowedBody("POST", reply, "{\"answer\":{\"text\":" + textValue + "}}"), true, "answer text upper bound")
+  test.assertEqual(policy.allowedBody("POST", question, "{\"answers\":[[" + json.quote(decode(bytes(65537, 97))) + "]]}"), false, "legacy answer text bound")
+  test.assertEqual(policy.allowedBody("POST", reply, "{\"answer\":{\"text\":" + json.quote(decode(bytes(65537, 97))) + "}}"), false, "form answer text bound")
+  test.assertEqual(policy.allowedBody("POST", reply, "{\"answer\":{" + json.quote(decode(bytes(129, 97))) + ":true}}"), false, "form field key bound")
+  fields = lists.List.new(); rows = lists.List.new(); choices = lists.List.new(); index = 0
+  while index < 129
+    choices.add("\"A\"")
+    if index < 65 then fields.add(json.quote("field" + index) + ":true"); rows.add("[]") end if
+    index = index + 1
+  end while
+  test.assertEqual(policy.allowedBody("POST", reply, "{\"answer\":{" + strings.join(fields.toArray(), ",") + "}}"), false, "form field count bound")
+  test.assertEqual(policy.allowedBody("POST", question, "{\"answers\":[" + strings.join(rows.toArray(), ",") + "]}"), false, "legacy question count bound")
+  test.assertEqual(policy.allowedBody("POST", question, "{\"answers\":[[" + strings.join(choices.toArray(), ",") + "]]}"), false, "legacy choice count bound")
+  test.assertEqual(policy.allowedBody("POST", reply, "{\"answer\":{\"choices\":[" + strings.join(choices.toArray(), ",") + "]}}"), false, "form choice count bound")
+  test.assertEqual(policy.allowedBody("POST", "/api/session/ses_original/prompt", "{\"text\":\"hello\",\"x\":1.25}"), false, "decimal form parsing cannot broaden prompt fields")
+end function
+
 function main(args)
+  questionChecks()
   value = json.parse("{\"text\":\"Gr\\u00fc\\u00dfe \\ud83c\\udf0d\",\"n\":1}")
   test.assertEqual(json.get(value, "text"), "Grüße 🌍", "Unicode escape pairs")
   test.assertEqual(json.parse(json.quote("quoted \" \\ \n Grüße 🌍")), "quoted \" \\ \n Grüße 🌍", "JSON byte-safe roundtrip")
@@ -30,6 +81,9 @@ function main(args)
   test.assertEqual(typeof(try(json.parse("1.", 256, true))), "error", "incomplete fraction rejected")
   test.assertEqual(typeof(try(json.parse("Infinity", 256, true))), "error", "non-JSON number rejected")
   test.assertEqual(typeof(try(json.parse("1.0"))), "error", "wire envelopes still require integer numbers")
+  test.assertEqual(typeof(try(json.parse("900719925474099100"))), "error", "wire envelopes still reject oversized integer mantissas")
+  test.assertEqual(json.parse("900719925474099100e-2", 256, true).text, "900719925474099100e-2", "decimal consumers retain large mantissas for exact validation")
+  test.assertEqual(json.parse("900719925474099100", 256, true).text, "900719925474099100", "decimal consumers retain oversized integer spelling")
 
   permitted = ["/api/info", "/global/health", "/api/project", "/project", "/session", "/api/session?project=p_1&limit=50", "/session/s_1/message", "/api/session/s_1/message", "/session?directory=C%3A%5CUsers%5CName", "/api/session?location%5Bdirectory%5D=%2Fhome%2Fnils", "/api/model?location%5Bdirectory%5D=C%3A%5CProjects", "/provider?directory=%2Fwork"]
   for each path in permitted

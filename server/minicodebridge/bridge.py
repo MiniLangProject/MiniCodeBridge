@@ -13,6 +13,7 @@ import re
 import threading
 import uuid
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlsplit
 
 
@@ -24,6 +25,8 @@ MAX_EVENT = 1024 * 1024
 MAX_PENDING = 1
 MAX_SUBSCRIBERS = 8
 MAX_QUEUED_EVENT_BYTES = 4 * 1024 * 1024
+MAX_ANSWER_TEXT = 65536
+MAX_ANSWER_NUMBER = 9007199254740991
 
 
 class BridgeError(Exception):
@@ -72,9 +75,17 @@ def _reject_json_constant(value):
     raise ValueError("Non-finite numbers are not valid JSON.")
 
 
-def strict_json(value):
+def _answer_decimal(value):
+    try:
+        return Decimal(value)
+    except InvalidOperation as exc:
+        raise ValueError("Invalid form answer number.") from exc
+
+
+def strict_json(value, *, precise_numbers=False):
     """Reject ambiguous keys and non-JSON numeric extensions at trust boundaries."""
-    document = json.loads(value, object_pairs_hook=_unique_json_object, parse_constant=_reject_json_constant)
+    document = json.loads(value, object_pairs_hook=_unique_json_object, parse_constant=_reject_json_constant,
+                          parse_float=_answer_decimal if precise_numbers else float)
     pending = [(document, 0)]
     visited = 0
     while pending:
@@ -83,6 +94,8 @@ def strict_json(value):
         if depth > 16 or visited > 65536:
             raise ValueError("JSON structure exceeds the protocol limits.")
         if isinstance(item, float) and not math.isfinite(item):
+            raise ValueError("Non-finite numbers are not valid JSON.")
+        if isinstance(item, Decimal) and not item.is_finite():
             raise ValueError("Non-finite numbers are not valid JSON.")
         if isinstance(item, str):
             try:
@@ -100,9 +113,51 @@ def strict_json(value):
     return document
 
 
+def _answer_text(value):
+    # Form answers are content: preserve empty strings, newlines and tabs.
+    return isinstance(value, str) and len(value.encode("utf-8")) <= MAX_ANSWER_TEXT
+
+
+def _answer_strings(value):
+    return isinstance(value, list) and len(value) <= 128 and all(_answer_text(item) for item in value)
+
+
+def _answer_key(value):
+    # Field keys are opaque upstream identifiers, including literal spaces.
+    return (isinstance(value, str) and 1 <= len(value.encode("utf-8")) <= 128
+            and not any(ord(character) < 32 or ord(character) == 127 for character in value))
+
+
+def _form_value(value):
+    if isinstance(value, str):
+        return _answer_text(value)
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, (int, Decimal)):
+        # Compare decimals before binary floating-point rounding; the native
+        # policy enforces the same bound on the original JSON number lexeme.
+        return -MAX_ANSWER_NUMBER <= value <= MAX_ANSWER_NUMBER
+    return _answer_strings(value)
+
+
 def _validate_mutation_body(path, document):
     modern = path.startswith("/api/")
-    if path in {"/api/session", "/session"}:
+    if path.startswith("/question/"):
+        if path.endswith("/reject"):
+            if document is not None:
+                raise ValueError("Rejecting a question accepts no request body.")
+        elif (not isinstance(document, dict) or set(document) != {"answers"}
+              or not isinstance(document["answers"], list) or len(document["answers"]) > 64
+              or not all(_answer_strings(answer) for answer in document["answers"])):
+            raise ValueError("Question replies require at most 64 ordered arrays of bounded answer strings.")
+    elif modern and "/form/" in path and path.endswith("/reply"):
+        if not isinstance(document, dict) or set(document) != {"answer"}:
+            raise ValueError("Form replies require only an answer object.")
+        answer = document["answer"]
+        if (not isinstance(answer, dict) or len(answer) > 64
+                or not all(_answer_key(key) and _form_value(value) for key, value in answer.items())):
+            raise ValueError("Form answers require bounded field keys and string, number, boolean or string-array values.")
+    elif path in {"/api/session", "/session"}:
         allowed = {"title", "location"} if modern else {"title"}
         if not isinstance(document, dict) or set(document) - allowed:
             raise ValueError("Session creation only accepts title and, for OpenCode 2, location.directory.")
@@ -169,16 +224,25 @@ def validate_request(value: object) -> dict:
     automation_base = "/api/experimental/automation"
     automation_id = r"aut_[A-Za-z0-9_-]{1,124}"
     automation = parsed.path == automation_base or parsed.path.startswith(automation_base + "/")
+    question_id = r"que[A-Za-z0-9_-]{0,125}"
+    question = parsed.path == "/question" or parsed.path.startswith("/question/")
+    form_session_id = r"ses[A-Za-z0-9_-]{0,125}"
+    form_id = r"frm_[A-Za-z0-9_-]{1,124}"
+    form_base = rf"/api/session/{form_session_id}/form"
+    form_detail = rf"{form_base}/{form_id}"
+    form = parsed.path == "/api/form" or bool(re.fullmatch(rf"{form_base}(?:/{form_id}(?:/reply)?)?", parsed.path))
     allowed = False
     if method == "GET":
         allowed = parsed.path in {
             "/api/info", "/global/health", "/api/project", "/project",
             "/api/session", "/session", "/session/status", "/api/session/active",
-            "/api/model", "/provider", automation_base,
+            "/api/model", "/provider", automation_base, "/question", "/api/form",
         } or bool(re.fullmatch(
             rf"/(?:api/)?session/{session_id}(?:/(?:message|children|todo|diff))?",
             parsed.path,
-        )) or bool(re.fullmatch(rf"{automation_base}/{automation_id}", parsed.path))
+        )) or bool(re.fullmatch(rf"{automation_base}/{automation_id}", parsed.path)) or bool(re.fullmatch(
+            rf"{form_base}(?:/{form_id})?", parsed.path,
+        ))
     elif method == "POST":
         allowed = parsed.path in {"/api/session", "/session"} or bool(re.fullmatch(
             rf"/api/session/{session_id}/(?:prompt|interrupt|model)", parsed.path
@@ -186,9 +250,15 @@ def validate_request(value: object) -> dict:
             rf"/session/{session_id}/(?:message|prompt_async|abort)", parsed.path
         )) or bool(re.fullmatch(
             rf"{automation_base}/{automation_id}/(?:pause|resume)", parsed.path
+        )) or bool(re.fullmatch(
+            rf"/question/{question_id}/(?:reply|reject)", parsed.path
+        )) or bool(re.fullmatch(
+            rf"{form_detail}/reply", parsed.path
         ))
     elif method in {"PATCH", "DELETE"}:
         allowed = bool(re.fullmatch(rf"/(?:api/)?session/{session_id}", parsed.path))
+        if method == "DELETE":
+            allowed = allowed or bool(re.fullmatch(form_detail, parsed.path))
     if not allowed:
         raise ValueError("This OpenCode operation is not exposed by the bridge.")
     # Keep query values (including Windows directories) intact, but never let
@@ -197,7 +267,11 @@ def validate_request(value: object) -> dict:
         "directory", "location[directory]", "project", "cursor", "limit",
         "order", "search", "parentID", "archived", "resume",
     }
-    if automation:
+    if question:
+        allowed_query = {"directory"}
+    elif form:
+        allowed_query = {"location[directory]"} if parsed.path == "/api/form" else set()
+    elif automation:
         allowed_query = {"directory", "sessionID"} if method == "GET" and parsed.path == automation_base else set()
     elif parsed.path == "/api/model":
         allowed_query = {"location[directory]"}
@@ -224,6 +298,8 @@ def validate_request(value: object) -> dict:
             raise ValueError("Control characters are not allowed in query values.")
         if automation and key == "directory" and not _bounded_text(item, 4096):
             raise ValueError("Automation directory must be nonempty and at most 4096 UTF-8 bytes.")
+        if (question or form) and key in {"directory", "location[directory]"} and not _bounded_text(item, 4096):
+            raise ValueError("Question directory must be nonempty and at most 4096 UTF-8 bytes.")
         if automation and key == "sessionID" and not re.fullmatch(r"ses[A-Za-z0-9_-]{0,125}", item):
             raise ValueError("Invalid automation session filter.")
         if key == "limit" and (not item.isascii() or not item.isdigit() or not 1 <= int(item) <= 500):
@@ -239,7 +315,7 @@ def validate_request(value: object) -> dict:
         if not isinstance(body, str) or len(body.encode("utf-8")) > MAX_REQUEST_BODY:
             raise ValueError("Request body must be a JSON string of at most 1 MiB.")
         try:
-            document = strict_json(body)
+            document = strict_json(body, precise_numbers=form and method == "POST")
         except (ValueError, RecursionError) as exc:
             raise ValueError("Request body is not valid JSON.") from exc
         if not isinstance(document, dict):

@@ -2,6 +2,7 @@ import { t } from "./i18n.mjs";
 
 const LABELS = Object.freeze({
   busy: "OpenCode is working",
+  waiting: "OpenCode is waiting for your answer",
   retry: "OpenCode is retrying",
   idle: "OpenCode is idle",
   unknown: "Activity status unavailable",

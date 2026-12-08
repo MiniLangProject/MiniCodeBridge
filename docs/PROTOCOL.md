@@ -1,7 +1,7 @@
 # Bridge protocol v1
 
 This document defines the connector wire contract used by server
-`0.1.0.dev13` and native connector `0.1.5`. All internet-facing
+`0.1.0.dev14` and native connector `0.1.6`. All internet-facing
 requests use HTTPS and WSS with certificate and hostname verification. Explicit
 loopback HTTP is allowed only for development.
 
@@ -23,6 +23,10 @@ allowlisting for automation inspection and pause/resume. Hello/welcome and
 protocol number remain unchanged. Servers send monitoring only to a validated
 stable connector version at least `0.1.4`; older connectors continue relaying
 their existing operations. Older servers never request the new sample.
+
+Connector `0.1.6` independently allowlists existing OpenCode 1 question replies
+and OpenCode 2 form replies/cancellation. The portal polls their authoritative
+pending state; the wire protocol and saved pairing remain unchanged.
 
 ## Pairing
 
@@ -113,11 +117,11 @@ describes the local OpenCode response.
 ## Allowed operations
 
 Both server and connector independently restrict routes to the implemented health,
-project, session, message, model, prompt, stop and automation inspection/control
+project, session, message, model, prompt, stop, question/form and automation inspection/control
 operations. The browser's V1
 and V2 route mapping is recorded in [OpenCode compatibility](OPENCODE_COMPATIBILITY.md).
-Permission/form replies will need explicit protocol and UI additions in a later
-milestone. Absolute URLs, alternate authorities, path traversal and
+Separate permission-policy endpoints remain outside this allowlist.
+Absolute URLs, alternate authorities, path traversal and
 configuration/credential routes
 are rejected. Local OpenCode authentication is added by the connector; browser
 requests cannot supply arbitrary authentication headers.
@@ -125,6 +129,55 @@ requests cannot supply arbitrary authentication headers.
 The protocol does not permit arbitrary TCP proxying or arbitrary shell commands.
 Normal OpenCode prompts may still cause tools to run with OpenCode's local
 permissions; the bridge does not add an OS sandbox.
+
+### Existing questions and forms
+
+Only existing requests can be read, answered or cancelled. No form-creation
+route or undocumented global-session mutation is exposed.
+
+| Method | Route | Query | Body |
+| --- | --- | --- | --- |
+| GET | `/question` | Optional `directory` | null |
+| POST | `/question/{questionID}/reply` | Optional `directory` | Exactly `{answers: string[][]}` |
+| POST | `/question/{questionID}/reject` | Optional `directory` | null |
+| GET | `/api/form` | Optional `location[directory]` | null |
+| GET | `/api/session/{sessionID}/form` | None | null |
+| GET | `/api/session/{sessionID}/form/{formID}` | None | null |
+| POST | `/api/session/{sessionID}/form/{formID}/reply` | None | Exactly `{answer: {...}}` |
+| DELETE | `/api/session/{sessionID}/form/{formID}` | None | null |
+
+All path IDs contain only ASCII letters, digits, underscores and hyphens, with
+a 128-character limit. Legacy request IDs begin with `que`; V2 session IDs
+begin with `ses`, and form IDs begin with `frm_` followed by a nonempty suffix.
+The upstream temporary `global` session sentinel is not a conversation target.
+Directories are nonblank, control-free and at most 4096 UTF-8 bytes. Duplicate
+queries, extra fields, alternate routes and encoded path segments are rejected
+independently by server and connector.
+
+V1 answers preserve question order, with up to 64 question arrays and up to 128
+strings in each. V2 answers have up to 64 original field keys; keys are nonempty,
+control-free and at most 128 UTF-8 bytes. Values may be strings, booleans,
+numbers or arrays of up to 128 strings. Nested objects, null and other array
+types are rejected. Each answer string is at most 65536 UTF-8 bytes; empty
+strings, Unicode, tabs and newlines are retained. The whole encoded JSON body
+remains limited to 1 MiB. Duplicate keys and invalid Unicode remain forbidden.
+
+Form numbers must be finite and within ±9007199254740991. Decimal/exponent
+spelling is checked without binary floating-point rounding at the boundary,
+and the original body is forwarded unchanged. Decimal-token parsing is enabled
+only for V2 form replies (and the existing model-catalog projection); ordinary
+wire parsing keeps its integer restrictions. OpenCode validates the actual
+field definitions, options, required values and conditions on submission.
+
+V1 reply/reject success returns JSON `true`; V2 reply/cancel may return an empty
+HTTP 204. A request already settled elsewhere is reconciled from its pending
+list or V2 detail state. A 400/404/409 response remains an upstream response,
+not an instruction to resend. Lost acknowledgements never trigger another
+mutation automatically. Every explicit reply/cancel uses the existing owner,
+CSRF, revocation and dispatch checks. The audit records `question_reply`,
+`question_reject`, `form_reply` or `form_cancel`, without the question text,
+answer contents or field keys. V2 records the original owning session ID;
+the legacy question ID is not mislabelled as a session ID.
 
 ### Existing automations
 

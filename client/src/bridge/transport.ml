@@ -423,7 +423,7 @@ function request(url, method, path, data, authorization, caFile, budget = 0)
   // Monitoring shares one small absolute connect+I/O budget. Ordinary relay
   // callers omit it and retain their existing connection and I/O deadlines.
   if budget > 0 then stream.deadline = deadline end if
-  wire = method + " " + path + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: MiniCodeBridge/0.1.5\r\n"
+  wire = method + " " + path + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: MiniCodeBridge/0.1.6\r\n"
   if len(authorization) > 0 then wire = wire + "Authorization: " + authorization + "\r\n" end if
   wire = wire + "Content-Type: application/json\r\nContent-Length: " + len(bytes(data)) + "\r\n\r\n" + data
   dataBytes = bytes(wire); at = 0

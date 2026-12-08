@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev13` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev14` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -14,7 +14,12 @@ highlighting use the same original history responses.
 The workspace has compact laptop spacing and automatic phone/tablet drawers,
 touch controls and a bounded, automatically growing composer.
 The native connector remains version
-`0.1.5` and lives in the same repository.
+`0.1.6` and lives in the same repository.
+
+Pending OpenCode questions/forms are shown above the chat composer, with an
+explicit waiting state, original choices, custom input and typed fields. Reply
+and cancellation use the existing owner-authorized relay, without storing a
+parallel conversation or automatically replaying an uncertain answer.
 
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
@@ -497,7 +502,8 @@ be handled from the envelope's `status`.
 
 The allowlist exposes the documented project/session reads, session creation,
 prompts, interrupt/abort, model catalogs, V2 session model selection, title-only
-session renaming and session deletion. V1 and V2 route families are supported.
+session renaming, session deletion and existing question/form interaction.
+V1 and V2 route families are supported.
 These are local OpenCode operations carried by the existing browser relay, not
 separate portal storage APIs. The server and connector independently check
 routes, queries and mutation bodies. See [the protocol](../docs/PROTOCOL.md) for
@@ -510,8 +516,10 @@ bodies are replaced with a generic message, retaining the upstream error status.
 
 Credential, configuration, arbitrary shell, filesystem, and arbitrary URL proxy
 operations are not exposed by this protocol.
-Permission prompts and additional OpenCode operations require explicit later
-protocol additions and UI support.
+Separate permission-policy endpoints, form creation and undocumented global
+elicitations remain outside this allowlist. Session questions/forms require
+connector 0.1.6; see [their browser behavior](../docs/OPENCODE_COMPATIBILITY.md#questions-and-forms)
+and [exact relay schemas](../docs/PROTOCOL.md#existing-questions-and-forms).
 
 ## Native connector protocol 1
 

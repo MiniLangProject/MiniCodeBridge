@@ -4,6 +4,7 @@ import { renderSessionActivity, updateSessionActivity } from "./session-activity
 import { renderConversation } from "./chat-view.mjs";
 import { collectConversationExport, downloadConversationExport } from "./export.mjs";
 import { createStatisticsView } from "./statistics-view.mjs";
+import { createQuestionsView } from "./questions-view.mjs";
 import { createAutomationsView } from "./automations-view.mjs";
 import { createMonitoringView, renderMonitoringSummary } from "./monitoring-view.mjs";
 import { initializeWorkspaceLayout } from "./workspace-layout.mjs";
@@ -16,13 +17,14 @@ const ACTIVITY_TTL_MS = 20000;
 const ACTIVITY_DIRECTORY_BUDGET = 4;
 let statisticsView;
 let automationsView;
+let questionsView;
 let monitoringView;
 let workspaceLayout;
 let pairingFocusTarget;
 const state = {
   me: null, csrf: "", view: "workspace", devices: [], device: null, projects: [], project: null,
   revokedDeviceIDs: new Set(),
-  sessions: [], session: null, version: 0, sessionCursor: null, messageCursor: null,
+  sessions: [], questionSessions: [], session: null, version: 0, sessionCursor: null, messageCursor: null,
   sessionPages: 1, messagePages: 1, sessionRevision: 0, projectsBusy: null,
   messages: new Map(), drafts: new Map(), scope: 0, readAbort: new AbortController(),
   deviceBusy: false, sessionsBusy: null, messagesBusy: null, promptBusy: false,
@@ -200,6 +202,7 @@ function sessionActivityGroups() {
 }
 
 function sessionActivity(session, now = Date.now()) {
+  if (state.session?.id === session.id && questionsView?.waiting()) return { type: "waiting" };
   const activity = ensureSessionActivity();
   const snapshot = activity.snapshots.get(sessionActivityDirectory(session));
   if (!activity.key || !snapshot || !snapshot.members.has(session.id)
@@ -343,6 +346,7 @@ function nextScope() {
 
 function resetConversation() {
   state.session = null;
+  questionsView?.setContext(null);
   state.messages.clear();
   state.messageCursor = null;
   state.messagePages = 1;
@@ -375,6 +379,7 @@ function updateManagementActivity() {
   const enabled = Boolean(state.me) && !state.passwordBusy;
   statisticsView?.setActive(enabled && state.me.is_admin && state.view === "statistics");
   automationsView?.setActive(enabled && state.view === "automations");
+  questionsView?.setActive(enabled && state.view === "workspace");
   monitoringView?.setActive(enabled && state.view === "statistics" ? "statistics" : null);
 }
 
@@ -398,6 +403,7 @@ function showView(view) {
   if (view === "admin") loadUsers().catch(handleError);
   if (view === "workspace") {
     void refreshSessionActivity(true);
+    void questionsView?.load();
     if (state.session) loadMessages().catch((e) => handleError(e, "workspace-notice"));
   }
 }
@@ -428,6 +434,7 @@ function renderDevices() {
   }
   select.value = devices.some(device => device.id === state.device?.id) ? state.device.id : "";
   updateDeviceStatus();
+  syncQuestionsContext();
   const grid = $("devices-grid");
   const disclosures = new Map([...grid.querySelectorAll(".device-card")].map(card => [card.dataset.deviceId, {
     open: Boolean(card.querySelector(".monitor-agent-details")?.open),
@@ -545,6 +552,7 @@ function startEvents(deviceID) {
     state.eventTimer = setTimeout(() => {
       if (state.source !== source || state.device?.id !== deviceID || state.passwordBusy) return;
       loadMessages().catch((e) => handleError(e, "workspace-notice"));
+      void questionsView?.load();
       let payload;
       try { payload = JSON.parse(event.data); } catch { return; }
       const type = payload?.type || payload?.payload?.type || "";
@@ -586,6 +594,7 @@ async function selectDevice(id) {
   state.project = null;
   state.projects = [];
   state.sessions = [];
+  state.questionSessions = [];
   state.version = 0;
   state.models = [];
   state.modelsFor = "";
@@ -680,6 +689,7 @@ async function selectProject(id) {
   state.modelsRevision += 1;
   state.modelError = "";
   state.sessions = [];
+  state.questionSessions = [];
   state.sessionCursor = null;
   state.sessionPages = 1;
   resetSessionActivity();
@@ -735,6 +745,7 @@ async function loadSessions(more = false) {
   $("more-sessions").disabled = true;
   try {
     const merged = more ? new Map(state.sessions.filter(isMainSession).map((session) => [session.id, session])) : new Map();
+    const questionSessions = more ? new Map(state.questionSessions.map(session => [session.id, session])) : new Map();
     let cursor = more ? state.sessionCursor : null;
     const seen = new Set();
     if (cursor) seen.add(cursor);
@@ -755,6 +766,7 @@ async function loadSessions(more = false) {
       const page = collectionPage(response);
       for (const value of page.items) {
         const session = sessionInfo(value);
+        questionSessions.set(session.id, session);
         if (session.id === state.session?.id) selectedRecord = session;
         if (isMainSession(session)) {
           merged.set(session.id, session);
@@ -768,6 +780,8 @@ async function loadSessions(more = false) {
       seen.add(cursor);
     }
     state.sessions = [...merged.values()];
+    state.questionSessions = [...questionSessions.values()].slice(0, 1000);
+    syncQuestionsContext();
     state.sessionCursor = cursor;
     state.sessionPages = more ? state.sessionPages + loadedPages : loadedPages;
     if (selectedRecord && !isMainSession(selectedRecord)) {
@@ -808,6 +822,7 @@ async function selectSession(session) {
   state.modelError = "";
   resetConversation();
   state.session = session;
+  syncQuestionsContext();
   $("workspace-empty").hidden = true;
   $("message-list").hidden = false;
   $("composer-form").hidden = false;
@@ -824,6 +839,14 @@ async function selectSession(session) {
   await loadSessionDetails();
   if (scope !== state.scope) return;
   await loadModels();
+}
+
+function syncQuestionsContext() {
+  questionsView?.setContext(state.session && state.device && state.version ? {
+    deviceID: state.device.id, online: state.device.online && !state.device.revoked, connectorVersion: state.device.version,
+    version: state.version, sessionID: state.session.id, directory: state.session.directory || projectDirectory(state.project),
+    sessions: state.questionSessions,
+  } : null);
 }
 
 function renderMessages(older = false) {
@@ -895,6 +918,7 @@ async function loadMessages(older = false) {
 async function refreshConversation() {
   if (!state.session) return;
   void refreshSessionActivity(true);
+  void questionsView?.load();
   if (!state.exportBusy) notice("workspace-notice");
   // Both reads replace their local snapshot while keeping drafts/disclosures.
   await loadSessionDetails(true);
@@ -905,11 +929,11 @@ function updateComposer() {
   const enabled = Boolean(state.session && state.device?.online && !state.device.revoked && state.version);
   $("composer-form").setAttribute("aria-busy", String(state.promptBusy));
   $("prompt-input").disabled = !enabled || state.sessionAction?.kind === "delete";
-  $("send-button").disabled = !enabled || state.promptBusy || Boolean(state.modelBusy || state.sessionAction || state.exportBusy) || state.uncertainModels.has(draftKey()) || !$("prompt-input").value.trim();
+  $("send-button").disabled = !enabled || state.promptBusy || Boolean(state.modelBusy || state.sessionAction || state.exportBusy) || questionsView?.waiting() || state.uncertainModels.has(draftKey()) || !$("prompt-input").value.trim();
   $("abort-button").disabled = !enabled || Boolean(state.exportBusy);
   $("new-chat-button").disabled = !state.project || !state.device?.online || state.creating || Boolean(state.exportBusy);
-  bindText($("composer-hint"), state.promptBusy ? "Waiting for OpenCode to accept the message…" : enabled ? "Ctrl / ⌘ + Enter to send" : "Connect this computer to send a message.");
-  $("composer-hint").dataset.important = String(state.promptBusy || !enabled);
+  bindText($("composer-hint"), questionsView?.waiting() ? "Answer the pending question to continue." : state.promptBusy ? "Waiting for OpenCode to accept the message…" : enabled ? "Ctrl / ⌘ + Enter to send" : "Connect this computer to send a message.");
+  $("composer-hint").dataset.important = String(state.promptBusy || questionsView?.waiting() || !enabled);
   $("conversation-actions-menu").hidden = !state.session;
   for (const id of ["rename-session-button", "delete-session-button"]) {
     $(id).hidden = !state.session;
@@ -1128,6 +1152,7 @@ async function loadSessionDetails(force = false) {
       return false;
     }
     state.session = current;
+    syncQuestionsContext();
     if (state.uncertainModels.delete(key)) state.modelError = "";
     state.sessions = state.sessions.map((session) => session.id === id ? current : session);
     rawText($("conversation-title"), current.title);
@@ -1337,7 +1362,7 @@ function randomMessageID() {
 async function sendMessage(event) {
   event.preventDefault();
   const text = $("prompt-input").value;
-  if (!text.trim() || !state.session || state.promptBusy || state.modelBusy || state.sessionAction || state.exportBusy || state.uncertainModels.has(draftKey()) || !state.device?.online) return;
+  if (!text.trim() || !state.session || state.promptBusy || state.modelBusy || state.sessionAction || state.exportBusy || questionsView?.waiting() || state.uncertainModels.has(draftKey()) || !state.device?.online) return;
   const scope = state.scope;
   const deviceID = state.device.id;
   const key = draftKey();
@@ -1702,6 +1727,7 @@ function bindEvents() {
   $("logout-button").addEventListener("click", async () => {
     cancelExport(false);
     automationsView?.setActive(false);
+    questionsView?.setActive(false);
     monitoringView?.setActive(null);
     statisticsView?.setActive(false);
     $("logout-button").disabled = true;
@@ -1723,6 +1749,7 @@ function bindEvents() {
   window.addEventListener("beforeunload", () => {
     state.source?.close();
     automationsView?.destroy();
+    questionsView?.destroy();
     monitoringView?.destroy();
     statisticsView?.destroy();
   });
@@ -1735,9 +1762,16 @@ async function start() {
   statisticsView = createStatisticsView({ api });
   automationsView = createAutomationsView({ relay, confirm: confirmAction });
   monitoringView = createMonitoringView({ api });
+  questionsView = createQuestionsView({ relay, confirm: confirmAction, onChange: () => { updateComposer(); updateSessionActivities(); },
+    onResolved: ({ deviceID }) => {
+      if (state.device?.id !== deviceID) return;
+      void refreshSessionActivity(true);
+      loadMessages().catch(error => handleError(error, "workspace-notice"));
+    } });
   try {
     state.me = await api("/api/me");
     state.csrf = state.me.csrf_token;
+    updateManagementActivity();
     rawText($("account-name"), state.me.username);
     $("admin-nav").hidden = !state.me.is_admin;
     $("statistics-nav").hidden = false;

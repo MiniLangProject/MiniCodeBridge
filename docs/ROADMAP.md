@@ -14,6 +14,10 @@
   global V2 status and explicit unknown/stale state.
 - Inspection of OpenCode 2 automations and confirmed pause/resume of existing
   schedules without mutation replay or definition replacement.
+- Existing OpenCode 1 questions and OpenCode 2 session forms: original choices,
+  custom/multiple answers, typed fields, explicit waiting state and read-only
+  reconciliation after uncertain delivery. Known child questions retain their
+  owning session; discovery of other worktrees remains bounded.
 - Owner-only computer monitoring for active agent sessions/projects/states,
   host CPU, available RAM and active working volumes, with bounded seven-day
   history and explicit incomplete/stale measurements.
@@ -54,7 +58,8 @@
 ## 0.2 — Complete live session interaction
 
 - Continuous native OpenCode event-stream forwarding and snapshot reconciliation.
-- Permission and form replies, attachments and additional native tool formats.
+- Separate permission-policy controls, global elicitations, attachments and
+  additional native tool formats.
 - Model variant controls and provider configuration UI.
 - Complete pagination and archive navigation across supported APIs; child tasks
   remain excluded from the ordinary conversation list.

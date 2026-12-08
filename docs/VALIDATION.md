@@ -4,6 +4,61 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Questions and forms in conversations — 2026-12-08
+
+Server **0.1.0.dev14** and connector **0.1.6** add original OpenCode 1 question
+and OpenCode 2 form interaction. The V2 source contract uses typed session
+forms, not the legacy question route. No actual user question was answered by
+these checks; fixtures use temporary accounts, databases and invented content.
+
+Executed relay and native checks:
+
+- **246 JavaScript/DOM tests passed**, including eleven new regressions for
+  original choices/IDs, V1 custom and multiple answers, V2 typed/conditional
+  fields, explicit external acknowledgement, other-client resolution, stale
+  navigation and one-write timeout reconciliation. Ctrl/Meta+Enter and direct
+  composer submission cannot consume the ordinary draft while a question is
+  pending; after resolution that same draft targets the original session.
+- **144 question/form security tests passed**: original routes/answer bytes,
+  strict fields/types/counts/text/Unicode, exact decimal bounds, owner/CSRF and
+  revoked-device denial, content-free audit, upstream errors and one dispatch
+  after uncertain delivery. A test-only initial audit expectation was corrected
+  to the existing `upstream_error` outcome after checking the relay call site.
+- **258 existing server, relay-security, automation and statistics tests passed**.
+  The question suite plus four server localization checks also passed together
+  (**148 tests**) after the final opaque-field-key compatibility correction.
+- **12 native question/monitoring tests and 27 subtests passed** on the freshly
+  built Linux 0.1.6 binary. New question tests exercise the actual native
+  HTTP/WebSocket relay, byte-identical UTF-8/decimal answers, HTTP 204 and 404,
+  and rejection before local HTTP when portal validation is bypassed.
+- **Four existing native TLS/session/catalog, desktop-configuration and
+  revoked-pairing integration tests passed** against the same executable.
+- Native protocol checks, **55 desktop protocol checks**, and the monitoring
+  protocol/actual-host-metric checks were freshly compiled and executed with
+  MiniLang 1.3.20. Default integer-only wire parsing remains unchanged.
+- Windows x64 console/tray programs were cross-compiled. Windows GUI, DPAPI,
+  Schannel and installer execution was not performed in this environment.
+- The final Windows ZIP passed CRC, all nine payload-manifest hashes, the
+  external SHA-256 sidecar, source/build byte comparisons and AMD64 PE32+
+  GUI/console subsystem checks. No target execution is implied.
+- All **54 server-wheel application files** match frozen source (ten Python,
+  four templates and forty static resources). All forty static HTTP responses
+  matched packaged bytes. Isolated extracted-wheel health/version, login,
+  English/German question-panel rendering and an original owner form reply
+  with Unicode/fractional values and empty 204 acknowledgement passed, along
+  with owner/CSRF isolation, content-free auditing and administrator-only data.
+
+A focused production-Flask/Playwright question scenario was implemented and
+syntax-checked, but **no Chromium assertions or screenshots were executed**.
+The installed launcher points to a missing browser binary; the normal official
+Playwright browser download returned HTTP 403. The fixture and DOM checks do
+not establish visual browser acceptance or execution on the user's actual
+OpenCode installation. No live deployment was changed by these checks.
+An independent HTTP-only smoke of the same controlled browser fixture passed
+19 assertions for V1/V2 list/detail/reply/cancel, other-owner denial, settled
+state and the two real relay-timeout modes. Its subprocess stub replaced only
+the unavailable Chromium launch; it made no DOM, layout or visual assertions.
+
 ## Agent discovery and partial computer overview — 2026-12-08
 
 Server **0.1.0.dev13** and connector **0.1.5** correct two reproduced discovery

@@ -41,7 +41,11 @@ function allowedQuery(query, scope = "all")
     key = decodeQuery(strings.substr(pair, 0, at))
     value = decodeQuery(strings.substr(pair, at + 1, len(pair) - at - 1))
     if typeof(key) != "string" or typeof(value) != "string" or len(value) > 4096 then return false end if
-    if scope == "automation" then
+    if scope == "question" or scope == "form" then
+      field = "directory"
+      if scope == "form" then field = "location[directory]" end if
+      if key != field or not boundedText(value, 4096) then return false end if
+    else if scope == "automation" then
       if key != "directory" and key != "sessionID" then return false end if
       if key == "directory" and not boundedText(value, 4096) then return false end if
       if key == "sessionID" and (not identifier(value) or not strings.startsWith(value, "ses")) then return false end if
@@ -82,6 +86,19 @@ function automationId(value)
   return identifier(value) and len(value) > 4 and strings.startsWith(value, "aut_")
 end function
 
+function questionId(value)
+  return identifier(value) and strings.startsWith(value, "que")
+end function
+
+function formId(value)
+  return identifier(value) and len(value) > 4 and strings.startsWith(value, "frm_")
+end function
+
+function formSessionId(value)
+  // Session-specific forms must never address OpenCode's global sentinel.
+  return identifier(value) and strings.startsWith(value, "ses")
+end function
+
 function allowed(method, target)
   if method != "GET" and method != "POST" and method != "PATCH" and method != "DELETE" then return false end if
   if typeof(target) != "string" or len(target) < 1 or len(target) > 8192 then return false end if
@@ -114,7 +131,28 @@ function allowed(method, target)
     scope = "none"
     if method == "GET" and path == automationBase then scope = "automation" end if
   end if
+  question = path == "/question" or strings.startsWith(path, "/question/")
+  parts = strings.split(path, "/")
+  form = path == "/api/form" or (len(parts) >= 5 and parts[1] == "api" and parts[2] == "session" and parts[4] == "form")
+  if question then scope = "question" end if
+  if form then
+    scope = "none"
+    if method == "GET" and path == "/api/form" then scope = "form" end if
+  end if
   if not allowedQuery(query, scope) then return false end if
+  if question then
+    if path == "/question" then return method == "GET" end if
+    if len(parts) != 4 or not questionId(parts[2]) or method != "POST" then return false end if
+    return parts[3] == "reply" or parts[3] == "reject"
+  end if
+  if form then
+    if path == "/api/form" then return method == "GET" end if
+    if not formSessionId(parts[3]) then return false end if
+    if len(parts) == 5 then return method == "GET" end if
+    if not formId(parts[5]) then return false end if
+    if len(parts) == 6 then return method == "GET" or method == "DELETE" end if
+    return len(parts) == 7 and method == "POST" and parts[6] == "reply"
+  end if
   if automation then
     if path == automationBase then return method == "GET" end if
     parts = strings.split(path, "/")
@@ -185,6 +223,94 @@ function promptText(value)
   return typeof(value) == "string" and len(value) > 0 and len(value) <= 1048576
 end function
 
+function answerText(value)
+  // Answers are user data. Empty strings, newlines and tabs retain their
+  // original meaning; JSON parsing has already checked valid Unicode.
+  return typeof(value) == "string" and len(value) <= 65536
+end function
+
+function answerKey(value)
+  if typeof(value) != "string" or len(value) < 1 or len(value) > 128 then return false end if
+  for each c in bytes(value)
+    if c < 32 or c == 127 then return false end if
+  end for
+  return true
+end function
+
+function answerStrings(value)
+  if typeof(value) != "array" or len(value) > 128 then return false end if
+  for each item in value
+    if not answerText(item) then return false end if
+  end for
+  return true
+end function
+
+function answerNumber(value)
+  if typeof(value) == "int" then return value >= -9007199254740991 and value <= 9007199254740991 end if
+  if not (value is json.Decimal) then return false end if
+  // Compare the validated decimal spelling exactly, without platform float
+  // conversion or changing the body sent to OpenCode. Normalized exponents
+  // outside the safe-number range are rejected; underflowing values are valid.
+  source = bytes(value.text); index = 0
+  if source[0] == 45 then index = 1 end if
+  before = 0; digits = 0; first = -1; fraction = false
+  significant = bytes(16, 48); used = 0; tail = false
+  while index < len(source)
+    c = source[index]
+    if c == 101 or c == 69 then index = index + 1; break end if
+    if c == 46 then
+      fraction = true
+    else
+      if not fraction then before = before + 1 end if
+      if first < 0 and c != 48 then first = digits end if
+      if first >= 0 then
+        if used < 16 then significant[used] = c; used = used + 1
+        else if c != 48 then tail = true end if
+      end if
+      digits = digits + 1
+    end if
+    index = index + 1
+  end while
+  if first < 0 then return true end if
+  negative = false; exponent = 0
+  if index < len(source) and (source[index] == 45 or source[index] == 43) then
+    negative = source[index] == 45; index = index + 1
+  end if
+  while index < len(source)
+    // The entire reply is at most 1 MiB, so larger exponents cannot be
+    // cancelled by the mantissa's decimal position. Saturation avoids overflow.
+    if exponent < 2097152 then
+      exponent = exponent * 10 + source[index] - 48
+      if exponent > 2097152 then exponent = 2097152 end if
+    end if
+    index = index + 1
+  end while
+  if negative then exponent = -exponent end if
+  places = before - first + exponent
+  if places < 16 then return true end if
+  if places > 16 then return false end if
+  limit = bytes("9007199254740991")
+  index = 0
+  while index < 16
+    if significant[index] < limit[index] then return true end if
+    if significant[index] > limit[index] then return false end if
+    index = index + 1
+  end while
+  return not tail
+end function
+
+function formAnswer(value)
+  if not (value is json.Object) or len(value.keys) > 64 then return false end if
+  index = 0
+  while index < len(value.keys)
+    if not answerKey(value.keys[index]) then return false end if
+    item = value.values[index]
+    if not answerText(item) and typeof(item) != "bool" and not answerNumber(item) and not answerStrings(item) then return false end if
+    index = index + 1
+  end while
+  return true
+end function
+
 function modelReference(model, modern)
   modelKey = "modelID"
   fields = ["providerID", "modelID"]
@@ -202,12 +328,24 @@ function allowedBody(method, target, body)
   if method == "GET" or method == "DELETE" then return typeof(body) == "void" end if
   path = strings.split(target, "?")[0]
   modern = strings.startsWith(path, "/api/")
+  if method == "POST" and strings.startsWith(path, "/question/") and strings.endsWith(path, "/reject") then return typeof(body) == "void" end if
+  formReply = modern and strings.endsWith(path, "/reply")
   noOptions = method == "POST" and (strings.endsWith(path, "/interrupt") or strings.endsWith(path, "/abort") or strings.startsWith(path, "/api/experimental/automation/"))
   if noOptions and typeof(body) == "void" then return true end if
   if typeof(body) != "string" or len(body) > 1048576 then return false end if
-  document = try(json.parse(body))
+  document = try(json.parse(body, 256, formReply))
   if not (document is json.Object) then return false end if
   if noOptions then return len(document.keys) == 0 end if
+  if formReply then return len(document.keys) == 1 and document.keys[0] == "answer" and formAnswer(json.get(document, "answer")) end if
+  if strings.startsWith(path, "/question/") then
+    if len(document.keys) != 1 or document.keys[0] != "answers" then return false end if
+    answers = json.get(document, "answers")
+    if typeof(answers) != "array" or len(answers) > 64 then return false end if
+    for each answer in answers
+      if not answerStrings(answer) then return false end if
+    end for
+    return true
+  end if
   if method == "PATCH" then
     return len(document.keys) == 1 and document.keys[0] == "title" and boundedText(json.get(document, "title"), 4096)
   end if

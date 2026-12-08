@@ -1,10 +1,14 @@
 # Linux systemd user service
 
-Connector **0.1.5** includes an installer for a **systemd user service**. The
+Connector **0.1.6** includes an installer for a **systemd user service**. The
 service runs the native MiniLang executable's existing `connect --config FILE`
 command as your ordinary Linux account. It uses your existing pairing identity
 and the same explicit local OpenCode endpoint you paired with. It neither
 starts another OpenCode backend nor copies its projects or conversations.
+
+For browser question/form replies, use connector **0.1.6** together with server
+**0.1.0.dev14**. Restart the upgraded connector with the existing configuration;
+pairing and local OpenCode authentication settings remain valid.
 
 The target remains Linux x64 with glibc, OpenSSL 3 (`libssl.so.3` and
 `libcrypto.so.3`), and the system CA store. Installation needs Bash, GNU
@@ -20,8 +24,8 @@ compiler or Python runtime is needed to install it. Extract it, enter its
 top-level directory, and use the same commands as the repository layout:
 
 ```sh
-tar -xzf MiniCodeBridge-native0.1.5-linux-x64.tar.gz
-cd MiniCodeBridge-native0.1.5-linux-x64
+tar -xzf MiniCodeBridge-native0.1.6-linux-x64.tar.gz
+cd MiniCodeBridge-native0.1.6-linux-x64
 ./installers/linux/install.sh --binary "$PWD/client/build/minicodebridge-agent"
 ```
 
@@ -216,7 +220,7 @@ characters. An environment-file path cannot contain wildcard characters
 all paths. Literal dollar signs and percent signs are handled without shell
 or systemd variable expansion. None of the paths are evaluated as shell code.
 
-To upgrade, build connector 0.1.5 or later, then replace only the executable and
+To upgrade, build connector 0.1.6 or later, then replace only the executable and
 unit using the same account:
 
 ```sh

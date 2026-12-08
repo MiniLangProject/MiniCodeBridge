@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='code-view.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='activity.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='workspace-layout.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='questions.css') }}">
   <script type="module" src="{{ url_for('static', filename='preferences.mjs') }}"></script>
 </head>
 <body class="app-page">
@@ -85,7 +86,13 @@
           </div>
           <button id="older-messages" class="button ghost load-more older-messages" hidden data-i18n="Load earlier messages">{{ _("Load earlier messages") }}</button>
           <div id="message-list" class="message-list" aria-label="{{ _("Conversation messages") }}" data-i18n-aria-label="Conversation messages"></div>
+          <section id="questions-panel" class="questions-panel" aria-labelledby="questions-title" hidden>
+            <header class="questions-heading"><h2 id="questions-title" data-i18n="OpenCode questions">{{ _("OpenCode questions") }}</h2><button id="questions-refresh" type="button" class="button ghost small-button" data-i18n="Refresh">{{ _("Refresh") }}</button></header>
+            <p id="questions-notice" class="notice" role="status" aria-live="polite" hidden></p>
+            <div id="questions-list"></div>
+          </section>
         </div>
+        <div id="questions-status" class="questions-status" role="status" aria-live="polite" hidden><span id="questions-status-text"></span><button id="questions-jump" type="button" class="button small-button secondary" aria-controls="questions-panel" data-i18n="Answer question">{{ _("Answer question") }}</button></div>
         <form id="composer-form" class="composer" hidden>
           <div class="composer-input-row">
             <label class="sr-only" for="prompt-input" data-i18n="Message OpenCode">{{ _("Message OpenCode") }}</label>

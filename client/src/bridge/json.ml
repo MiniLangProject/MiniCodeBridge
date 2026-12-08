@@ -9,8 +9,8 @@ struct Object
   keys
   values
 end struct
-// Catalog costs are discarded by the public projection. Preserve their numeric
-// spelling without converting it through a platform-specific floating parser.
+// Decimal-enabled consumers validate or discard numeric tokens themselves.
+// Preserve their spelling without platform-specific floating conversion.
 struct Decimal
   text
 end struct
@@ -176,10 +176,13 @@ function readNumber(p)
   if p.data[p.pos] == 45 then negative = true; p.pos = p.pos + 1 end if
   if p.pos >= len(p.data) then return fail("short number") end if
   start = p.pos
-  n = 0
+  n = 0; wide = false
   while p.pos < len(p.data) and p.data[p.pos] >= 48 and p.data[p.pos] <= 57
-    if n > 900719925474099 then return fail("number too large") end if
-    n = n * 10 + p.data[p.pos] - 48
+    if n > 900719925474099 then
+      if not p.decimalTokens then return fail("number too large") end if
+      wide = true
+    end if
+    if not wide then n = n * 10 + p.data[p.pos] - 48 end if
     p.pos = p.pos + 1
   end while
   if p.pos == start then return fail("expected number") end if
@@ -201,7 +204,7 @@ function readNumber(p)
     end while
     if p.pos == exponent then return fail("missing exponent digits") end if
   end if
-  if decimal then
+  if decimal or wide then
     if not p.decimalTokens then return fail("envelope numbers must be integers") end if
     return Decimal(decode(slice(p.data, beginning, p.pos - beginning)))
   end if

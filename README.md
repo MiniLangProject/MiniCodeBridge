@@ -12,8 +12,8 @@ by the OpenCode team.
 
 ## Development status
 
-The current server development version is `0.1.0.dev13`, with native connector
-`0.1.5`. It includes account management, self-service password changes, device
+The current server development version is `0.1.0.dev14`, with native connector
+`0.1.6`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
 groups conversation activity, displays and selects models, and can rename or
@@ -93,6 +93,13 @@ startup is optional. OpenCode itself continues to use its existing endpoint and
 lifecycle.
 
 ## Work with your conversations
+
+Pending OpenCode questions appear directly in the conversation, with choices,
+custom text, multiple selections and typed form fields. Answer or dismiss the
+original request in the browser; a waiting indicator explains why a chat needs
+your input. Known subagent questions retain their actual owning session. Update
+both the server and connector for this feature; existing pairing is retained.
+See [question and form behavior](docs/OPENCODE_COMPATIBILITY.md#questions-and-forms).
 
 The conversation sidebar shows main conversations only. OpenCode child sessions
 created for subagent tasks are excluded from its list, search and count, including
@@ -252,8 +259,8 @@ the connector to `0.1.4` to enable collection. See
 
 ### Upgrade an existing installation
 
-Update **the server to `0.1.0.dev13` and the connector to `0.1.5`** for
-computer monitoring and automation controls, alongside the earlier security
+Update **the server to `0.1.0.dev14` and the connector to `0.1.6`** for
+question/form replies, computer monitoring and automation controls, alongside the earlier security
 corrections and workstation integration. Stop the old `connect` process before replacing its
 executable, then reconnect with the same saved configuration and OpenCode
 password environment variable. Existing accounts, paired devices, signing
@@ -268,6 +275,11 @@ The agent-overview correction requires connector **0.1.5** together with server
 **0.1.0.dev13**: the connector recognizes current OpenCode 2 server information
 and OpenCode 1 HTML fallbacks, while the portal retains partial observations
 and project/state counts. Keep the existing saved configuration and pairing.
+
+Question/form interaction additionally requires connector **0.1.6** and server
+**0.1.0.dev14**. The browser reads pending requests, preserves source option
+values and original identities, and sends an answer or cancellation only after
+an explicit action. Unknown delivery is reconciled with reads, never replayed.
 
 The main-conversation list and its activity indicators need only the server
 update; an existing `0.1.3` connector remains compatible. Computer monitoring

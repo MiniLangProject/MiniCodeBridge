@@ -46,6 +46,13 @@ def begin(actor_id, device_id, request):
     if path.startswith("/api/experimental/automation/") and parts[-1] in {"pause", "resume"}:
         session_id = None
         operation = "automation_" + parts[-1]
+    elif path.startswith("/question/"):
+        # The legacy route identifies a request, not its owning session.
+        # Never store answers or mislabel the question ID as a session ID.
+        session_id = None
+        operation = "question_" + parts[-1]
+    elif path.startswith("/api/session/") and "/form/" in path:
+        operation = "form_cancel" if request["method"] == "DELETE" else "form_reply"
     elif request["method"] == "PATCH":
         operation = "rename"
     elif request["method"] == "DELETE":

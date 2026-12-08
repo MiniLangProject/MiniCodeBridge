@@ -6,7 +6,7 @@ The bridge retains the original project, session and message IDs.
 
 ## Browser adapter
 
-This document describes server `0.1.0.dev13` with native connector `0.1.5`.
+This document describes server `0.1.0.dev14` with native connector `0.1.6`.
 Upgrade both components for the complete mutation-schema and resource-limit
 security changes. Existing pairing and database records are retained; the wire
 protocol remains version 1. Login-throttle and mutation-audit tables are added
@@ -44,6 +44,9 @@ silently select a different API version.
 | Stop execution | `POST /session/{id}/abort?directory=…` | `POST /api/session/{id}/interrupt?resume=false` |
 | Automations | Unavailable | `GET /api/experimental/automation` and `GET /api/experimental/automation/{id}` |
 | Pause / resume automation | Unavailable | `POST /api/experimental/automation/{id}/pause` or `/resume` |
+| Pending questions | `GET /question?directory=…` | `GET /api/session/{id}/form`; location discovery through `GET /api/form?location[directory]=…` |
+| Answer a question | `POST /question/{id}/reply`, body `{answers: string[][]}` | `POST /api/session/{id}/form/{formID}/reply`, body `{answer: {...}}` |
+| Dismiss a question | Bodyless `POST /question/{id}/reject` | Bodyless `DELETE /api/session/{id}/form/{formID}` |
 
 The V2 prompt body uses an optional `msg_…` message ID. The documented API
 returns the original item when the same ID is repeated. The bridge never
@@ -81,6 +84,61 @@ changed computer/API/project scope or unsupported status endpoints produce
 unknown state, not a stale busy spinner or a false idle. A child's activity
 does not imply that its parent is active. Prompt/stop acknowledgements trigger
 a fresh read and never imply execution completion.
+
+## Questions and forms
+
+Server `0.1.0.dev14` and connector `0.1.6` expose pending questions directly
+above the chat composer. The original conversation remains selected and its
+ordinary draft is retained. A waiting indicator makes a blocked question
+visible; reading history alone is not evidence that OpenCode has stalled.
+The browser polls while the workspace is active, about every four seconds,
+using the existing serialized relay rather than requiring native event streaming.
+
+OpenCode 1 lists requests for a directory/instance. Answers are ordered arrays
+of option labels and/or custom text. Multiple selection defaults false and
+custom text defaults true. OpenCode 2 uses generic forms with original field
+keys and option **values**, which may differ from their display labels. The
+browser supports strings, choices, multiselect, numbers, integers, booleans,
+and explicit acknowledgements of external steps. External links are not fetched
+or opened automatically, and their acknowledgement starts unchecked.
+
+V2 custom choices require `custom: true`. Optional fields may be omitted;
+required active fields must be answered. Conditions reference earlier fields,
+are ANDed, and treat an unanswered reference as false for either `eq` or `neq`.
+Inactive fields are omitted. Source defaults can initialize a form but never
+submit it. Upstream regular-expression patterns are not executed in the browser;
+OpenCode remains authoritative for final validation. Unknown field formats
+produce an explicit unsupported-format notice rather than fabricated answers.
+Limits and the bounded numeric range are specified in
+[the question/form protocol](PROTOCOL.md#existing-questions-and-forms).
+
+Requests retain their original computer, session, question/form ID and legacy
+directory. Known child-session questions appear with their owning task while
+the normal sidebar continues to show main conversations only. Location discovery
+checks at most four known directories and performs at most twelve ancestry
+reads per pass; unrelated sessions and the temporary upstream `global` sentinel
+are never treated as questions for the selected chat. Unchecked worktrees or
+ancestry limits are surfaced as incomplete coverage. This is not exhaustive
+discovery of unknown worktrees outside the loaded project/session scope.
+
+Each explicit answer or cancellation first refreshes authoritative state and
+is sent once. A question resolved in another client is removed after refresh.
+OpenCode 2 detail states distinguish pending, answered and cancelled; OpenCode 1
+has only its pending list. Disappearance therefore does not prove which client
+answered or rejected the question. A lost acknowledgement triggers read-only
+reconciliation and an explicit unconfirmed state, never automatic resubmission.
+Navigation, disconnection and stale responses cannot retarget an answer or
+replace another conversation's draft. Ordinary chat history is not used to
+reconstruct or resubmit old questions.
+
+Primary contracts checked on 2026-12-08:
+[V2 form schema](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/schema/src/form.ts),
+[V2 session routes](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/src/groups/session.ts),
+[V2 runtime validation](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/form.ts),
+[V1 question schema](https://github.com/anomalyco/opencode/blob/v1/packages/schema/src/v1/question.ts)
+and [V1 routes](https://github.com/anomalyco/opencode/blob/v1/packages/opencode/src/server/routes/instance/httpapi/groups/question.ts).
+Separate permission-policy controls, form creation, attachments and unowned
+global elicitations remain outside this feature.
 
 ## Automations
 
@@ -524,7 +582,8 @@ presentation; original records, copying and JSON export remain intact.
 
 This is not yet a complete replacement for every OpenCode UI feature:
 
-- The UI does not provide permission/form approval controls.
+- Separate permission-policy controls and undocumented global elicitations are
+  not exposed; existing session questions/forms are supported as described above.
 - File attachments are identified but are not downloaded or uploaded.
 - Provider configuration, a separate model-variant selector, and resetting an
   explicit V2 session model to its default are not exposed in the browser.

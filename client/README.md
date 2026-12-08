@@ -4,7 +4,7 @@ This component is written in MiniLang and targets **Windows x64** and **Linux x6
 
 ## Current functionality
 
-Current native connector version: **`0.1.5`**, wire protocol **1**.
+Current native connector version: **`0.1.6`**, wire protocol **1**.
 
 - Register with a short-lived portal pairing code over HTTPS.
 - Keep an authenticated, outbound WSS connection to the portal.
@@ -17,9 +17,10 @@ Current native connector version: **`0.1.5`**, wire protocol **1**.
 - Run a native Windows notification-area application with Start/Stop, configuration, automatic connection at launch, optional sign-in startup, and a red/green connection lamp.
 - Run the Linux connector as a startable/stoppable systemd user service with optional login startup.
 - List and inspect OpenCode 2 automations and pause/resume their existing schedules, with an independent native operation allowlist.
+- Read and answer existing OpenCode 1 questions and OpenCode 2 session forms, or explicitly dismiss them, with bounded original answer values and independent route/body validation.
 - Report host CPU usage, available RAM, active OpenCode sessions by project and state, and free space on their working volumes to the paired server.
 
-Native forwarding of OpenCode's SSE event stream, automatic background-service discovery, and permission/question interactions remain later milestones. The web application currently refreshes through RPC. Do not describe this version as complete OpenCode feature parity or token-by-token streaming.
+Native forwarding of OpenCode's SSE event stream, automatic background-service discovery, and separate permission-policy controls remain later milestones. The web application currently refreshes through RPC, including pending questions. Do not describe this version as complete OpenCode feature parity or token-by-token streaming.
 
 ## Build
 
@@ -162,8 +163,8 @@ on the user's behalf.
 
 ## Upgrade to the desktop/service connector
 
-Connector **0.1.5** keeps the existing protocol 1 and saved configuration.
-Use server **0.1.0.dev13** for the corrected agent overview and automation
+Connector **0.1.6** keeps the existing protocol 1 and saved configuration.
+Use server **0.1.0.dev14** for question/form interaction, the corrected agent overview and automation
 controls. Servers predating monitoring remain usable; they do not send the
 optional monitoring command.
 Stop the old connector, replace the binaries, and use the same OS account and
@@ -172,6 +173,26 @@ service or continue using the CLI. Existing 0.1.0–0.1.2 configurations load
 without re-pairing. The optional saved password and device display name are
 additive local fields; normal configuration edits preserve existing device
 credentials and deployment CA settings.
+
+## Questions and forms
+
+Connector 0.1.6 and server 0.1.0.dev14 relay pending OpenCode 1 questions and
+OpenCode 2 session forms. The portal displays their original choices and custom
+fields, then forwards an explicit reply or cancellation to the original request.
+The connector does not create forms, infer an answer, change permission policies
+or acknowledge an external step automatically.
+
+Question/form reads and mutations have separate route/body checks on both ends.
+Replies retain UTF-8 content and decimal spelling, with bounded keys, fields,
+selections, text and numeric range. Credentials are supplied only through the
+existing local OpenCode authentication configuration. No new runtime or pairing
+is needed. Stop the old process, replace the binary, then reconnect using the
+same configuration. Older connectors explicitly reject these new routes.
+
+A lost reply can already have been accepted locally. The connector never
+replays it, and the browser reconciles the pending list or V2 detail state before
+offering an explicit retry. See [protocol limits](../docs/PROTOCOL.md#existing-questions-and-forms)
+and [browser compatibility](../docs/OPENCODE_COMPATIBILITY.md#questions-and-forms).
 
 ## Computer monitoring
 

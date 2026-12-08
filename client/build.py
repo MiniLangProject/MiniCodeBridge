@@ -66,7 +66,7 @@ def build() -> None:
         temporary.replace(output)
         artifacts.append({"file": name, "target": target, "role": role, "bytes": len(raw),
                           "sha256": hashlib.sha256(raw).hexdigest()})
-    info = {"project": "MiniCodeBridge", "version": "0.1.5", "compiler": version,
+    info = {"project": "MiniCodeBridge", "version": "0.1.6", "compiler": version,
             "compiler_commit": revision.stdout.strip() if revision.returncode == 0 else None,
             "artifacts": artifacts}
     (output_dir / "build-info.json").write_text(json.dumps(info, indent=2) + "\n")

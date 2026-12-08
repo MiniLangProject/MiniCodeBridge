@@ -38,6 +38,11 @@ class FixtureSocket:
         pass
 
 
+scenario = os.environ.get("MCB_BROWSER_SCENARIO", "workspace")
+if scenario not in {"workspace", "questions"}:
+    raise SystemExit("MCB_BROWSER_SCENARIO must be workspace or questions")
+
+
 with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
     app = create_app({
         "SECRET_KEY": "temporary-browser-fixture-secret-over-32-characters",
@@ -87,6 +92,22 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
         for key in ("postMode", "failDetail", "failCatalog", "long_history", "failHistoryPage", "holdHistoryPage", "session_pages", "malformedDetailID", "activity"):
             if key in value:
                 item[key] = value[key]
+        # These are invented OpenCode prompts, never a user's pending requests.
+        if "forms" in value:
+            item["forms"] = {form["id"]: {**deepcopy(form), "state": {"status": "pending"}}
+                             for form in value["forms"]}
+        if "questions" in value:
+            item["questions"] = {question["id"]: deepcopy(question) for question in value["questions"]}
+        if "questionSessions" in value:
+            item["sessions"].update({session["id"]: deepcopy(session) for session in value["questionSessions"]})
+        if "questionMode" in value:
+            item["questionMode"] = value["questionMode"]
+        if "settleForm" in value:
+            item["forms"][value["settleForm"]]["state"] = {"status": "answered", "answer": {"other": "client"}}
+        if "settleQuestion" in value:
+            item["questions"].pop(value["settleQuestion"], None)
+        if "questionEvent" in value:
+            app.extensions["bridge"].publish(item["id"], "opencode", value["questionEvent"])
         if "holdHistoryPage" in value:
             gate = history_gates[value.get("device", "Windows workstation")]
             gate.clear() if value["holdHistoryPage"] else gate.set()
@@ -189,7 +210,8 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
     history_gates = {}
     session_gates = {}
     model_gates = {}
-    for label, api_version, agent_version in (("Windows workstation", 2, "0.1.4"), ("Linux legacy API", 1, "0.1.4"), ("Older connector", 2, "0.1.0")):
+    current_agent = "0.1.6" if scenario == "questions" else "0.1.4"
+    for label, api_version, agent_version in (("Windows workstation", 2, current_agent), ("Linux legacy API", 1, current_agent), ("Older connector", 2, "0.1.0")):
         code = client.post("/api/pairing-codes", headers=headers, json={}).json["code"]
         paired = app.test_client().post("/api/agent/register", json={"code": code, "name": label, "platform": "windows" if api_version == 2 else "linux", "version": agent_version}).json
         device_id = paired["device_id"]
@@ -205,7 +227,7 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                       "status": "active", "runCount": 3, "time": {"created": stamp - 86400000, "updated": stamp},
                       "nextDueAt": stamp + 3600000, "lastRunAt": stamp - 86400000, "lastOutcome": "fired"}
         entry = {"id": device_id, "version": api_version, "agent": agent_version, "sessions": sessions, "fail": None, "revision": 0,
-                 "activity": {}, "automations": {automation["id"]: automation}}
+                 "activity": {}, "automations": {automation["id"]: automation}, "forms": {}, "questions": {}}
         devices[label] = entry
         history_gate = threading.Event()
         history_gate.set()
@@ -241,6 +263,60 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                 scoped = query.get("directory", [""])[0]
                 payload = {sid: value for sid, value in entry["activity"].items()
                            if entry["sessions"].get(sid, {}).get("directory") == scoped}
+            elif path == "/api/form" and entry["version"] == 2:
+                scoped = query.get("location[directory]", [directory])[0]
+                payload = {"location": {"directory": scoped}, "data": [
+                    {key: deepcopy(value) for key, value in form.items() if key != "state"}
+                    for form in entry["forms"].values()
+                    if form["state"]["status"] == "pending"
+                    and entry["sessions"].get(form["sessionID"], {}).get("directory") == scoped
+                ]}
+            elif path.startswith("/api/session/") and "/form" in path and entry["version"] == 2:
+                parts = path.split("/")
+                sid = parts[3]
+                form = entry["forms"].get(parts[5]) if len(parts) > 5 else None
+                if sid not in entry["sessions"]:
+                    status, payload = 404, {"error": "Session not found"}
+                elif len(parts) == 5 and method == "GET":
+                    payload = {"data": [
+                        {key: deepcopy(value) for key, value in form.items() if key != "state"}
+                        for form in entry["forms"].values()
+                        if form["sessionID"] == sid and form["state"]["status"] == "pending"
+                    ]}
+                elif form is None or form["sessionID"] != sid:
+                    status, payload = 404, {"error": "Form not found"}
+                elif method == "GET" and len(parts) == 6:
+                    payload = {"data": deepcopy(form)}
+                elif (method == "POST" and len(parts) == 7 and parts[6] == "reply") or (method == "DELETE" and len(parts) == 6):
+                    if form["state"]["status"] != "pending":
+                        status, payload = 409, {"error": "Form already settled"}
+                    else:
+                        mode = entry.pop("questionMode", None)
+                        if mode != "drop-pending":
+                            form["state"] = {"status": "answered", "answer": deepcopy(body["answer"])} if method == "POST" else {"status": "cancelled"}
+                        if mode in {"accepted-timeout", "drop-pending"}:
+                            return  # Real bridge timeout; no synthetic HTTP success.
+                        status, payload = 204, None
+                else:
+                    status, payload = 404, {"error": "Unsupported form fixture operation"}
+            elif (path == "/question" or path.startswith("/question/")) and entry["version"] == 1:
+                scoped = query.get("directory", [directory])[0]
+                parts = path.split("/")
+                question = entry["questions"].get(parts[2]) if len(parts) > 2 else None
+                if path == "/question" and method == "GET":
+                    payload = [deepcopy(question) for question in entry["questions"].values()
+                               if entry["sessions"].get(question["sessionID"], {}).get("directory") == scoped]
+                elif question is None or entry["sessions"].get(question["sessionID"], {}).get("directory") != scoped:
+                    status, payload = 404, {"error": "Question not found"}
+                elif method == "POST" and len(parts) == 4 and parts[3] in {"reply", "reject"}:
+                    mode = entry.pop("questionMode", None)
+                    if mode != "drop-pending":
+                        entry["questions"].pop(question["id"])
+                    if mode in {"accepted-timeout", "drop-pending"}:
+                        return
+                    payload = True
+                else:
+                    status, payload = 404, {"error": "Unsupported question fixture operation"}
             elif path.startswith("/api/experimental/automation"):
                 parts = path.split("/")
                 automation = entry["automations"].get(parts[4]) if len(parts) > 4 else None
@@ -379,7 +455,7 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
     server = make_server("127.0.0.1", 0, app, threaded=True, request_handler=QuietHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        result = subprocess.run(["node", str(Path(__file__).with_name("workspace.mjs")), f"http://127.0.0.1:{server.server_port}", os.environ.get("MCB_BROWSER_SCREENSHOT_DIR", str(Path(temporary) / "screenshots"))], check=False, timeout=180)
+        result = subprocess.run(["node", str(Path(__file__).with_name(scenario + ".mjs")), f"http://127.0.0.1:{server.server_port}", os.environ.get("MCB_BROWSER_SCREENSHOT_DIR", str(Path(temporary) / "screenshots"))], check=False, timeout=180)
     finally:
         server.shutdown()
     raise SystemExit(result.returncode)

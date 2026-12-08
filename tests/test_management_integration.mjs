@@ -28,6 +28,7 @@ async function setup(t, isAdmin = false) {
     createStatisticsView: () => view("statistics"),
     createAutomationsView: () => view("automations"),
     createMonitoringView: () => view("monitoring"),
+    createQuestionsView: () => ({ setActive() {}, setContext() {}, load() {}, waiting() { return false; }, destroy() {} }),
     initializeWorkspaceLayout: () => ({ onViewChange() {}, onSessionChange() {}, focusControl() {}, refreshModelStatus() {}, refreshComposer() {} }),
     document: dom.window.document, window: dom.window, Option: dom.window.Option,
     setInterval: () => 1, clearInterval() {},
