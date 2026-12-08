@@ -232,6 +232,51 @@ is not supported by this version.
 
 ## Update an existing installation
 
+### Automatic update for the existing Docker Caddy deployment
+
+`update_server.py` can run from any current directory, including `/root`, and
+can be downloaded outside the checkout. It locates the existing installation
+from the regular application's Docker Compose labels. The original installer
+usually records `installers/server` as its Compose working directory, so the
+updater derives and verifies the repository root from the configured files
+instead of treating the shell's directory as the checkout.
+
+Run the bootstrap as root on the Docker host. An optional `--revision` selects
+the reviewed full commit ID on `origin/main`; otherwise it selects the fetched
+main revision. An explicit `--repo` can disambiguate a checkout candidate; its
+paths must still agree with the saved deployment labels. Moved checkouts or
+missing/conflicting Compose metadata require reconciliation before updating:
+
+```sh
+sudo python3 /path/to/update_server.py --revision REVIEWED_COMMIT
+```
+
+The supported installation has one regular `minicodebridge` server container,
+the two standard existing-Docker-proxy Compose files, the repository's `.env`,
+and the retained `minicodebridge_bridge-data` volume at `/data`. Ambiguous
+installations, extra overrides, mismatched paths or volumes, local source edits
+and divergent Git history stop the update. Git commands use the checkout's
+owner; the updater does not change ownership or globally relax Git trust.
+
+After fast-forwarding `main`, the bootstrap copies the lifecycle script to a
+private temporary file before running it in the verified checkout. The script
+prepares existing settings, builds the server and checks MySQL health before
+stopping SQLite. It then makes the private verified import and activates MySQL
+only after success. An already selected MySQL installation skips the import
+when its existing container agrees with the saved backend. A partial cutover
+or an already imported target requires explicit reconciliation; the updater
+does not restart SQLite automatically after an uncertain failure. The original
+source and backup remain available. Final health verification checks the
+version from the updated source.
+
+This procedure uses the existing reverse proxy and retains the deployment's
+signing secret, accounts and pairing. A short download-and-run launcher avoids
+pasting the migration implementation into an interactive terminal. Use a
+reviewed immutable download and its published checksum when obtaining the
+bootstrap remotely.
+
+### Manual update and migration
+
 Keep the existing `.env`, Compose project name, proxy connection mode, and
 database volumes. Existing SQLite installations must either complete the
 explicit migration below or remain explicitly configured for SQLite; checking

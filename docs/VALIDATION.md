@@ -4,6 +4,33 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Server update launcher from any working directory — 2026-12-08
+
+The earlier pasted update block assumed it was already inside the existing Git
+checkout. A reported invocation from `/root` failed before fetching code,
+stopping containers or touching the database. The new standard-library Python
+bootstrap discovers the existing checkout from the regular server container's
+Compose metadata before invoking Git. It recognizes the original installer's
+`installers/server` working directory and validates the saved Compose files,
+environment path and retained data volume.
+
+Git runs as the checkout owner and only fast-forwards `main` to a selected
+commit in the fetched main history. Dirty checkouts, divergent commits,
+unexpected origins and conflicting deployment metadata are preserved and
+rejected. The lifecycle runs from a private temporary copy in the discovered
+checkout; it retains the verified MySQL migration, explicit cutover and
+no-automatic-rollback behavior, and checks the updated source's server version.
+
+**132 focused tests passed**: 35 new discovery/Git/launcher fixtures, 10 new
+actual-Bash lifecycle fixtures using the real dotenv helpers, and 87 existing
+deployment/proxy/MySQL-environment regressions. Cases include `/root` as the
+calling directory, stopped containers, paths with spaces, repository ownership,
+private backups, stdin handling, preserved credentials, failed imports,
+unhealthy MySQL and failed health checks after cutover. Shell syntax and Python
+compilation passed. These tests use controlled Docker/Git responses; no actual
+Docker deployment or production migration was executed here. The application
+and connector versions remain **0.1.0.dev18** and **0.1.8**.
+
 ## MySQL storage and verified SQLite migration — 2026-12-08
 
 Server **0.1.0.dev18** adds explicit MySQL **8.4 / InnoDB** storage and makes it
