@@ -157,8 +157,7 @@ export function renderMonitoringSummary(device, { document = globalThis.document
   if (old) root.append(label(document, "p", "Last known values · not live", {}, "monitor-freshness"));
   const diagnostics = AGENT_ERRORS.filter(code => Array.isArray(summary.errors) && summary.errors.includes(code));
   if (diagnostics.length) root.append(label(document, "p", ERRORS[diagnostics[0]], {}, "monitor-freshness monitor-agent-diagnostic"));
-  else if (summary.agents_available !== true) root.append(label(document, "p", "Agent status is unavailable.", {}, "monitor-freshness"));
-  else if (summary.agents_complete !== true) root.append(label(document, "p", "Agent details are incomplete.", {}, "monitor-freshness"));
+  else if (summary.agents_available === true && summary.agents_complete !== true) root.append(label(document, "p", "Agent details are incomplete.", {}, "monitor-freshness"));
   const projects = projectCounts(summary.agent_projects);
   if (summary.agents_available === true && projects) {
     const details = node(document, "details", "monitor-agent-details");
@@ -312,7 +311,7 @@ export function createMonitoringView({ api, document = globalThis.document }) {
       row.append(when, ...[percent(point.cpu_percent), monitoringBytes(point.memory_available_bytes), agentCountLabel(point, point.project_counts), projects, disks].map(value => node(document, "td", "", value))); rows.append(row);
     }
     $("monitoring-history-rows").replaceChildren(rows);
-    bindText($("monitoring-history-count"), "Showing the latest {count} recorded samples. Missing values remain unavailable.", { count: number(Math.min(60, points.length)) });
+    bindText($("monitoring-history-count"), "Latest {count} samples", { count: number(Math.min(60, points.length)) });
     $("monitoring-history-data").classList.toggle("monitor-stale", failed || stale(report, device()));
   }
   function render() {

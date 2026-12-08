@@ -1,6 +1,6 @@
 # Windows native tray package
 
-Package version **`0.1.7`**. The Windows x64
+Package version **`0.1.8`**. The Windows x64
 package contains a native MiniLang GUI executable, `minicodebridge.exe`, and
 optionally the console connector, `minicodebridge-agent.exe`. The tray starts
 its own native connection worker. Python, Node.js, and PowerShell are not
@@ -9,6 +9,15 @@ connector runtimes; PowerShell is used only for installation and removal.
 The target is **Windows 10 version 1703 or newer, and Windows 11, x64**. The
 native GUI uses the corresponding per-monitor DPI APIs. A GitHub release or
 tag is not published by this packaging workflow.
+
+### Settings layout in 0.1.8
+
+The settings window has separate **Verbindung**, **OpenCode**, and **Codex**
+tabs, a shared connection status and fixed Save/Close actions. Optional
+password-environment and socket settings are under **Erweitert**. The update
+retains saved credentials and pairing. Exit the old tray using **Beenden**
+before replacing the executable. Server 0.1.0.dev16 contains the matching
+web-interface cleanup; the connector remains compatible with server dev15.
 
 ### OpenCode and Codex on the same computer
 
@@ -105,7 +114,7 @@ Windows GUI subsystem 2 for the tray and console subsystem 3 for the CLI.
 It does not execute either executable. If the CLI is absent, a GUI-only package
 is valid. A present CLI must match the same build manifest.
 
-Output is `client/build/packages/MiniCodeBridge-native0.1.7-windows-x64.zip`
+Output is `client/build/packages/MiniCodeBridge-native0.1.8-windows-x64.zip`
 and its `.zip.sha256` sidecar. `--build-dir` and `--output-dir` select other
 development directories. The ZIP contains only the named executables, setup
 scripts, this README, license notices, build provenance, and a package hash
@@ -126,10 +135,10 @@ scripts, and extract the package. If a reviewed download is blocked by its
 Internet zone marker, `Unblock-File` can be applied to that ZIP before extraction:
 
 ```powershell
-Get-FileHash -LiteralPath .\MiniCodeBridge-native0.1.7-windows-x64.zip -Algorithm SHA256
-Unblock-File -LiteralPath .\MiniCodeBridge-native0.1.7-windows-x64.zip
-Expand-Archive -LiteralPath .\MiniCodeBridge-native0.1.7-windows-x64.zip -DestinationPath .\MiniCodeBridge-package
-Set-Location .\MiniCodeBridge-package\MiniCodeBridge-native0.1.7-windows-x64
+Get-FileHash -LiteralPath .\MiniCodeBridge-native0.1.8-windows-x64.zip -Algorithm SHA256
+Unblock-File -LiteralPath .\MiniCodeBridge-native0.1.8-windows-x64.zip
+Expand-Archive -LiteralPath .\MiniCodeBridge-native0.1.8-windows-x64.zip -DestinationPath .\MiniCodeBridge-package
+Set-Location .\MiniCodeBridge-package\MiniCodeBridge-native0.1.8-windows-x64
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1
 ```
 

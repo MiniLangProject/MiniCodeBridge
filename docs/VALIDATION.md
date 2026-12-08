@@ -4,6 +4,65 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Settings layout and web copy cleanup — 2026-12-08
+
+Server **0.1.0.dev16** replaces the two-column promotional login screen with
+one compact sign-in card. Promotional headings, sidebar/footer claims, feature
+badges and repeated introductions are removed throughout the web interface,
+including dynamically rendered empty states. Functional errors, authentication
+fields, action consequences and concise measurement limits remain available.
+Statistics counting notes are collapsed by default; automations no longer
+display several simultaneous empty panels.
+
+Connector **0.1.8** separates native settings into **Verbindung**, **OpenCode**
+and **Codex** tabs, with a shared status/header and fixed Save/Close actions.
+Optional environment/socket fields are under **Erweitert**; pairing-code fields
+appear for initial or explicitly requested replacement pairing. The client
+area is 704×548 logical pixels, compared with 654×672 previously. Codex paths
+use 632-pixel fields. Tab changes retain input, and field errors reveal/focus
+the corresponding page without enabling a service or requesting re-pairing.
+Normal connection state is shown once; save/error feedback remains separate.
+
+Executed web checks:
+
+- **270 existing JavaScript/DOM tests passed**, covering production workspace,
+  management, question/approval, localization, theme and responsive-controller
+  behavior. The existing browser fixture's login-heading assertion was updated;
+  that file was not executed in a real browser for this change.
+- **Six focused server tests passed** for English/German rendering, login,
+  session/logout CSRF and password-action authorization. This includes the
+  four localization tests also run during the frontend check; they are not
+  counted twice.
+- The extracted server wheel matches all **57 source application files**.
+  All **42 static HTTP resources** match packaged bytes. Packaged English and
+  German login rendering, actual temporary-account sign-in, health/version,
+  CSRF rejection and authorized logout/session invalidation passed.
+
+Executed native and package checks:
+
+- MiniLang **1.3.20**, compiler commit
+  `bf7dec4c9ef2993b37e02e3de82b21d42928d2e2`, built the Linux connector and
+  cross-compiled both Windows CLI and GUI/tray executables. Fresh protocol,
+  **55 desktop protocol**, monitoring/host-metric and Codex policy checks passed.
+- **10 existing desktop regression tests passed** with the actual Linux
+  executable: nine worker/configuration/snapshot/credential-preservation tests
+  in `client/tests/test_desktop.py` and the UTF-16/empty-field regression in
+  `client/tests/test_desktop_text.py`. The selection was
+  `python3 -m unittest discover -s client/tests -p 'test_desktop*.py' -v`, with
+  `MCB_NATIVE_CLIENT`, `MINILANG_COMPILER` and `MINILANG_STDLIB` configured.
+  The final Linux executable matches the one used for these tests.
+- Linux and Windows archives passed their allowlisted payload manifests
+  (**10 and 9 files**, respectively), SHA-256 sidecars and byte comparisons with
+  final build/source inputs. Package builders checked ELF64/x64 and
+  PE32+/AMD64 GUI/console roles; the ZIP and wheel passed CRC checks.
+
+No protocol, database, credential-storage or backend operation contract was
+changed. Windows GUI behavior has source review and cross-compilation coverage,
+not execution on Windows. The existing environment has no usable Chromium,
+Wine or Windows desktop, so no visual screenshots or target-system acceptance
+are claimed. Previous successful connector/runtime fixture checks remain
+recorded below and are not represented as newly repeated for a presentation edit.
+
 ## Codex as a second computer service — 2026-12-08
 
 Server **0.1.0.dev15** and connector **0.1.7** add a Codex adapter beside

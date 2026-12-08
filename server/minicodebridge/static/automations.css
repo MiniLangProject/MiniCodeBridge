@@ -8,6 +8,7 @@
 .automations-definition-note { margin: 18px 0; font-size: .8rem; line-height: 1.65; max-width: 90ch; }
 .automations-updated { margin-top: 12px; font-size: .72rem; }
 .automations-layout { display: grid; grid-template-columns: minmax(230px, .7fr) minmax(0, 1.3fr); gap: 22px; align-items: start; margin-top: 22px; }
+.automations-layout:has(.automations-detail[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .automations-list-panel, .automations-detail { min-width: 0; }
 .automations-list-panel { padding: 18px; }
 .automations-list-panel > h2 { margin-bottom: 8px; }

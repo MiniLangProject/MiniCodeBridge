@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev15` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev16` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -14,7 +14,7 @@ highlighting use the same original history responses.
 The workspace has compact laptop spacing and automatic phone/tablet drawers,
 touch controls and a bounded, automatically growing composer.
 The native connector remains version
-`0.1.7` and lives in the same repository.
+`0.1.8` and lives in the same repository.
 
 Pending OpenCode questions/forms are shown above the chat composer, with an
 explicit waiting state, original choices, custom input and typed fields. Reply
@@ -24,6 +24,14 @@ parallel conversation or automatically replaying an uncertain answer.
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
 remains the source of truth for projects, sessions, messages, and execution.
+
+## Interface in 0.1.0.dev16
+
+The sign-in page is a single compact form with language and appearance controls.
+Promotional headings, decorative feature lists and repeated introductions have
+been removed from the workspace and management pages. Functional status,
+validation and action-consequence messages remain available. No relay,
+authentication, account or storage contract changes accompany this cleanup.
 
 ## Codex service on an existing computer
 

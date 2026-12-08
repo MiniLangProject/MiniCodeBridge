@@ -23,9 +23,9 @@
 .preference-control { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .preference-control > span { color: var(--muted); font-size: .66rem; white-space: nowrap; }
 .preference-control select { width: auto; min-width: 74px; max-width: 135px; padding: 6px 7px; font-size: .72rem; border-radius: 6px; background: var(--surface); }
-.login-page { grid-template-rows: auto 1fr; row-gap: 30px; }
-.login-preferences { width: 100%; max-width: 1140px; margin: 0 auto; display: flex; justify-content: flex-end; }
-.login-preferences .display-preferences { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.login-preferences { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line-soft); }
+.login-preferences .display-preferences { justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.login-preferences noscript .button { margin-top: 12px; }
 
 /* Session actions can wrap as translated labels and export progress grow. */
 .conversation-header { flex-wrap: wrap; }
@@ -61,12 +61,7 @@
 :root[data-theme="light"] .skip-link { color: #fff; }
 
 /* Sign in, navigation and management. */
-:root[data-theme="light"] .login-page { background: radial-gradient(ellipse at 15% 20%, #dceee9 0, transparent 56%), var(--bg); }
-:root[data-theme="light"] .login-description { color: #4b6376; }
-:root[data-theme="light"] .connection-node { color: #4e697b; background: #f8fbfd; border-color: #c5d6e0; }
-:root[data-theme="light"] .connection-line { background: linear-gradient(90deg, #a4bdc9, var(--accent)); }
-:root[data-theme="light"] .accent-node { color: #176f5d; border-color: #9dcdbf; background: #e6f4ee; }
-:root[data-theme="light"] .login-card { background: #ffffffed; box-shadow: 0 25px 80px #2c53600f; }
+:root[data-theme="light"] .login-card { box-shadow: 0 8px 30px #2c53600f; }
 :root[data-theme="light"] .topbar { background: #fff; }
 :root[data-theme="light"] .count { color: #4f6578; background: #e4ecf2; }
 :root[data-theme="light"] .account-name { color: #496175; }
@@ -82,12 +77,10 @@
 :root[data-theme="light"] .session-item.active { color: #175c50; background: #daeee7; border-color: #a9cdbf; }
 :root[data-theme="light"] .session-item.active .session-meta { color: #416e64; }
 :root[data-theme="light"] .conversation-panel { background: radial-gradient(ellipse at 70% 15%, #eaf3f155, transparent 50%), #f8fafc; }
-:root[data-theme="light"] .empty-symbol { color: var(--accent); background: #e0f0ea; border-color: #afd0c4; }
 :root[data-theme="light"] .status-pill { color: #50687a; background: #eff4f7; border-color: #ccd9e2; }
 :root[data-theme="light"] .status-pill.online { color: #1c6b53; background: #e4f3eb; border-color: #afd1bf; }
 :root[data-theme="light"] .status-pill.revoked { color: #9a403b; background: #fff0ee; border-color: #e2b9b3; }
 :root[data-theme="light"] .device-empty { border-color: #b7cbd7; }
-:root[data-theme="light"] .management-note h2 { color: #405e73; }
 :root[data-theme="light"] .modal { border-color: #bdcfdc; background: #fff; box-shadow: 0 30px 120px #17354433; }
 :root[data-theme="light"] .modal::backdrop { background: #243b4c66; }
 :root[data-theme="light"] .noscript-notice { border-color: #e4b7b2; }
@@ -185,9 +178,7 @@
   .nav-button { padding: 0 6px; }
   .preference-control > span { font-size: .64rem; }
   .preference-control select { min-width: 73px; padding: 5px 6px; font-size: .7rem; }
-  .login-page { row-gap: 18px; }
-  .login-preferences { justify-content: center; }
-  .login-preferences .display-preferences { padding: 8px; gap: 14px; }
+  .login-preferences .preference-control select { min-height: 44px; }
   .chat-metrics { gap: 5px 6px; font-size: .67rem; }
   .chat-metrics-note { font-size: .63rem; }
   .chat-metric { padding: 2px 6px; }

@@ -17,7 +17,7 @@ import std.fs as fs
 import std.time as clock
 import std.bytes as buffers
 
-const VERSION = "0.1.7"
+const VERSION = "0.1.8"
 
 struct Arguments
   command

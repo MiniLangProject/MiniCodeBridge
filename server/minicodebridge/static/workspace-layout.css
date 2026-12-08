@@ -62,7 +62,6 @@
 .app-page .session-item { padding: 8px 8px; margin-bottom: 2px; }
 .app-page .session-title { font-size: .86rem; }
 .app-page .session-meta { margin-top: 2px; font-size: .7rem; }
-.app-page .sidebar-footer { flex: 0 0 auto; gap: 6px; padding: 10px 12px; font-size: .69rem; }
 
 /* One header row, with less frequent actions in a keyboard-accessible menu. */
 .app-page .conversation-header {
@@ -75,7 +74,7 @@
 }
 .app-page .conversation-heading { flex: 1 1 0; min-width: 0; }
 .app-page .conversation-heading h1 { margin-top: 2px; font-size: 1rem; line-height: 1.25; }
-.app-page .conversation-heading .eyebrow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .66rem; letter-spacing: .07em; }
+.app-page .conversation-context { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .66rem; letter-spacing: .07em; }
 .app-page .conversation-actions { flex: 0 0 auto; flex-wrap: nowrap; width: auto; gap: 5px; margin-left: 0; }
 .app-page .sync-status { display: block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .72rem; }
 .app-page #refresh-chat-button { min-height: 34px; gap: 6px; padding: 6px 8px; font-size: .8rem; }
@@ -230,7 +229,6 @@
 .app-page #workspace-drawer-content { display: flex; overflow: hidden; padding: 0; }
 :root .app-page .workspace-drawer .workspace-sidebar { display: flex; position: static; flex: 1 1 0; width: 100%; min-height: 0; overflow-y: auto; border: 0; box-shadow: none; }
 .app-page .workspace-drawer .session-list { flex: 1 0 140px; min-height: 140px; }
-.app-page .workspace-drawer .sidebar-footer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
 
 /* Management views use the same available space without disturbing table scroll. */
 .app-page .management-view { padding: 26px clamp(18px, 3vw, 48px) 36px; overscroll-behavior: contain; }
@@ -275,7 +273,7 @@
   .app-page .workspace-view > .workspace-sidebar { display: none; }
   .app-page .conversation-header { min-height: 48px; padding: 2px max(6px, env(safe-area-inset-right)) 2px max(6px, env(safe-area-inset-left)); gap: 5px; }
   .app-page .conversation-heading h1 { margin-top: 1px; font-size: .97rem; }
-  .app-page .conversation-heading .eyebrow { font-size: .65rem; line-height: 1.3; letter-spacing: .04em; }
+  .app-page .conversation-context { font-size: .65rem; line-height: 1.3; letter-spacing: .04em; }
   .app-page .conversation-actions { gap: 2px; }
   .app-page .sync-status { display: none; }
   .app-page #refresh-chat-button { width: 44px; height: 44px; padding: 10px; }
@@ -310,10 +308,8 @@
   .app-page #composer-hint[data-important="true"] { display: block; flex-basis: 100%; padding: 2px 4px; font-size: .78rem; }
   .app-page .model-status { font-size: .8rem; }
   .app-page .empty-state { padding: 22px 18px 28px; }
-  .app-page .empty-symbol { width: 48px; height: 48px; margin-bottom: 15px; }
-  .app-page .empty-state h2 { font-size: 1.65rem; }
+  .app-page .empty-state h2 { font-size: 1.2rem; }
   .app-page .empty-state > .button { margin-top: 18px; }
-  .app-page .empty-features { gap: 8px 16px; margin-top: 20px; }
   .app-page .sidebar-section { padding: 9px 12px; }
   .app-page .sidebar-section select { padding: 8px; font-size: 16px; }
   .app-page .search-input { font-size: 16px; }

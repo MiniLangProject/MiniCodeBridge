@@ -4,7 +4,7 @@ This component is written in MiniLang and targets **Windows x64** and **Linux x6
 
 ## Current functionality
 
-Current native connector version: **`0.1.7`**, wire protocol **1**.
+Current native connector version: **`0.1.8`**, wire protocol **1**.
 
 - Register with a short-lived portal pairing code over HTTPS.
 - Advertise OpenCode, Codex or both on one paired computer; keep existing identity when service settings change.
@@ -52,6 +52,12 @@ python3 build.py --compiler /path/to/mlc --stdlib /path/to/compiler-package --ta
 Linux TLS/crypto uses `libssl.so.3` and `libcrypto.so.3`, along with the system CA store. Windows uses Schannel and BCrypt. TLS 1.2 is the minimum, with stronger versions negotiated where available. CPU architectures other than x64 and musl distributions are outside this first target matrix.
 
 ## Windows tray application
+
+Connector 0.1.8 groups settings into **Verbindung**, **OpenCode**, and **Codex**
+tabs. The connection status and Start/Stop controls stay visible above the
+selected page; Save/Close remain below it. Optional password-environment and
+Codex-socket fields are under **Erweitert**. Switching pages retains unsaved
+input. Configuration storage, pairing and request forwarding are unchanged.
 
 Run **`minicodebridge.exe`** on Windows 10 version 1703 or newer, or Windows 11,
 x64. It uses native Windows controls and the same MiniLang connector code as

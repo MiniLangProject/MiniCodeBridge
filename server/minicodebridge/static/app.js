@@ -397,16 +397,18 @@ function resetConversation() {
   updateComposer();
 }
 
-function empty(title, description, canPair = false) {
+function empty(title, description = "", canPair = false) {
   $("workspace-empty").hidden = false;
   bindText($("empty-title"), title);
   bindText($("empty-description"), description);
+  $("empty-description").hidden = !description;
   $("empty-add-button").hidden = !canPair;
   $("message-list").hidden = true;
   if (state.project) rawText($("conversation-title"), displayProjectName(state.project));
-  else bindText($("conversation-title"), "Ready when you are.");
+  else bindText($("conversation-title"), "Workspace");
   if (state.device) rawText($("conversation-context"), state.device.name);
-  else bindText($("conversation-context"), "YOUR WORKSPACE");
+  else rawText($("conversation-context"), "");
+  $("conversation-context").hidden = !state.device;
 }
 
 function updateManagementActivity() {
@@ -463,8 +465,8 @@ function renderServicePicker() {
   for (const option of select.options) option.disabled = !services.includes(option.value);
   select.value = state.service;
   const status = $("service-status");
-  bindText(status, state.service === "codex" ? "Codex sessions from the connected runtime. ChatGPT cloud history is separate." : "Enable Codex in the local connector to use both services.");
-  status.hidden = !state.device || (state.service === "opencode" && services.includes("codex"));
+  bindText(status, "ChatGPT cloud chats are not included.");
+  status.hidden = !state.device || state.service !== "codex";
   $("archived-sessions-label").hidden = state.service !== "codex";
   $("archived-sessions").checked = state.archived;
   bindText(document.querySelector('label[for="prompt-input"]'), state.service === "codex" ? "Message Codex" : "Message OpenCode");
@@ -496,7 +498,7 @@ function renderDevices() {
   grid.replaceChildren();
   if (!devices.length) {
     const card = node("div", "device-empty");
-    card.append(uiNode("h2", "", "Your first computer belongs here."), uiNode("p", "", "Add a computer and pair its MiniLang connector to this account."));
+    card.append(uiNode("h2", "", "No computers connected."));
     grid.append(card);
     return;
   }
@@ -671,7 +673,8 @@ async function selectDevice(id, chosenService = null) {
   $("new-chat-button").disabled = true;
   renderSessions();
   if (!state.device) {
-    empty("Bring your workspace with you.", "Connect a computer to browse your existing OpenCode projects and continue a conversation.", true);
+    const hasDevices = availableDevices().length > 0;
+    empty(hasDevices ? "Select a computer" : "No computers connected.", "", !hasDevices);
     return;
   }
   startEvents(state.device.id);
@@ -683,7 +686,7 @@ async function selectDevice(id, chosenService = null) {
     empty("Service unavailable.", "Enable this service in the local MiniCodeBridge connector.");
     return;
   }
-  empty("Opening your workspace…", message("Connecting to {service} on {name}.", { service: state.service === "codex" ? "Codex" : "OpenCode", name: state.device.name }));
+  empty(state.service === "codex" ? "Connecting to Codex…" : "Connecting to OpenCode…");
   bindText($("sync-status"), state.service === "codex" ? "Connecting to Codex…" : "Connecting to OpenCode…");
   if (state.service === "codex") {
     const status = await relay({ service: "codex", method: "bridge/status", params: {} });
@@ -718,7 +721,7 @@ async function selectDevice(id, chosenService = null) {
     select.value = state.projects[0].id;
     await selectProject(state.projects[0].id);
   } else {
-    empty(state.projects.length ? "Choose a project." : "No projects found.", state.projects.length ? "Your local OpenCode projects are available in the project menu." : "Open a project in OpenCode on this computer, then select the computer again to refresh.");
+    empty(state.projects.length ? "Select a project" : "No projects found.", state.projects.length ? "" : "Open a project in OpenCode, then refresh.");
   }
 }
 
@@ -767,11 +770,11 @@ async function selectProject(id) {
   $("session-search").value = "";
   $("new-chat-button").disabled = !state.project || !state.device?.online;
   renderSessions();
-  if (!state.project) { empty("Choose a project.", "Select a project to browse its existing conversations."); return; }
-  empty("Loading conversations…", message("Reading the conversations in {name}.", { name: displayProjectName(state.project) }));
+  if (!state.project) { empty("Select a project"); return; }
+  empty("Loading conversations…");
   await loadSessions();
   if (scope !== state.scope) return;
-  empty(state.sessions.length || state.sessionCursor ? "Choose a conversation." : "Start a conversation.", state.sessions.length ? "Open an existing conversation from the sidebar, or start a new one in this project." : state.sessionCursor ? "No main conversations in the loaded pages. Load more conversations to continue." : "This project has no main conversations yet. Use the + button next to Conversations to create one.");
+  empty(state.sessions.length || state.sessionCursor ? "Choose a conversation." : "No conversations found.", state.sessions.length ? "" : state.sessionCursor ? "No main conversations in the loaded pages. Load more conversations to continue." : "Use + next to Conversations to create one.");
 }
 
 function renderSessions() {
@@ -878,7 +881,7 @@ function clearChildSelection() {
   nextScope();
   resetConversation();
   renderSessions();
-  empty("Choose a conversation.", "Subconversations are hidden. Choose a main conversation from the sidebar.");
+  empty("Choose a conversation.", "Subconversations are hidden.");
   void refreshSessionActivity();
 }
 
@@ -907,6 +910,7 @@ async function selectSession(session) {
   $("composer-form").hidden = false;
   rawText($("conversation-title"), session.title);
   rawText($("conversation-context"), displayProjectName(state.project) + " / " + state.device.name + (state.service === "codex" ? " / Codex" : "") + (codexEnvironmentLabel(state.session) ? " / " + codexEnvironmentLabel(state.session) : ""));
+  $("conversation-context").hidden = false;
   $("prompt-input").value = state.drafts.get(draftKey()) || "";
   $("refresh-chat-button").disabled = false;
   bindText($("sync-status"), "Loading messages…");
@@ -944,7 +948,7 @@ function renderMessages(older = false) {
   const nearBottom = beforeHeight - beforeTop - scroll.clientHeight < 120;
   const target = $("message-list");
   if (!records.length) {
-    target.replaceChildren(uiNode("p", "sidebar-hint", "This conversation is empty. Send a message to begin."));
+    target.replaceChildren(uiNode("p", "sidebar-hint", "No messages."));
   } else renderConversation(target, records);
   if (older) scroll.scrollTop = beforeTop + (scroll.scrollHeight - beforeHeight);
   else if (nearBottom || beforeHeight <= scroll.clientHeight + 20) scroll.scrollTop = scroll.scrollHeight;
@@ -1250,7 +1254,7 @@ async function loadSessionDetails(force = false) {
       resetConversation();
       state.sessions = state.sessions.filter((session) => session.id !== id);
       renderSessions();
-      empty("This conversation is no longer available.", state.version === 3 ? "It may have been deleted in Codex. Choose another conversation from the sidebar." : "It may have been deleted in OpenCode. Choose another conversation from the sidebar.");
+      empty("This conversation is no longer available.", "Refresh the conversation list.");
     } else if (!state.uncertainModels.has(key)) handleError(error, "workspace-notice");
     return false;
   } finally { if (state.detailBusy === pending) state.detailBusy = null; }
@@ -1404,7 +1408,7 @@ async function deleteConversation() {
     resetConversation();
     state.sessions = state.sessions.filter((session) => !removed.has(session.id));
     renderSessions();
-    empty("Conversation deleted.", "Choose another conversation or start a new one in this project.");
+    empty("Conversation deleted.");
     await loadSessions();
   } catch (error) {
     if (scope === state.scope) notice("workspace-notice", mutationError(error, "deletion"), "error");

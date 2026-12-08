@@ -105,7 +105,7 @@ try {
   check(await page.locator("body").evaluate(el => getComputedStyle(el).backgroundColor) !== darkLoginBackground, "light mode changes the rendered login background");
   await page.selectOption("[data-language-select]", "de");
   await waitLanguage("de");
-  check(await page.locator("#signin-title").textContent() === "Bei deiner Bridge anmelden", "login labels switch to German");
+  check(await page.locator("#signin-title").textContent() === "Anmelden", "login labels switch to German");
   await page.reload();
   check(await page.locator("[data-language-select]").inputValue() === "de" && await page.locator("html").getAttribute("lang") === "de", "German preference persists on login reload");
   check(await page.locator("[data-theme-select]").inputValue() === "light" && await page.locator("html").getAttribute("data-theme") === "light", "light preference persists on login reload");

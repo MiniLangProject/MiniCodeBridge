@@ -10,11 +10,14 @@ import desktop.icons as icons
 import bridge.storage as storage
 import bridge.json as json
 import bridge.transport as memory
+import bridge.agent as agent
+import bridge.policy as policy
 import std.bytes as buffers
 import std.ds.list as lists
+import std.string as strings
 
 const CLASS_NAME = "MiniCodeBridge.Desktop.v1"
-const WINDOW_STYLE = 46792704
+const WINDOW_STYLE = 113901568
 const EX_STYLE = 65536
 const TRAY_MESSAGE = 32769
 const SHOW_MESSAGE = 32770
@@ -24,6 +27,16 @@ const ID_CONFIG = 203
 const ID_EXIT = 204
 const ID_SAVE = 110
 const ID_CLOSE = 111
+const ID_TABS = 120
+const ID_OPENCODE_ADVANCED = 121
+const ID_CODEX_ADVANCED = 122
+const ID_PASSWORD_HINT = 123
+const TCM_INSERTITEMW = 4926
+const TCM_GETCURSEL = 4875
+const TCM_SETCURSEL = 4876
+
+extern function initializeCommonControls(data as bytes) from "comctl32.dll" symbol "InitCommonControlsEx" returns bool
+extern function focusedWindow() from "user32.dll" symbol "GetFocus" returns ptr
 
 struct Control
   handle
@@ -32,6 +45,9 @@ struct Control
   width
   height
   heading
+  page = -1
+  detail = 0
+  id = 0
 end struct
 
 struct Desktop
@@ -69,6 +85,15 @@ struct Desktop
   configStarted = 0
   snapshotValue = void
   afterSnapshotMessage = ""
+  afterSnapshotFocus = 0
+  page = 0
+  buildingPage = -1
+  opencodeAdvanced = false
+  codexAdvanced = false
+  passwordSaved = false
+  settingsLoaded = false
+  savedServer = ""
+  errorField = 0
   status = "Nicht verbunden"
   initialized = false
   closing = false
@@ -86,22 +111,22 @@ function pixelSize(value)
   return scaled(value)
 end function
 
-function control(className, label, style, exStyle, id, x, y, width, height, heading = false)
+function control(className, label, style, exStyle, id, x, y, width, height, heading = false, detail = 0)
   handle = win.createWindow(exStyle, className, label, 1342177280 | style, pixelSize(x), pixelSize(y), pixelSize(width), pixelSize(height), uiState.window, id, uiState.instance, 0)
   if handle == 0 then return error(717, "Cannot create a native configuration control") end if
   if id > 0 then uiState.controls[id] = handle end if
-  uiState.layout.add(Control(handle, x, y, width, height, heading))
+  uiState.layout.add(Control(handle, x, y, width, height, heading, uiState.buildingPage, detail, id))
   return handle
 end function
 
-function label(text, x, y, width, height = 24, heading = false)
-  return control("STATIC", text, 0, 0, 0, x, y, width, height, heading)
+function label(text, x, y, width, height = 24, heading = false, detail = 0)
+  return control("STATIC", text, 0, 0, 0, x, y, width, height, heading, detail)
 end function
 
-function edit(id, y, maximum, secret = false)
+function edit(id, y, maximum, secret = false, detail = 0)
   style = 65536 | 128
   if secret then style = style | 32 end if
-  handle = control("EDIT", "", style, 512, id, 230, y, 400, 28)
+  handle = control("EDIT", "", style, 512, id, 36, y, 632, 28, false, detail)
   win.sendMessage(handle, 197, maximum, 0)
   return handle
 end function
@@ -117,15 +142,73 @@ function check(id, value)
   return true
 end function
 
+function refreshSections()
+  if not uiState.initialized then return true end if
+  focused = focusedWindow(); moveFocus = false
+  editable = not uiState.busy and uiState.validConfig
+  for each item in uiState.layout.toArray()
+    if item.page >= 0 then
+      visible = item.page == uiState.page
+      if item.detail == 1 then visible = visible and uiState.opencodeAdvanced end if
+      if item.detail == 2 then visible = visible and uiState.codexAdvanced end if
+      if item.detail == 3 then visible = visible and (not uiState.paired or checked(107)) end if
+      if item.detail == 4 then visible = visible and uiState.paired end if
+      if item.detail == 5 then visible = visible and not uiState.paired end if
+      enabled = editable
+      if item.page == 1 and item.id != 115 and item.id != ID_OPENCODE_ADVANCED and not checked(115) then enabled = false end if
+      if item.page == 2 and item.id != 116 and item.id != ID_CODEX_ADVANCED and not checked(116) then enabled = false end if
+      if item.id == 108 and not uiState.passwordSaved then enabled = false end if
+      // An invalid preserved field can still be corrected while its service
+      // stays disabled. Revealing it never enables a service or re-pairs.
+      if item.id > 0 and item.id == uiState.errorField then enabled = editable end if
+      if item.handle == focused and (not visible or not enabled) then moveFocus = true end if
+      win.enableWindow(item.handle, enabled)
+      show = 0
+      if visible then show = 8 end if
+      win.showWindow(item.handle, show)
+    end if
+  end for
+  opencodeText = "Erweitert ▸"; codexText = "Erweitert ▸"
+  if uiState.opencodeAdvanced then opencodeText = "Erweitert ▾" end if
+  if uiState.codexAdvanced then codexText = "Erweitert ▾" end if
+  win.setText(uiState.controls[ID_OPENCODE_ADVANCED], opencodeText)
+  win.setText(uiState.controls[ID_CODEX_ADVANCED], codexText)
+  if moveFocus then win.setFocus(uiState.controls[ID_TABS]) end if
+  return true
+end function
+
+function selectPage(page)
+  if page < 0 or page > 2 then return false end if
+  uiState.page = page
+  win.sendMessage(uiState.controls[ID_TABS], TCM_SETCURSEL, page, 0)
+  return refreshSections()
+end function
+
+function revealField(id)
+  if id == 104 then uiState.opencodeAdvanced = true end if
+  if id == 118 then uiState.codexAdvanced = true end if
+  // Re-pairing remains an explicit choice. A hidden pairing-code field must
+  // not silently enable replacement of the existing identity.
+  if id == 106 and uiState.paired and not checked(107) then id = 107 end if
+  page = 0
+  if id == 102 or id == 104 or id == 105 or id == 108 or id == 115 then page = 1 end if
+  if id == 116 or id == 117 or id == 118 then page = 2 end if
+  uiState.errorField = id
+  selectPage(page)
+  return id
+end function
+
 function updateButtons()
   if not uiState.initialized then return true end if
-  win.enableWindow(uiState.controls[ID_SAVE], not uiState.busy and uiState.validConfig)
-  win.enableWindow(uiState.controls[ID_START], not uiState.busy and typeof(uiState.child) == "void")
-  win.enableWindow(uiState.controls[ID_STOP], not uiState.busy and (uiState.desired or typeof(uiState.child) != "void"))
-  for each id in [101, 102, 103, 104, 105, 106, 107, 108, 109, 115, 116, 117, 118]
-    win.enableWindow(uiState.controls[id], not uiState.busy and uiState.validConfig)
-  end for
-  if not uiState.paired then win.enableWindow(uiState.controls[107], false) end if
+  canSave = not uiState.busy and uiState.validConfig
+  canStart = not uiState.busy and typeof(uiState.child) == "void"
+  canStop = not uiState.busy and (uiState.desired or typeof(uiState.child) != "void")
+  focused = focusedWindow()
+  win.enableWindow(uiState.controls[ID_SAVE], canSave)
+  win.enableWindow(uiState.controls[ID_START], canStart)
+  win.enableWindow(uiState.controls[ID_STOP], canStop)
+  if (focused == uiState.controls[ID_SAVE] and not canSave) or (focused == uiState.controls[ID_START] and not canStart) or (focused == uiState.controls[ID_STOP] and not canStop) then win.setFocus(uiState.controls[ID_TABS]) end if
+  refreshSections()
   return true
 end function
 
@@ -175,18 +258,20 @@ function setStatus(state, text)
   return true
 end function
 
-function showConfiguration()
+function showConfiguration(focus = 0)
   win.showWindow(uiState.window, 9)
   win.setForeground(uiState.window)
-  win.setFocus(uiState.controls[101])
+  if focus > 0 then win.setFocus(uiState.controls[focus])
+  else win.setFocus(uiState.controls[ID_TABS]) end if
   return true
 end function
 
-function fail(message, connectionError = false)
+function fail(message, connectionError = false, field = 0)
   // Invalid form input must not turn a still-connected worker's lamp red.
   if connectionError then setStatus("error", "Fehler – Konfiguration prüfen") end if
   win.setText(uiState.controls[113], message)
-  showConfiguration()
+  if field > 0 then field = revealField(field) end if
+  showConfiguration(field)
   return false
 end function
 
@@ -213,6 +298,9 @@ function finishSnapshot(code)
   object = uiState.snapshotValue; uiState.snapshotValue = void
   uiState.validConfig = true
   uiState.paired = json.get(object, "paired") == true
+  uiState.passwordSaved = json.get(object, "password_saved") == true
+  uiState.savedServer = json.get(object, "server_url")
+  uiState.errorField = 0
   for each entry in [[101, "server_url"], [102, "opencode_url"], [103, "device_name"], [104, "password_env"], [117, "codex_executable"], [118, "codex_socket"]]
     text = json.get(object, entry[1])
     if typeof(text) != "string" then text = "" end if
@@ -224,12 +312,22 @@ function finishSnapshot(code)
   check(116, json.get(object, "codex_enabled") == true)
   if len(win.text(uiState.controls[117])) == 0 then win.setText(uiState.controls[117], "codex") end if
   check(109, autostart.enabled(uiState.startup))
-  hint = "Passwort bleibt lokal. Eine gesetzte Umgebungsvariable hat Vorrang."
-  if json.get(object, "password_saved") == true then hint = "Lokales Passwort ist geschützt gespeichert. Leer lassen = beibehalten." end if
-  if not uiState.paired then hint = "Noch nicht gekoppelt. Portal, mindestens einen Dienst und Kopplungscode eintragen." end if
+  if not uiState.settingsLoaded then
+    uiState.opencodeAdvanced = win.text(uiState.controls[104]) != "OPENCODE_PASSWORD"
+    uiState.codexAdvanced = len(win.text(uiState.controls[118])) > 0
+    uiState.settingsLoaded = true
+  end if
+  passwordHint = "Kein Passwort gespeichert."
+  if uiState.passwordSaved then passwordHint = "Leer lassen, um das gespeicherte Passwort beizubehalten." end if
+  win.setText(uiState.controls[ID_PASSWORD_HINT], passwordHint)
+  hint = ""
   if len(uiState.afterSnapshotMessage) > 0 then hint = uiState.afterSnapshotMessage; uiState.afterSnapshotMessage = "" end if
   win.setText(uiState.controls[113], hint)
   updateButtons()
+  if uiState.afterSnapshotFocus > 0 then
+    field = revealField(uiState.afterSnapshotFocus); uiState.afterSnapshotFocus = 0
+    showConfiguration(field)
+  end if
   if uiState.desired then startConnection() else setStatus("disconnected", "Gestoppt") end if
   return true
 end function
@@ -247,16 +345,15 @@ function startConnection()
   if not uiState.validConfig then return snapshot() end if
   if not uiState.paired then
     setStatus("disconnected", "Konfiguration erforderlich")
-    showConfiguration(); return true
+    selectPage(0); showConfiguration(101); return true
   end if
   result = try(worker.start(uiState.executable, "connect", uiState.config, ""))
   if typeof(result) == "error" then uiState.desired = false; return fail(result.message, true) end if
   uiState.child = result
   uiState.mode = "connect"
   uiState.connectionError = ""
-  // A new accepted attempt replaces the old failure hint. Failed launches
-  // retain their actual error instead of appearing to have started.
-  win.setText(uiState.controls[113], "Die gespeicherte Kopplung wird mit dem Portal verbunden.")
+  // The header carries normal connection progress. Keep a save result in the
+  // lower feedback area when this reconnect follows a successful save.
   setStatus("connecting", "Verbindung wird aufgebaut")
   return true
 end function
@@ -270,19 +367,36 @@ function saveConfiguration()
   opencodeEnabled = checked(115); codexEnabled = checked(116)
   executable = win.text(uiState.controls[117]); socket = win.text(uiState.controls[118])
   if checked(108) then action = "clear" else if len(password) > 0 then action = "set" end if
-  if checked(108) and len(password) > 0 then return fail("Passwort eingeben oder Löschen auswählen, nicht beides.") end if
-  if len(server) == 0 or (opencodeEnabled and len(opencode) == 0) then return fail("Portal-URL und die URL des aktivierten OpenCode-Dienstes sind erforderlich.") end if
-  if not opencodeEnabled and not codexEnabled then return fail("Mindestens OpenCode oder Codex aktivieren.") end if
-  if codexEnabled and len(executable) == 0 then return fail("Codex-Programm oder absoluten Pfad zu codex.exe eintragen.") end if
-  if (not uiState.paired or repair) and len(code) == 0 then return fail("Für eine neue Kopplung ist ein aktueller Portal-Kopplungscode erforderlich.") end if
-  if uiState.paired and not repair and len(code) > 0 then return fail("Zum Ersetzen der vorhandenen Kopplung bitte „Neu koppeln“ auswählen.") end if
+  if checked(108) and len(password) > 0 then return fail("Passwort eingeben oder Löschen auswählen, nicht beides.", false, 105) end if
+  portal = try(memory.parseUrl(server))
+  if typeof(portal) == "error" then return fail("Eine gültige Portal-URL mit HTTPS eingeben.", false, 101) end if
+  if portal.scheme != "https" and not memory.loopback(portal.host) then return fail("Die Portal-Verbindung benötigt HTTPS.", false, 101) end if
+  if len(bytes(name)) == 0 or len(bytes(name)) > 128 or not memory.safeHeader(name) then return fail("Einen Rechnernamen mit höchstens 128 UTF-8-Bytes ohne Steuerzeichen eingeben.", false, 103) end if
+  if opencodeEnabled then
+    endpoint = try(agent.opencodeUrl(opencode))
+    if typeof(endpoint) == "error" then return fail("OpenCode benötigt eine lokale HTTP-URL, z. B. http://127.0.0.1:4096.", false, 102) end if
+  end if
+  if not policy.identifier(environment) then return fail("Einen gültigen Namen für die Passwort-Umgebungsvariable eingeben.", false, 104) end if
+  if len(bytes(password)) > 4096 then return fail("Das lokale Passwort darf höchstens 4096 UTF-8-Bytes enthalten.", false, 105) end if
+  if not opencodeEnabled and not codexEnabled then return fail("Mindestens OpenCode oder Codex aktivieren.", false, 115) end if
+  if not agent.validLocalText(executable, 4096) then return fail("Codex-Programm oder absoluten Pfad zu codex.exe eintragen.", false, 117) end if
+  if executable != "codex" and executable != "codex.exe" and not strings.startsWith(executable, "/") and not protocol.absoluteConfigPath(executable) then return fail("Für Codex einen absoluten Programmpfad oder codex verwenden.", false, 117) end if
+  if not agent.validLocalText(socket, 4096, true) then return fail("Einen gültigen Codex-Socket-Pfad eingeben oder das Feld leer lassen.", false, 118) end if
+  if uiState.paired and not repair then
+    saved = try(memory.parseUrl(uiState.savedServer))
+    if typeof(saved) != "error" and (portal.scheme != saved.scheme or portal.host != saved.host or portal.port != saved.port) then return fail("Für einen anderen Portal-Server zuerst „Gerät neu koppeln“ auswählen.", false, 107) end if
+  end if
+  if (not uiState.paired or repair) and len(code) == 0 then return fail("Den aktuellen Kopplungscode aus dem Portal eingeben.", false, 106) end if
+  if len(bytes(code)) > 256 then return fail("Der Kopplungscode darf höchstens 256 UTF-8-Bytes enthalten.", false, 106) end if
+  if uiState.paired and not repair and len(code) > 0 then return fail("Zum Ersetzen der vorhandenen Kopplung bitte „Gerät neu koppeln“ auswählen.", false, 107) end if
   replace = "false"
   if repair then replace = "true" end if
   oc = "false"; cx = "false"
   if opencodeEnabled then oc = "true" end if
   if codexEnabled then cx = "true" end if
   payload = "{\"server_url\":" + json.quote(server) + ",\"opencode_url\":" + json.quote(opencode) + ",\"device_name\":" + json.quote(name) + ",\"password_env\":" + json.quote(environment) + ",\"local_password\":" + json.quote(password) + ",\"password_action\":" + json.quote(action) + ",\"pairing_code\":" + json.quote(code) + ",\"repair\":" + replace + ",\"opencode_enabled\":" + oc + ",\"codex_enabled\":" + cx + ",\"codex_executable\":" + json.quote(executable) + ",\"codex_socket\":" + json.quote(socket) + "}\n"
-  if len(payload) > 16384 then return fail("Die Konfiguration ist zu groß. Bitte Eingaben kürzen.") end if
+  if len(payload) > 16384 then return fail("Die Konfiguration ist zu groß. Bitte Pfade und Eingaben kürzen.", false, 117) end if
+  uiState.errorField = 0
   uiState.pendingAutostart = checked(109)
   // Keep the user's Start/Stop intent but stop before replacing configuration.
   stopConnection(false)
@@ -306,14 +420,21 @@ function finishConfiguration(code)
     uiState.desired = false
     message = "Konfiguration konnte nicht gespeichert werden. Verbindung bleibt gestoppt."
     if uiState.resultSeen and len(uiState.resultMessage) > 0 then message = uiState.resultMessage end if
-    return fail(message, true)
+    field = 0
+    lower = strings.toLowerAscii(message)
+    if strings.indexOf(lower, "pairing", 0) >= 0 or strings.indexOf(lower, "one-use code", 0) >= 0 then field = 106
+    else if strings.indexOf(lower, "password environment", 0) >= 0 then field = 104
+    else if strings.indexOf(lower, "opencode", 0) >= 0 then field = 102
+    else if strings.indexOf(lower, "codex", 0) >= 0 then field = 117
+    else if strings.indexOf(lower, "portal", 0) >= 0 or strings.indexOf(lower, "https", 0) >= 0 or strings.indexOf(lower, "tls", 0) >= 0 then field = 101 end if
+    return fail(message, true, field)
   end if
   result = try(autostart.save(uiState.pendingAutostart, uiState.startup))
   if typeof(result) == "error" then
     uiState.afterSnapshotMessage = "Konfiguration gespeichert; Windows-Autostart konnte nicht aktualisiert werden."
-    showConfiguration()
+    uiState.afterSnapshotFocus = 109
   else
-    uiState.afterSnapshotMessage = "Konfiguration gespeichert. Die bestehende Kopplung bleibt bei normalen Änderungen erhalten."
+    uiState.afterSnapshotMessage = "Einstellungen gespeichert."
   end if
   return snapshot()
 end function
@@ -337,16 +458,15 @@ function tick()
   for each event in events
     if event[0] == "state" and not uiState.busy then
       if event[1] == "connected" then
+        if len(uiState.connectionError) > 0 then win.setText(uiState.controls[113], "") end if
         uiState.connectionError = ""
         setStatus("connected", "Verbunden")
-        win.setText(uiState.controls[113], "Die Verbindung wurde vom Portal bestätigt.")
       else if event[1] == "connecting" then
+        if len(uiState.connectionError) > 0 then win.setText(uiState.controls[113], "") end if
         uiState.connectionError = ""
         setStatus("connecting", "Verbindung wird aufgebaut")
-        win.setText(uiState.controls[113], "Die gespeicherte Kopplung wird mit dem Portal verbunden.")
       else if event[1] == "disconnected" then
-        setStatus("disconnected", "Getrennt – erneuter Verbindungsversuch")
-        win.setText(uiState.controls[113], "Die Verbindung wurde unterbrochen. Der Connector versucht sie erneut aufzubauen.")
+        setStatus("disconnected", "Verbindung wird neu aufgebaut")
       else
         uiState.connectionError = event[2]
         if len(uiState.connectionError) == 0 then uiState.connectionError = "Die Verbindung zum Portal ist fehlgeschlagen." end if
@@ -372,7 +492,7 @@ function tick()
         if len(message) == 0 then message = "Der Connector wurde mit Fehlercode " + code + " beendet. Start versucht die Verbindung erneut." end if
         fail(message, true)
       else
-        setStatus("disconnected", "Verbindung beendet – Start zum Wiederverbinden")
+        setStatus("disconnected", "Gestoppt")
       end if
     end if
   end if
@@ -403,12 +523,27 @@ function menu()
 end function
 
 function command(id)
-  if id == ID_START then return startConnection() end if
+  if id == ID_START then win.setText(uiState.controls[113], ""); return startConnection() end if
   if id == ID_STOP and not uiState.busy then return stopConnection(true) end if
   if id == ID_CONFIG then return showConfiguration() end if
   if id == ID_SAVE then return saveConfiguration() end if
   if id == ID_CLOSE then win.showWindow(uiState.window, 0); return true end if
   if id == ID_EXIT then win.destroyWindow(uiState.window); return true end if
+  if id == ID_OPENCODE_ADVANCED then
+    uiState.opencodeAdvanced = not uiState.opencodeAdvanced
+    return refreshSections()
+  end if
+  if id == ID_CODEX_ADVANCED then
+    uiState.codexAdvanced = not uiState.codexAdvanced
+    return refreshSections()
+  end if
+  if id == 107 then
+    if not checked(107) then win.setText(uiState.controls[106], "") end if
+    refreshSections()
+    if checked(107) then win.setFocus(uiState.controls[106]) end if
+    return true
+  end if
+  if id == 115 or id == 116 then return refreshSections() end if
   return true
 end function
 
@@ -467,6 +602,14 @@ function windowMessage(window, message, wparam, lparam)
   if message == uiState.taskbarMessage then uiState.trayAdded = false; notify(0); return 0 end if
   if message == SHOW_MESSAGE then showConfiguration(); return 0 end if
   if message == 273 then command(wparam & 65535); return 0 end if
+  if message == 78 and lparam != 0 then
+    header = bytes(24, 0); memory.copyNative(header, lparam, 24)
+    // NMHDR.code is a 32-bit UINT even in the Win64 layout. TCN_SELCHANGE
+    // keeps focus on the tabs so repeated arrow-key navigation still works.
+    if memory.get64(header, 0) == uiState.controls[ID_TABS] and buffers.readU32LE(header, 16) == 4294966745 then
+      selectPage(win.sendMessage(uiState.controls[ID_TABS], TCM_GETCURSEL, 0, 0)); return 0
+    end if
+  end if
   if message == 275 and wparam == 1 then tick(); return 0 end if
   if message == TRAY_MESSAGE then
     event = lparam & 65535
@@ -512,28 +655,52 @@ function windowProcedure(window, message, wparam, lparam)
 end function
 
 function createControls()
-  label("MiniCodeBridge", 24, 19, 400, 34, true)
-  control("STATIC", "", 3, 0, 114, 24, 66, 32, 32)
-  control("STATIC", "Nicht verbunden", 0, 0, 112, 68, 67, 400, 26)
-  control("BUTTON", "Start", 65536, 0, ID_START, 474, 64, 74, 30)
-  control("BUTTON", "Stop", 65536, 0, ID_STOP, 556, 64, 74, 30)
-  label("Grün: Verbindung vom Portal bestätigt. Rot: nicht verbunden.", 24, 104, 606, 23)
-  label("Portal (HTTPS)", 24, 138, 198); edit(101, 133, 2048)
-  control("BUTTON", "OpenCode aktivieren", 65539, 0, 115, 24, 166, 198, 28); edit(102, 165, 2048)
-  label("Gerätename (bei Kopplung)", 24, 202, 198); edit(103, 197, 128)
-  label("Passwort-Umgebungsvariable", 24, 234, 204); edit(104, 229, 128)
-  label("Lokales Passwort (optional)", 24, 266, 198); edit(105, 261, 2048, true)
-  control("BUTTON", "Gespeichertes Passwort löschen", 65539, 0, 108, 230, 293, 400, 25)
-  label("Kopplungscode", 24, 330, 198); edit(106, 325, 256, true)
-  control("BUTTON", "Neu koppeln (ersetzt Geräteidentität)", 65539, 0, 107, 230, 357, 400, 25)
-  control("BUTTON", "Codex / ChatGPT aktivieren", 65539, 0, 116, 24, 391, 606, 26)
-  label("Codex-Programm / exe", 24, 428, 198); edit(117, 423, 2048)
-  label("Codex-Socket (optional)", 24, 460, 198); edit(118, 455, 2048)
-  control("BUTTON", "Bei Windows-Anmeldung starten", 65539, 0, 109, 24, 491, 606, 26)
-  control("STATIC", "", 0, 0, 113, 24, 527, 606, 48)
-  control("BUTTON", "Speichern", 65537, 0, ID_SAVE, 382, 585, 120, 34)
-  control("BUTTON", "Schließen", 65536, 0, ID_CLOSE, 514, 585, 116, 34)
-  label("Schließen oder Minimieren lässt die App im Infobereich weiterlaufen.", 24, 633, 606, 24)
+  control("STATIC", "", 3, 0, 114, 24, 20, 32, 32)
+  control("STATIC", "Nicht verbunden", 0, 0, 112, 68, 24, 426, 26)
+  control("BUTTON", "Start", 65536, 0, ID_START, 512, 21, 76, 30)
+  control("BUTTON", "Stop", 65536, 0, ID_STOP, 600, 21, 80, 30)
+  // A native tab strip and sibling page controls share the dialog's normal
+  // tab order. The strip does not overlap or paint behind the form controls.
+  tabs = control("SysTabControl32", "", 67174400, 0, ID_TABS, 24, 74, 656, 36)
+  index = 0
+  for each title in ["Verbindung", "OpenCode", "Codex"]
+    value = win.wide(title); item = bytes(40, 0)
+    buffers.writeU32LE(item, 0, 1); memory.put64(item, 16, nativeBytesPtr(value))
+    if win.sendMessage(tabs, TCM_INSERTITEMW, index, nativeBytesPtr(item)) == -1 then return error(717, "Cannot create native settings tab") end if
+    index = index + 1
+  end for
+  win.sendMessage(tabs, TCM_SETCURSEL, 0, 0)
+
+  uiState.buildingPage = 0
+  label("Portal (HTTPS)", 36, 126, 632, 20); edit(101, 150, 2048)
+  label("Rechnername bei Kopplung", 36, 190, 632, 20); edit(103, 214, 128)
+  control("BUTTON", "Gerät neu koppeln (ersetzt die gespeicherte Kopplung)", 65539, 0, 107, 36, 258, 632, 24, false, 4)
+  label("Kopplungscode im Portal unter „Rechner hinzufügen“ erzeugen.", 36, 258, 632, 22, false, 5)
+  label("Einmaliger Kopplungscode", 36, 292, 632, 20, false, 3); edit(106, 316, 256, true, 3)
+  control("BUTTON", "Bei Windows-Anmeldung starten", 65539, 0, 109, 36, 370, 632, 26)
+
+  uiState.buildingPage = 1
+  control("BUTTON", "OpenCode aktivieren", 65539, 0, 115, 36, 124, 632, 26)
+  label("Lokaler OpenCode-Endpunkt", 36, 164, 632, 20); edit(102, 188, 2048)
+  label("Lokales Passwort (optional)", 36, 228, 632, 20); edit(105, 252, 2048, true)
+  control("STATIC", "", 0, 0, ID_PASSWORD_HINT, 36, 286, 632, 20)
+  control("BUTTON", "Gespeichertes Passwort löschen", 65539, 0, 108, 36, 314, 454, 26)
+  control("BUTTON", "Erweitert ▸", 65536, 0, ID_OPENCODE_ADVANCED, 508, 312, 160, 28)
+  label("Passwort-Umgebungsvariable", 36, 358, 632, 20, false, 1); edit(104, 382, 128, false, 1)
+
+  uiState.buildingPage = 2
+  control("BUTTON", "Codex / ChatGPT aktivieren", 65539, 0, 116, 36, 124, 632, 26)
+  label("Codex-Programm (codex.exe)", 36, 164, 632, 20); edit(117, 188, 4096)
+  label("Native codex.exe der vorhandenen Installation oder codex aus PATH.", 36, 224, 632, 22)
+  control("BUTTON", "Erweitert ▸", 65536, 0, ID_CODEX_ADVANCED, 508, 264, 160, 28)
+  label("Codex-Socket (optional)", 36, 314, 632, 20, false, 2); edit(118, 338, 4096, false, 2)
+  label("Leer lassen für den Standard-Socket des laufenden Codex.", 36, 374, 632, 22, false, 2)
+
+  uiState.buildingPage = -1
+  control("STATIC", "", 16, 0, 0, 24, 426, 656, 1)
+  control("STATIC", "", 0, 0, 113, 24, 440, 656, 40)
+  control("BUTTON", "Speichern", 65537, 0, ID_SAVE, 444, 494, 112, 34)
+  control("BUTTON", "Schließen", 65536, 0, ID_CLOSE, 568, 494, 112, 34)
   return true
 end function
 
@@ -560,6 +727,8 @@ function run(args)
     return 0
   end if
   win.setDpiContext(-4)
+  common = bytes(8, 0); buffers.writeU32LE(common, 0, 8); buffers.writeU32LE(common, 4, 8)
+  if not initializeCommonControls(common) then return error(717, "Cannot initialize native settings tabs") end if
   uiState.dpi = win.dpiForSystem()
   uiState.taskbarMessage = win.registerMessage("TaskbarCreated")
   uiState.exitMessage = win.registerMessage("MiniCodeBridge.Desktop.Exit.v1")
@@ -570,7 +739,7 @@ function run(args)
   memory.put64(data, 24, uiState.instance); memory.put64(data, 40, win.loadCursor(0, 32512))
   memory.put64(data, 48, 16); memory.put64(data, 64, nativeBytesPtr(className))
   if win.registerClass(data) == 0 then return error(717, "Cannot register native configuration window") end if
-  rect = bytes(16, 0); buffers.writeU32LE(rect, 8, pixelSize(654)); buffers.writeU32LE(rect, 12, pixelSize(672))
+  rect = bytes(16, 0); buffers.writeU32LE(rect, 8, pixelSize(704)); buffers.writeU32LE(rect, 12, pixelSize(548))
   win.adjustRect(rect, WINDOW_STYLE, false, EX_STYLE, uiState.dpi)
   width = win.signed32(buffers.readU32LE(rect, 8)) - win.signed32(buffers.readU32LE(rect, 0))
   height = win.signed32(buffers.readU32LE(rect, 12)) - win.signed32(buffers.readU32LE(rect, 4))

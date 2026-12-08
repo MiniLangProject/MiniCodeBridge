@@ -41,6 +41,9 @@
 .statistics-explanation { color: var(--muted); font-size: .75rem; line-height: 1.75; }
 .statistics-traffic > .statistics-explanation { margin-top: 13px; }
 .statistics-explanation p + p { margin-top: 9px; }
+.measurement-notes { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); }
+.measurement-notes > summary { cursor: pointer; font-weight: 600; }
+.measurement-notes > p { margin-top: 9px; max-width: 90ch; }
 .statistics-inventory-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
 .statistics-inventory-grid dl, .statistics-activity dl { margin: 0; }
 .statistics-daily > summary { cursor: pointer; font-weight: 600; font-size: .95rem; }

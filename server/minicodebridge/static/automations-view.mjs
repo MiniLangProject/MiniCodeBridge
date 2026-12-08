@@ -140,16 +140,18 @@ export function createAutomationsView({ relay, confirm = async () => false, docu
     list.classList.toggle("automation-stale", hasSnapshot && !fresh);
     more.hidden = matches.length <= shown;
     more.disabled = !visible();
+    count.hidden = !items.length;
     bindText(count, "Showing {shown} of {total} automations", { shown: Math.min(shown, matches.length).toLocaleString(getLocale()), total: matches.length.toLocaleString(getLocale()) });
     if (previousFocus) [...list.querySelectorAll("[data-automation-id]")].find(button => button.dataset.automationId === previousFocus)?.focus({ preventScroll: true });
   }
 
   function renderDetail() {
     const item = items.find(value => value.id === selectedID);
+    detail.hidden = !item;
     if (!item) {
       delete detail.dataset.detailId;
       detail.removeAttribute("aria-labelledby");
-      detail.replaceChildren(label(document, "h2", "Automation details"), label(document, "p", "Select an automation to see its schedule and action.", {}, "muted"));
+      detail.replaceChildren();
       return;
     }
     detail.dataset.detailId = item.id;
@@ -215,6 +217,7 @@ export function createAutomationsView({ relay, confirm = async () => false, docu
     const unavailable = availabilityNotice();
     const text = unavailable || currentNotice || (pendingList ? "Loading automations…" : null);
     notice.hidden = !text;
+    root.querySelector(".automations-layout").hidden = !items.length && Boolean(text);
     bindText(notice, text || "");
     notice.classList.toggle("notice-error", !unavailable && noticeError);
     refresh.disabled = !eligible() || Boolean(pendingList) || Boolean(pendingAction);

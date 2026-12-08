@@ -60,7 +60,8 @@ export function renderStatistics(root, report) {
     const list = element(document, "dl", "statistics-measure");
     const number = element(document, "dd", "", value);
     if (id) number.id = id;
-    list.append(label(document, "dt", key), number, label(document, "dd", detail, {}, "statistics-measure-detail"));
+    list.append(label(document, "dt", key), number);
+    if (detail) list.append(label(document, "dd", detail, {}, "statistics-measure-detail"));
     return list;
   };
   $("statistics-activity").replaceChildren(
@@ -73,7 +74,7 @@ export function renderStatistics(root, report) {
     measure("Computers online", formatCount(inventory.devices_online), message("{count} usable with active owners", { count: formatCount(inventory.devices_active) }), "statistics-online"),
     measure("Paired computers", formatCount(inventory.devices_total), message("{count} revoked", { count: formatCount(inventory.devices_revoked) })),
     measure("Active accounts", formatCount(inventory.users_active), message("{count} accounts in total", { count: formatCount(inventory.users_total) })),
-    measure("Administrator accounts", formatCount(inventory.users_admin), "Current account roles"),
+    measure("Administrator accounts", formatCount(inventory.users_admin)),
   );
   const byteCell = value => {
     const cell = element(document, "td", "", formatBytes(value));
