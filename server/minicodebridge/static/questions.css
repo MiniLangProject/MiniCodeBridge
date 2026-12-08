@@ -21,6 +21,9 @@
 .question-origin, .question-help { color: var(--muted); font-size: .76rem; line-height: 1.5; }
 .question-origin { margin-top: 0; }
 .question-external { display: block; margin: 8px 0; overflow-wrap: anywhere; font-size: .84rem; }
+.question-review { margin: 0 0 14px; font-size: .8rem; }
+.question-review > pre { max-height: 340px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.question-review > summary { cursor: pointer; color: var(--muted); }
 .question-actions { justify-content: flex-end; flex-wrap: wrap; padding-top: 4px; }
 .questions-status { flex: 0 0 auto; align-self: center; width: calc(100% - 2 * var(--workspace-gutter, 24px)); max-width: calc(var(--workspace-content-width, 970px) - 2 * var(--workspace-gutter, 24px)); margin: 0 auto 8px; padding: 7px 10px; border-left: 3px solid var(--accent); border-radius: 4px; background: var(--surface); font-size: .82rem; }
 .questions-status[hidden], .questions-panel[hidden] { display: none; }

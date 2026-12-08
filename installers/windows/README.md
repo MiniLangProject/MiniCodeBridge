@@ -1,6 +1,6 @@
 # Windows native tray package
 
-Package version **`0.1.6`**. The Windows x64
+Package version **`0.1.7`**. The Windows x64
 package contains a native MiniLang GUI executable, `minicodebridge.exe`, and
 optionally the console connector, `minicodebridge-agent.exe`. The tray starts
 its own native connection worker. Python, Node.js, and PowerShell are not
@@ -10,9 +10,46 @@ The target is **Windows 10 version 1703 or newer, and Windows 11, x64**. The
 native GUI uses the corresponding per-monitor DPI APIs. A GitHub release or
 tag is not published by this packaging workflow.
 
+### OpenCode and Codex on the same computer
+
+Upgrade the portal to **0.1.0.dev15 first**, then replace the connector with
+**0.1.7**. Older strict servers reject the new service capability hello.
+See [Codex requirements and scope](https://github.com/MiniLangProject/MiniCodeBridge/blob/main/docs/CODEX_COMPATIBILITY.md) for the
+experimental runtime target and detailed setup.
+
+Connector **0.1.7** with server **0.1.0.dev15** adds a separate **Codex / ChatGPT**
+service choice beneath the computer selector. In the native configuration
+window, enable **Codex / ChatGPT** and select the installed native
+`codex.exe`. The default `codex` value searches only absolute directories in
+this user's PATH for `codex.exe`; `.cmd` wrappers are not run through a shell.
+For an npm installation, select its bundled native Codex executable explicitly
+if `codex.exe` is not on PATH. The optional control socket selects an existing
+Codex App Server instance; leave it empty for Codex's default.
+
+Codex must already be running under the same Windows account and support
+`codex app-server proxy` and the experimental project/thread/environment APIs.
+The bridge attaches to that runtime and does not create another one. If it is
+not available, the service displays an error while the paired portal connection
+and any enabled OpenCode service remain usable. The green tray lamp still
+means the portal connection was accepted, not that both local services are
+available.
+
+Saving service settings preserves the original device identity and OpenCode
+password. Both services can remain enabled, or disable **OpenCode** for a
+Codex-only computer. One service must remain enabled. No new pairing code or
+**Neu koppeln** is needed when changing the enabled services.
+
+History is scoped to the connected Codex runtime. Unloaded threads stay
+readable but must first be opened locally in their intended execution
+environment before browser continuation is allowed. Existing environment IDs,
+working directories and workspace roots are checked during attachment.
+Ordinary ChatGPT website chats are outside this adapter. Windows transport and
+GUI changes have been cross-compiled; actual target execution remains a
+separate acceptance step.
+
 ### Question and form interaction
 
-Connector 0.1.6 with server 0.1.0.dev14 lets the browser display and answer
+Connector 0.1.7 with server 0.1.0.dev15 lets the browser display and answer
 existing OpenCode questions/forms, including original choices and custom text.
 Exit the previous tray instance with **Beenden**, update this package and start
 the new `minicodebridge.exe`. Keep the same saved configuration and pairing;
@@ -31,9 +68,9 @@ does not require another pairing code or the **Neu koppeln** checkbox.
 
 This build fixes the original 0.1.3 GUI's handling of empty text fields.
 In particular, leaving the optional local password empty no longer turns
-**Speichern** into a generic desktop error. The repaired build still uses
-connector/protocol version 0.1.6/1 and does not require a server update for
-the pairing repair. It includes the current monitoring and automation support.
+**Speichern** into a generic desktop error. The field repair remains included in
+connector/protocol version 0.1.7/1. This package also adds service capabilities,
+so upgrade the server to 0.1.0.dev15 before connecting it.
 
 Exit the previous tray instance with **Beenden**, extract this package to a
 new directory, and start its `minicodebridge.exe`. For a revoked device, obtain
@@ -68,7 +105,7 @@ Windows GUI subsystem 2 for the tray and console subsystem 3 for the CLI.
 It does not execute either executable. If the CLI is absent, a GUI-only package
 is valid. A present CLI must match the same build manifest.
 
-Output is `client/build/packages/MiniCodeBridge-native0.1.6-windows-x64.zip`
+Output is `client/build/packages/MiniCodeBridge-native0.1.7-windows-x64.zip`
 and its `.zip.sha256` sidecar. `--build-dir` and `--output-dir` select other
 development directories. The ZIP contains only the named executables, setup
 scripts, this README, license notices, build provenance, and a package hash
@@ -89,10 +126,10 @@ scripts, and extract the package. If a reviewed download is blocked by its
 Internet zone marker, `Unblock-File` can be applied to that ZIP before extraction:
 
 ```powershell
-Get-FileHash -LiteralPath .\MiniCodeBridge-native0.1.6-windows-x64.zip -Algorithm SHA256
-Unblock-File -LiteralPath .\MiniCodeBridge-native0.1.6-windows-x64.zip
-Expand-Archive -LiteralPath .\MiniCodeBridge-native0.1.6-windows-x64.zip -DestinationPath .\MiniCodeBridge-package
-Set-Location .\MiniCodeBridge-package\MiniCodeBridge-native0.1.6-windows-x64
+Get-FileHash -LiteralPath .\MiniCodeBridge-native0.1.7-windows-x64.zip -Algorithm SHA256
+Unblock-File -LiteralPath .\MiniCodeBridge-native0.1.7-windows-x64.zip
+Expand-Archive -LiteralPath .\MiniCodeBridge-native0.1.7-windows-x64.zip -DestinationPath .\MiniCodeBridge-package
+Set-Location .\MiniCodeBridge-package\MiniCodeBridge-native0.1.7-windows-x64
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1
 ```
 

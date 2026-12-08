@@ -62,6 +62,8 @@ def _collection(document):
 
 def _observations(device_id, operation, result):
     """Return only hashed identities for supported original history shapes."""
+    if operation.get("type") == "codex":
+        return _codex_observations(device_id, operation, result)
     if operation["method"] != "GET":
         return [], []
     path = urlsplit(operation["path"]).path
@@ -102,6 +104,50 @@ def _observations(device_id, operation, result):
         info = document.get("data", document) if isinstance(document, dict) else None
         if isinstance(info, dict) and info.get("id") == route.group(1):
             sessions.add(_identity(device_id, info["id"]))
+    return sessions, messages.items()
+
+
+def _codex_observations(device_id, operation, result):
+    """Keep Codex identities separate from OpenCode without storing content."""
+    method = operation.get("method")
+    if method not in {"thread/list", "thread/read", "thread/resume", "thread/start",
+                       "thread/items/list", "thread/items/read", "thread/turns/list"}:
+        return [], []
+    try:
+        params = json.loads(operation["params"])
+        document = json.loads(result.get("body", ""))
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return [], []
+    if not isinstance(document, dict):
+        return [], []
+    sessions, messages = set(), {}
+    if method == "thread/list":
+        for item in _collection(document) or []:
+            if isinstance(item, dict) and _original_id(item.get("id")):
+                sessions.add(_identity(device_id, "codex", item["id"]))
+        return sessions, []
+    thread_id = params.get("threadId")
+    if method in {"thread/read", "thread/resume", "thread/start"}:
+        thread = document.get("thread")
+        if (isinstance(thread, dict) and _original_id(thread.get("id"))
+                and (method == "thread/start" or thread["id"] == thread_id)):
+            sessions.add(_identity(device_id, "codex", thread["id"]))
+        return sessions, []
+    if not _original_id(thread_id) or not isinstance(document.get("data"), list):
+        return [], []
+    sessions.add(_identity(device_id, "codex", thread_id))
+    entries = document["data"]
+    if method == "thread/turns/list":
+        entries = [item for turn in entries if isinstance(turn, dict)
+                   for item in (turn.get("items") if isinstance(turn.get("items"), list) else [])]
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        item = entry.get("item", entry)
+        if not isinstance(item, dict) or not _original_id(item.get("id")):
+            continue
+        role = {"userMessage": "user", "agentMessage": "assistant"}.get(item.get("type"), "other")
+        messages.setdefault(_identity(device_id, "codex", thread_id, item["id"]), role)
     return sessions, messages.items()
 
 
@@ -192,7 +238,10 @@ class StatisticsStore:
 
     def relay_finished(self, device_id, operation, result, succeeded):
         sessions, messages = _observations(device_id, operation, result) if succeeded else ([], [])
-        prompt = bool(succeeded and operation["method"] == "POST" and _PROMPT_ROUTE.fullmatch(urlsplit(operation["path"]).path))
+        if operation is not None and operation.get("type") == "codex":
+            prompt = bool(succeeded and operation["method"] in {"turn/start", "turn/steer"})
+        else:
+            prompt = bool(succeeded and operation["method"] == "POST" and _PROMPT_ROUTE.fullmatch(urlsplit(operation["path"]).path))
 
         def capture(connection, timestamp):
             values = {"relay_succeeded" if succeeded else "relay_failed": 1}

@@ -150,7 +150,7 @@ export function renderMonitoringSummary(device, { document = globalThis.document
   const old = stale(summary, device);
   root.classList.toggle("monitor-stale", old);
   const fields = node(document, "dl", "monitor-summary-metrics");
-  for (const [key, value] of [["Host CPU", percent(summary.cpu_percent)], ["Available RAM", monitoringBytes(summary.memory_available_bytes)], ["Active agents", agentCountLabel(summary, summary.agent_projects)]]) {
+  for (const [key, value] of [["Host CPU", percent(summary.cpu_percent)], ["Available RAM", monitoringBytes(summary.memory_available_bytes)], ["Active OpenCode agents", agentCountLabel(summary, summary.agent_projects)]]) {
     const item = node(document, "div"); item.append(label(document, "dt", key), node(document, "dd", "", value)); fields.append(item);
   }
   root.append(fields);

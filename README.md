@@ -1,19 +1,19 @@
 # MiniCodeBridge
 
-**Self-hosted web access to the OpenCode projects and chats on your own computer.**
+**Self-hosted web access to OpenCode and Codex projects and chats on your own computer.**
 
 MiniCodeBridge combines a **Flask server**, a browser interface and a **native
 MiniLang connector for Windows and Linux x64**. The connector opens an outbound
-TLS connection to your server. OpenCode, model-provider credentials, repositories
-and execution remain on the local computer.
+TLS connection to your server. The existing OpenCode/Codex runtimes retain their
+credentials, repositories, original conversations and execution environments.
 
 This is an independent MiniLangProject project, not affiliated with or endorsed
-by the OpenCode team.
+by the OpenCode team or OpenAI.
 
 ## Development status
 
-The current server development version is `0.1.0.dev14`, with native connector
-`0.1.6`. It includes account management, self-service password changes, device
+The current server development version is `0.1.0.dev15`, with native connector
+`0.1.7`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
 groups conversation activity, displays and selects models, and can rename or
@@ -66,9 +66,10 @@ preconfigured remote endpoints.
 1. Sign in to your MiniCodeBridge server.
 2. Create a short-lived pairing code and pair the connector on your computer.
 3. The connector opens an authenticated outbound WebSocket connection.
-4. Choose your computer, project and existing chat in the browser.
-5. Requests reach your existing local OpenCode service. Responses return through
-   the connector; original session IDs and project locations are preserved.
+4. Choose your computer, then OpenCode or Codex / ChatGPT, a project and a chat.
+5. Requests reach the selected existing service through an independent native
+   allowlist. Original backend IDs are preserved; the services keep separate
+   histories, selections and drafts in the browser.
 
 The computer must be awake and connected to execute work. Browser disconnection
 does not intentionally cancel already accepted OpenCode work. An uncertain
@@ -91,6 +92,23 @@ then `systemctl --user start minicodebridge-agent.service` or
 same ordinary account as OpenCode and retains the existing pairing. Login
 startup is optional. OpenCode itself continues to use its existing endpoint and
 lifecycle.
+
+## OpenCode and Codex on one computer
+
+Enable Codex in connector 0.1.7 to expose both services under the same paired
+computer. The service selector sits directly below the computer selector.
+Codex attaches to an existing app-server daemon; it does not start a separate
+chat runtime or provide access to every ordinary ChatGPT cloud conversation.
+Project and conversation pagination, original-thread history/export, model
+selection, local chat creation, rename/delete, stop and pending questions or
+one-time approvals are supported by the constrained adapter.
+
+Remote work is available only through the runtime that exposes it. Unloaded
+chats with unknown execution context remain readable and require opening in the
+intended Codex environment before portal continuation. New local chats require
+an explicit local directory. Upgrade the server first, then the connector;
+existing pairing is retained. Read the [Codex setup and scope](docs/CODEX_COMPATIBILITY.md)
+for the experimental runtime requirement and exact limitations.
 
 ## Work with your conversations
 

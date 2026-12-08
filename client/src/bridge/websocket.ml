@@ -9,6 +9,7 @@ import std.crypto as crypto
 import std.encoding.base64 as base64
 import std.net as net
 import std.time as clock
+import bridge.process_io as childio
 
 const MAX_MESSAGE = 8388608
 const MAX_FRAGMENTS = 4096
@@ -54,7 +55,7 @@ function connect(url, token, caFile)
   if typeof(expected) == "error" then return expected end if
   stream = try(http.open(url, caFile))
   if typeof(stream) == "error" then return stream end if
-  request = "GET /api/agent/connect HTTP/1.1\r\nHost: " + url.authority + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer " + token + "\r\nUser-Agent: MiniCodeBridge/0.1.6\r\n\r\n"
+  request = "GET /api/agent/connect HTTP/1.1\r\nHost: " + url.authority + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer " + token + "\r\nUser-Agent: MiniCodeBridge/0.1.7\r\n\r\n"
   sent = try(http.send(stream, bytes(request)))
   if typeof(sent) == "error" or sent != len(bytes(request)) then http.close(stream); return error(712, "WebSocket upgrade send failed") end if
   response = try(http.head(stream))
@@ -68,6 +69,28 @@ function connect(url, token, caFile)
   if len(http.header(response, "sec-websocket-extensions")) > 0 or len(http.header(response, "sec-websocket-protocol")) > 0 then
     http.close(stream); return error(712, "unexpected WebSocket extension or subprotocol")
   end if
+  return stream
+end function
+
+// Codex's proxy forwards the control socket byte stream. It requires the same
+// HTTP Upgrade and RFC 6455 client masking as a socket, not JSONL on stdin.
+function connectProxy(executable, socket)
+  child = try(childio.start(executable, socket))
+  if typeof(child) == "error" then return child end if
+  stream = http.Stream(0, void, bytes(0), clock.ticks() + 10000)
+  stream.child = child
+  key = base64.toBase64(crypto.secureRandom(16))
+  expected = try(expectedAccept(key))
+  if typeof(expected) == "error" then http.close(stream); return expected end if
+  request = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\nUser-Agent: MiniCodeBridge/0.1.7\r\n\r\n"
+  sent = try(http.send(stream, bytes(request)))
+  if typeof(sent) == "error" or sent != len(bytes(request)) then http.close(stream); return error(718, "Codex proxy upgrade failed") end if
+  response = try(http.head(stream))
+  if typeof(response) == "error" then http.close(stream); return error(718, "Codex daemon is unavailable or proxy is incompatible") end if
+  if response.status != 101 or strings.toLowerAscii(http.header(response, "upgrade")) != "websocket" or not hasToken(http.header(response, "connection"), "upgrade") or http.header(response, "sec-websocket-accept") != expected or len(http.header(response, "sec-websocket-extensions")) > 0 or len(http.header(response, "sec-websocket-protocol")) > 0 then
+    http.close(stream); return error(718, "Codex proxy WebSocket verification failed")
+  end if
+  stream.deadline = 0
   return stream
 end function
 
@@ -106,12 +129,12 @@ function sendText(stream, text)
   return sendFrame(stream, 1, bytes(text))
 end function
 
-function receiveMessage(stream)
+function receiveMessage(stream, idleControl = false)
   fragments = bytes(0); fragmented = false; used = 0; frameCount = 0
-  messageDeadline = 0
+  messageDeadline = stream.deadline
   while true
     stream.deadline = messageDeadline
-    if messageDeadline == 0 then
+    if messageDeadline == 0 and typeof(stream.child) == "void" then
       net.setReceiveTimeout(stream.socket, 65000)
       net.setSendTimeout(stream.socket, 15000)
     end if
@@ -195,16 +218,20 @@ function receiveMessage(stream)
       end if
       fragmented = true
     end if
+    // Notification draining must not wait for a text message after a complete
+    // standalone Ping/Pong. RPC waits keep the blocking behavior. A control
+    // frame inside fragmented data never abandons the unfinished message.
+    if idleControl and not fragmented and (opcode == 9 or opcode == 10) then return void end if
   end while
 end function
 
-function receiveText(stream)
+function receiveText(stream, idleControl = false)
   priorDeadline = stream.deadline
-  result = try(receiveMessage(stream))
+  result = try(receiveMessage(stream, idleControl))
   stream.deadline = priorDeadline
   // rawRead/send shorten per-call timeouts while a frame is in progress.
   // Restore normal idle keepalive behavior before the next message.
-  if priorDeadline == 0 then
+  if priorDeadline == 0 and typeof(stream.child) == "void" then
     net.setReceiveTimeout(stream.socket, 65000)
     net.setSendTimeout(stream.socket, 15000)
   end if

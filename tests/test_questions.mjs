@@ -190,10 +190,10 @@ test("external steps never load their URL or submit an acknowledgement automatic
   const f = setup(t, 2, modern({ fields: [{ key: "confirm", type: "external", title: "Complete verification", url: "javascript:alert(document.cookie)" }] }));
   await f.view.load();
   assert.equal(f.document.querySelector(".question-external"), null);
-  assert.equal(f.document.querySelector('input[type="checkbox"]').checked, false);
+  assert.equal(f.document.querySelector('.question-card input[type="checkbox"]').checked, false);
   submit(f); await flush();
   assert.equal(postRequests(f).length, 0);
-  change(f, f.document.querySelector('input[type="checkbox"]'), true); submit(f);
+  change(f, f.document.querySelector('.question-card input[type="checkbox"]'), true); submit(f);
   await until(() => f.resolved.length === 1);
   assert.deepEqual(JSON.parse(postRequests(f)[0].body), { answer: { confirm: true } });
 });

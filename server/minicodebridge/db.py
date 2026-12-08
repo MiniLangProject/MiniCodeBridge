@@ -6,6 +6,7 @@ Chat content belongs to OpenCode and is deliberately not stored here.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -55,7 +56,8 @@ CREATE TABLE IF NOT EXISTS devices (
     token_hash TEXT NOT NULL UNIQUE,
     created_at INTEGER NOT NULL,
     last_seen INTEGER,
-    revoked_at INTEGER
+    revoked_at INTEGER,
+    services TEXT NOT NULL DEFAULT '["opencode"]'
 );
 CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id);
 CREATE TABLE IF NOT EXISTS audit_events (
@@ -170,6 +172,8 @@ def initialize() -> None:
     connection = get_db()
     connection.execute("PRAGMA journal_mode = WAL")
     connection.executescript(SCHEMA)
+    if "services" not in {row["name"] for row in connection.execute("PRAGMA table_info(devices)")}:
+        connection.execute("ALTER TABLE devices ADD COLUMN services TEXT NOT NULL DEFAULT '[\"opencode\"]'")
     connection.execute(
         "INSERT OR IGNORE INTO statistics_metadata(id,tracking_started_at) VALUES(1,?)",
         (now(),),
@@ -334,7 +338,8 @@ def device_authorized(device_id: str, owner_id: str | None = None) -> bool:
     return get_db().execute(query, values).fetchone() is not None
 
 
-def refresh_agent_metadata(device_id: str, owner_id: str, credential_hash: str, version: str, platform: str) -> bool:
+def refresh_agent_metadata(device_id: str, owner_id: str, credential_hash: str, version: str, platform: str,
+                           services=("opencode",)) -> bool:
     """Refresh an authenticated hello without accepting a stale authorization.
 
     Called inside Bridge.attach's lock, so a replaced socket cannot overwrite
@@ -342,9 +347,9 @@ def refresh_agent_metadata(device_id: str, owner_id: str, credential_hash: str, 
     original owner, credential, revocation and active-account state atomically.
     """
     updated = get_db().execute(
-        """UPDATE devices SET version=?, platform=?, last_seen=?
+        """UPDATE devices SET version=?, platform=?, last_seen=?, services=?
            WHERE id=? AND user_id=? AND token_hash=? AND revoked_at IS NULL
              AND EXISTS (SELECT 1 FROM users WHERE users.id=devices.user_id AND users.active=1)""",
-        (version, platform, now(), device_id, owner_id, credential_hash),
+        (version, platform, now(), json.dumps(list(services), separators=(",", ":")), device_id, owner_id, credential_hash),
     )
     return updated.rowcount == 1

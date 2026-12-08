@@ -1,3 +1,5 @@
+import { codexPending, codexQuestionOperation, codexApprovalReview } from "./codex-questions.mjs";
+import { codexRPC, codexOperation, codexSession } from "./codex.mjs";
 import { activeQuestionFields, pendingQuestions, questionAnswers, questionDetail, questionList, questionInfo, questionOperation, supportsQuestions, QuestionContractError } from "./question-data.mjs";
 import { operation, sessionInfo } from "./opencode.mjs";
 import { bindText, message, t } from "./i18n.mjs";
@@ -5,7 +7,7 @@ import { bindText, message, t } from "./i18n.mjs";
 const POLL_MS = 4000, MAX_DIRECTORIES = 4, MAX_ANCESTRY_READS = 12;
 const own = (value, key) => Object.hasOwn(value, key);
 const itemKey = item => item.sessionID + ":" + item.id;
-const signature = item => JSON.stringify([item.id, item.sessionID, item.title, item.fields]);
+const signature = item => JSON.stringify([item.id, item.sessionID, item.title, item.fields, item.original, item.review, item.reviewUnavailable]);
 function node(document, tag, className = "", text = "") {
   const element = document.createElement(tag); element.className = className; element.textContent = text; return element;
 }
@@ -14,7 +16,7 @@ function label(document, tag, key, className = "", params = {}) {
 }
 const parentID = session => {
   const value = session?.parentID || session?.parentId || "";
-  return typeof value === "string" && /^ses[A-Za-z0-9_-]{0,125}$/.test(value) ? value : "";
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value) ? value : "";
 };
 
 /** A bounded live view of original pending requests, never a second conversation store. */
@@ -26,7 +28,7 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
   let context = null, contextKey = "", generation = 0, items = [], fresh = false, active = false, destroyed = false;
   let readAbort = new AbortController(), pendingRead = null, currentNotice = null, noticeError = false, partial = false, timer = null;
   let action = null, lastRendered = "", nextID = 0;
-  const drafts = new Map(), uncertain = new Set(), inflight = new Set(), listeners = [];
+  const drafts = new Map(), uncertain = new Set(), inflight = new Set(), codexSubscriptions = new Set(), listeners = [];
   const window = document.defaultView;
   const listen = (element, name, handler) => { element.addEventListener(name, handler); listeners.push(() => element.removeEventListener(name, handler)); };
   const eligible = () => active && !destroyed && !document.hidden && context?.online && supportsQuestions(context.connectorVersion);
@@ -37,12 +39,13 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
     stopTimer();
     if (eligible() && !pendingRead && !action) timer = window.setTimeout(() => { timer = null; void load(); }, POLL_MS);
   };
-  const announce = (value = null, error = false) => { currentNotice = value; noticeError = error; };
-  const waiting = () => Boolean(context && items.length && active);
+  const serviceText = value => context?.version === 3 && typeof value === "string" ? value.replaceAll("OpenCode", "Codex") : value;
+  const announce = (value = null, error = false) => { currentNotice = serviceText(value); noticeError = error; };
+  const waiting = () => Boolean(context && items.some(item => item.blocking !== false) && active);
 
   function invalidate(clear = false) {
     generation++; readAbort.abort(); readAbort = new AbortController(); pendingRead = null; action = null; fresh = false; stopTimer();
-    if (clear) { items = []; lastRendered = ""; partial = false; announce(); }
+    if (clear) { items = []; codexSubscriptions.clear(); lastRendered = ""; partial = false; announce(); }
   }
 
   function draftFor(item) {
@@ -71,7 +74,7 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
   function addField(form, item, field, draft, disabled) {
     const section = node(document, "fieldset", "question-field");
     section.dataset.fieldKey = field.key;
-    const legend = node(document, "legend", "question-field-title", field.title);
+    const legend = node(document, "legend", "question-field-title", field.translate ? t(field.title) : field.title);
     if (field.required) legend.append(label(document, "span", "Required", "question-required"));
     section.append(legend);
     if (field.description) section.append(node(document, "p", "question-description", field.description));
@@ -118,7 +121,7 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
         update(values);
       };
       for (const option of field.options) {
-        const input = choice(option.value, option.label, option.description, multiple, multiple ? selected().includes(option.value) : !draft.custom.has(field.key) && draft.answers[field.key] === option.value);
+        const input = choice(option.value, option.translate ? t(option.label) : option.label, option.description, multiple, multiple ? selected().includes(option.value) : !draft.custom.has(field.key) && draft.answers[field.key] === option.value);
         input.addEventListener("change", () => {
           if (multiple) updateMultiple();
           else if (input.checked) {
@@ -128,7 +131,9 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
       }
       if (field.custom) {
         const customChoice = choice("__custom", t("Write your own answer"), "", multiple, draft.custom.has(field.key), ":custom-choice");
-        customInput = register(document.createElement("textarea"), ":custom"); customInput.rows = 2; customInput.maxLength = 65536;
+        customInput = register(document.createElement(field.secret ? "input" : "textarea"), ":custom");
+        if (field.secret) { customInput.type = "password"; customInput.autocomplete = "off"; } else customInput.rows = 2;
+        customInput.maxLength = 65536;
         customInput.setAttribute("aria-label", t("Your own answer")); customInput.placeholder = t("Your own answer");
         customInput.dataset.i18nAriaLabel = "Your own answer"; customInput.dataset.i18nPlaceholder = "Your own answer";
         customInput.className = "question-custom"; customInput.hidden = !draft.custom.has(field.key);
@@ -155,7 +160,7 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
       input.addEventListener("input", () => update(input.value === "" ? undefined : Number(input.value)));
       section.append(input);
     } else {
-      const input = register(document.createElement("textarea")); input.rows = 2; input.id = id; input.maxLength = Math.min(field.maxLength ?? 65536, 65536);
+      const input = register(document.createElement(field.secret ? "input" : "textarea")); if (field.secret) { input.type = "password"; input.autocomplete = "off"; } else input.rows = 2; input.id = id; input.maxLength = Math.min(field.maxLength ?? 65536, 65536);
       input.placeholder = field.placeholder || ""; input.setAttribute("aria-label", field.title);
       input.value = draft.answers[field.key] ?? "";
       input.addEventListener("input", () => update(input.value === "" && !field.required ? undefined : input.value));
@@ -178,17 +183,21 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
       draft.controls.clear(); draft.fieldNodes.clear();
       form.dataset.questionId = itemKey(item); form.noValidate = true;
       const heading = node(document, "div", "question-heading");
-      const title = item.title ? node(document, "h3", "", item.title) : label(document, "h3", "OpenCode has a question");
+      const title = item.title ? item.version === 3 && !item.method.startsWith("mcpServer/") ? label(document, "h3", item.title) : node(document, "h3", "", item.title) : label(document, "h3", "OpenCode has a question");
       title.tabIndex = -1; title.dataset.questionControl = "title";
       heading.append(title); form.append(heading);
       if (item.sessionID !== context.sessionID) form.append(label(document, "p", "Question from a subagent in this conversation", "question-origin"));
-      const disabled = !eligible() || !fresh || item.stale === true || Boolean(action) || inflight.has(identity(item));
+      const disabled = !eligible() || !fresh || item.stale === true || Boolean(action) || inflight.has(identity(item)) || item.unsupported === true;
+      if (item.unsupported) form.append(label(document, "p", "Complete this request in the local Codex application.", "question-help"));
+      if (item.blocking === false) form.append(label(document, "p", "Codex can continue working while you answer.", "question-help"));
+      if (item.reviewUnavailable) form.append(label(document, "p", "The complete file changes could not be loaded. Approve them in Codex locally, or decline this request here.", "question-help"));
+      if (item.review) { const details = node(document, "details", "question-review"); details.open = true; details.append(label(document, "summary", "Requested action"), node(document, "pre", "", item.review)); form.append(details); }
       for (const field of item.fields) addField(form, item, field, draft, disabled);
       updateConditions(item, draft);
       const error = label(document, "p", draft.error || "", "question-error"); error.hidden = !draft.error; error.setAttribute("role", "alert");
       form.append(error);
       const buttons = node(document, "div", "question-actions");
-      const cancel = label(document, "button", "Cancel question", "button ghost"); cancel.type = "button"; cancel.disabled = disabled; cancel.dataset.questionControl = "cancel";
+      const cancel = label(document, "button", "Cancel question", "button ghost"); cancel.type = "button"; cancel.disabled = disabled; cancel.hidden = item.version === 3 && !item.cancellable; cancel.dataset.questionControl = "cancel";
       const submit = label(document, "button", action?.id === itemKey(item) ? "Sending…" : uncertain.has(identity(item)) ? "Send answer again" : "Send answer", "button primary");
       submit.type = "submit"; submit.disabled = disabled; submit.dataset.questionControl = "submit";
       cancel.addEventListener("click", () => { void mutate(itemKey(item), "cancel"); });
@@ -218,10 +227,12 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
     if (destroyed) return;
     const availability = !context ? null : !context.online ? "Reconnect this computer to answer pending questions."
       : !supportsQuestions(context.connectorVersion) ? "Update this computer's MiniCodeBridge connector to 0.1.6 or newer to answer OpenCode questions." : null;
-    const text = availability || currentNotice || (partial ? "Some subagent questions could not be checked. Refresh or check OpenCode locally for other worktrees." : null);
+    const text = serviceText(availability || currentNotice || (partial ? "Some subagent questions could not be checked. Refresh or check OpenCode locally for other worktrees." : null));
     const visible = Boolean(context && active && (items.length || text));
     root.hidden = !visible; banner.hidden = !visible;
-    bindText(status, items.length ? "OpenCode is waiting for your answer" : "OpenCode questions");
+    const codex = context?.version === 3;
+    bindText(document.getElementById("questions-title"), codex ? "Codex questions and approvals" : "OpenCode questions");
+    bindText(status, codex ? waiting() ? "Codex is waiting for your answer" : "Codex questions and approvals" : items.length ? "OpenCode is waiting for your answer" : "OpenCode questions");
     bindText(jump, items.length ? "Answer question" : "Show details");
     notice.hidden = !text; bindText(notice, text || ""); notice.classList.toggle("notice-error", noticeError && !availability);
     refresh.disabled = !eligible() || Boolean(pendingRead || action);
@@ -231,6 +242,30 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
 
   async function readPending(token) {
     const ctx = token.context, options = { deviceID: ctx.deviceID, signal: token.signal };
+    if (ctx.version === 3) {
+      const family = new Map((ctx.sessions || []).map(session => [session.id, session]));
+      const belongs = id => { const seen = new Set(); while (id && !seen.has(id)) { if (id === ctx.sessionID) return true; seen.add(id); id = parentID(family.get(id)); } return false; };
+      const ids = [...new Set([ctx.sessionID, ...(ctx.sessions || []).filter(session => belongs(session.id)).map(session => session.id)])];
+      const found = []; let incomplete = ids.length > MAX_ANCESTRY_READS;
+      for (const id of ids.slice(0, MAX_ANCESTRY_READS)) {
+        if (!current(token)) return { items: [], partial: false };
+        try {
+          if (id !== ctx.sessionID && !codexSubscriptions.has(id)) {
+            const detail = await relay(codexOperation("resume", { sessionID: id }), options);
+            if (!current(token)) return { items: [], partial: false };
+            family.set(id, codexSession(detail, id));
+            if (!belongs(id)) continue;
+            codexSubscriptions.add(id);
+          }
+          for (const item of codexPending(await relay(codexRPC("bridge/requests/list", { threadId: id }), options), id)) found.push(await approvalReview(item, options));
+        } catch (error) {
+          if (id === ctx.sessionID || error?.name === "AbortError" || error?.status === 401) throw error;
+          incomplete = true;
+          found.push(...token.previous.filter(item => item.sessionID === id).map(item => ({ ...item, stale: true })));
+        }
+      }
+      return { items: found, partial: incomplete };
+    }
     const parents = new Map((ctx.sessions || []).map(session => [session.id, session]));
     parents.set(ctx.sessionID, { id: ctx.sessionID });
     let reads = 0, incomplete = false;
@@ -289,6 +324,13 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
     return { items: [...found.values()], partial: incomplete };
   }
 
+  async function approvalReview(item, options) {
+    if (!item.needsReview) return item;
+    const p = item.original.params;
+    try { return codexApprovalReview(item, await relay(codexRPC("thread/items/read", { threadId: item.sessionID, turnId: p.turnId, itemIds: [p.itemId] }), options)); }
+    catch (error) { if (error?.name === "AbortError" || error?.status === 401) throw error; return codexApprovalReview(item, null); }
+  }
+
   function errorMessage(error) {
     if (error instanceof QuestionContractError) return error.message;
     if ([403, 404, 405, 501].includes(error?.status)) return "OpenCode questions are unavailable. Update the connector and check the local OpenCode version.";
@@ -324,7 +366,7 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
 
   async function mutate(id, kind) {
     const item = items.find(value => itemKey(value) === id);
-    if (!eligible() || !fresh || action || !item || item.stale === true || inflight.has(identity(item))) return;
+    if (!eligible() || !fresh || action || !item || item.unsupported || item.stale === true || inflight.has(identity(item))) return;
     // A read started before this action cannot restore a request after it settles.
     generation++; readAbort.abort(); readAbort = new AbortController(); pendingRead = null;
     const ctx = { ...context }, token = { generation, contextKey, context: ctx, signal: readAbort.signal, id, dispatched: false };
@@ -335,6 +377,10 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
     stopTimer(); action = token; announce(); render();
     const valid = () => current(token) && action === token;
     const readDetail = async () => {
+      if (ctx.version === 3) {
+        const found = codexPending(await relay(codexRPC("bridge/requests/list", { threadId: item.sessionID }), { deviceID: ctx.deviceID, signal: token.signal }), item.sessionID).find(value => value.id === item.id);
+        return { item: found ? await approvalReview(found, { deviceID: ctx.deviceID, signal: token.signal }) : null, pending: Boolean(found) };
+      }
       if (ctx.version === 2) return questionDetail(await relay(questionOperation(2, "detail", { sessionID: item.sessionID, questionID: item.id }), { deviceID: ctx.deviceID, signal: token.signal }), item.sessionID, item.id);
       const candidates = pendingQuestions(1, await relay(questionOperation(1, "list", { sessionID: item.sessionID, directory: item.directory }), { deviceID: ctx.deviceID, signal: token.signal }), [item.sessionID]);
       const found = candidates.find(value => value.id === item.id);
@@ -347,7 +393,8 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
         const seen = new Set();
         while (owner && owner !== ctx.sessionID && !seen.has(owner) && steps++ < MAX_ANCESTRY_READS) {
           seen.add(owner);
-          const detail = sessionInfo(await relay(operation(ctx.version, "session", { sessionID: owner, directory: item.directory }), { deviceID: ctx.deviceID, signal: token.signal }), owner);
+          const result = await relay(ctx.version === 3 ? codexOperation("session", { sessionID: owner }) : operation(ctx.version, "session", { sessionID: owner, directory: item.directory }), { deviceID: ctx.deviceID, signal: token.signal });
+          const detail = ctx.version === 3 ? codexSession(result, owner) : sessionInfo(result, owner);
           if (!valid()) return;
           owner = parentID(detail);
         }
@@ -360,14 +407,14 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
         items = items.map(value => itemKey(value) === id ? { ...before.item, directory: item.directory } : value);
         announce("The question changed in OpenCode. Review its current fields before answering."); return;
       }
-      if (kind === "cancel" && !await confirm("Cancel this question?", "OpenCode will receive a cancellation for this request. The asking tool may stop or choose another action.", "Cancel question")) return;
+      if (kind === "cancel" && !await confirm("Cancel this question?", ctx.version === 3 ? "Codex will receive a cancellation for this request. The asking tool may stop or choose another action." : "OpenCode will receive a cancellation for this request. The asking tool may stop or choose another action.", "Cancel question")) return;
       if (!valid()) return;
       token.dispatched = true; inflight.add(key); uncertain.add(key); render();
-      const acknowledgement = await relay(questionOperation(ctx.version, kind, { sessionID: item.sessionID, questionID: item.id, directory: item.directory, body }), { deviceID: ctx.deviceID, signal: token.signal });
+      const acknowledgement = await relay(ctx.version === 3 ? codexQuestionOperation(item, body, kind === "cancel") : questionOperation(ctx.version, kind, { sessionID: item.sessionID, questionID: item.id, directory: item.directory, body }), { deviceID: ctx.deviceID, signal: token.signal });
       if (!valid()) return;
-      if (ctx.version === 1 ? acknowledgement !== true : acknowledgement !== "" && acknowledgement !== null) throw new QuestionContractError("OpenCode did not confirm the question response.");
-      remove(); announce(kind === "reply" ? "Answer sent to OpenCode." : "Question cancelled in OpenCode.");
-      onResolved({ deviceID: ctx.deviceID, sessionID: item.sessionID });
+      if (ctx.version === 3 ? acknowledgement?.resolved !== true || acknowledgement?.delivery !== "sent" : ctx.version === 1 ? acknowledgement !== true : acknowledgement !== "" && acknowledgement !== null) throw new QuestionContractError("OpenCode did not confirm the question response.");
+      remove(); announce(ctx.version === 3 ? kind === "reply" ? "Answer forwarded to Codex." : "Cancellation forwarded to Codex." : kind === "reply" ? "Answer sent to OpenCode." : "Question cancelled in OpenCode.");
+      onResolved({ deviceID: ctx.deviceID, sessionID: item.sessionID, version: ctx.version });
     } catch (error) {
       if (!valid()) return;
       if (!token.dispatched && error?.status === 404) { remove(); fresh = true; announce("This question was already answered or cancelled in OpenCode."); }
@@ -381,7 +428,7 @@ export function createQuestionsView({ relay, confirm = async () => false, onChan
         try {
           const after = await readDetail();
           if (!valid()) return;
-          if (!after.pending) { remove(); announce("OpenCode has resolved this question. The request was not repeated."); onResolved({ deviceID: ctx.deviceID, sessionID: item.sessionID }); }
+          if (!after.pending) { remove(); announce("OpenCode has resolved this question. The request was not repeated."); onResolved({ deviceID: ctx.deviceID, sessionID: item.sessionID, version: ctx.version }); }
           else {
             items = items.map(value => itemKey(value) === id ? { ...after.item, directory: item.directory } : value);
             announce("The previous reply was not confirmed. Review the current question before explicitly sending again.", true);

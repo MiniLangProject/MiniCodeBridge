@@ -6,7 +6,8 @@ import uuid
 from urllib.parse import urlsplit
 
 from . import db
-from .bridge import BridgeError
+from .bridge import BridgeError, strict_json
+from .codex import MUTATIONS as CODEX_MUTATIONS
 
 
 RETENTION_SECONDS = 90 * 24 * 60 * 60
@@ -37,34 +38,41 @@ def begin(actor_id, device_id, request):
     and our local completion write. No text, titles, directories or model
     settings are persisted, and ordinary polling does not create audit rows.
     """
-    if request["method"] == "GET":
-        return None
-    path = urlsplit(request["path"]).path
-    parts = path.split("/")
-    base = 3 if path.startswith("/api/") else 2
-    session_id = parts[base] if len(parts) > base else None
-    if path.startswith("/api/experimental/automation/") and parts[-1] in {"pause", "resume"}:
-        session_id = None
-        operation = "automation_" + parts[-1]
-    elif path.startswith("/question/"):
-        # The legacy route identifies a request, not its owning session.
-        # Never store answers or mislabel the question ID as a session ID.
-        session_id = None
-        operation = "question_" + parts[-1]
-    elif path.startswith("/api/session/") and "/form/" in path:
-        operation = "form_cancel" if request["method"] == "DELETE" else "form_reply"
-    elif request["method"] == "PATCH":
-        operation = "rename"
-    elif request["method"] == "DELETE":
-        operation = "delete"
-    elif session_id is None:
-        operation = "create"
-    elif parts[-1] in {"abort", "interrupt"}:
-        operation = "stop"
-    elif parts[-1] == "model":
-        operation = "model"
+    if request.get("type") == "codex":
+        operation = CODEX_MUTATIONS.get(request["method"])
+        if operation is None:
+            return None
+        params = strict_json(request["params"], precise_numbers=True)
+        session_id = params.get("threadId")
     else:
-        operation = "prompt"
+        if request["method"] == "GET":
+            return None
+        path = urlsplit(request["path"]).path
+        parts = path.split("/")
+        base = 3 if path.startswith("/api/") else 2
+        session_id = parts[base] if len(parts) > base else None
+        if path.startswith("/api/experimental/automation/") and parts[-1] in {"pause", "resume"}:
+            session_id = None
+            operation = "automation_" + parts[-1]
+        elif path.startswith("/question/"):
+            # The legacy route identifies a request, not its owning session.
+            # Never store answers or mislabel the question ID as a session ID.
+            session_id = None
+            operation = "question_" + parts[-1]
+        elif path.startswith("/api/session/") and "/form/" in path:
+            operation = "form_cancel" if request["method"] == "DELETE" else "form_reply"
+        elif request["method"] == "PATCH":
+            operation = "rename"
+        elif request["method"] == "DELETE":
+            operation = "delete"
+        elif session_id is None:
+            operation = "create"
+        elif parts[-1] in {"abort", "interrupt"}:
+            operation = "stop"
+        elif parts[-1] == "model":
+            operation = "model"
+        else:
+            operation = "prompt"
     identifier = uuid.uuid4().hex
     timestamp = db.now()
     connection = db.get_db()

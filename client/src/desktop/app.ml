@@ -122,7 +122,7 @@ function updateButtons()
   win.enableWindow(uiState.controls[ID_SAVE], not uiState.busy and uiState.validConfig)
   win.enableWindow(uiState.controls[ID_START], not uiState.busy and typeof(uiState.child) == "void")
   win.enableWindow(uiState.controls[ID_STOP], not uiState.busy and (uiState.desired or typeof(uiState.child) != "void"))
-  for each id in [101, 102, 103, 104, 105, 106, 107, 108, 109]
+  for each id in [101, 102, 103, 104, 105, 106, 107, 108, 109, 115, 116, 117, 118]
     win.enableWindow(uiState.controls[id], not uiState.busy and uiState.validConfig)
   end for
   if not uiState.paired then win.enableWindow(uiState.controls[107], false) end if
@@ -213,17 +213,20 @@ function finishSnapshot(code)
   object = uiState.snapshotValue; uiState.snapshotValue = void
   uiState.validConfig = true
   uiState.paired = json.get(object, "paired") == true
-  for each entry in [[101, "server_url"], [102, "opencode_url"], [103, "device_name"], [104, "password_env"]]
+  for each entry in [[101, "server_url"], [102, "opencode_url"], [103, "device_name"], [104, "password_env"], [117, "codex_executable"], [118, "codex_socket"]]
     text = json.get(object, entry[1])
     if typeof(text) != "string" then text = "" end if
     win.setText(uiState.controls[entry[0]], text)
   end for
   win.setText(uiState.controls[105], ""); win.setText(uiState.controls[106], "")
   check(107, false); check(108, false)
+  check(115, json.get(object, "opencode_enabled") != false)
+  check(116, json.get(object, "codex_enabled") == true)
+  if len(win.text(uiState.controls[117])) == 0 then win.setText(uiState.controls[117], "codex") end if
   check(109, autostart.enabled(uiState.startup))
   hint = "Passwort bleibt lokal. Eine gesetzte Umgebungsvariable hat Vorrang."
   if json.get(object, "password_saved") == true then hint = "Lokales Passwort ist geschützt gespeichert. Leer lassen = beibehalten." end if
-  if not uiState.paired then hint = "Noch nicht gekoppelt. Portal, lokales OpenCode und Kopplungscode eintragen." end if
+  if not uiState.paired then hint = "Noch nicht gekoppelt. Portal, mindestens einen Dienst und Kopplungscode eintragen." end if
   if len(uiState.afterSnapshotMessage) > 0 then hint = uiState.afterSnapshotMessage; uiState.afterSnapshotMessage = "" end if
   win.setText(uiState.controls[113], hint)
   updateButtons()
@@ -264,14 +267,21 @@ function saveConfiguration()
   name = win.text(uiState.controls[103]); environment = win.text(uiState.controls[104])
   password = win.text(uiState.controls[105]); code = win.text(uiState.controls[106])
   repair = checked(107); action = "keep"
+  opencodeEnabled = checked(115); codexEnabled = checked(116)
+  executable = win.text(uiState.controls[117]); socket = win.text(uiState.controls[118])
   if checked(108) then action = "clear" else if len(password) > 0 then action = "set" end if
   if checked(108) and len(password) > 0 then return fail("Passwort eingeben oder Löschen auswählen, nicht beides.") end if
-  if len(server) == 0 or len(opencode) == 0 then return fail("Portal-URL und lokale OpenCode-URL sind erforderlich.") end if
+  if len(server) == 0 or (opencodeEnabled and len(opencode) == 0) then return fail("Portal-URL und die URL des aktivierten OpenCode-Dienstes sind erforderlich.") end if
+  if not opencodeEnabled and not codexEnabled then return fail("Mindestens OpenCode oder Codex aktivieren.") end if
+  if codexEnabled and len(executable) == 0 then return fail("Codex-Programm oder absoluten Pfad zu codex.exe eintragen.") end if
   if (not uiState.paired or repair) and len(code) == 0 then return fail("Für eine neue Kopplung ist ein aktueller Portal-Kopplungscode erforderlich.") end if
   if uiState.paired and not repair and len(code) > 0 then return fail("Zum Ersetzen der vorhandenen Kopplung bitte „Neu koppeln“ auswählen.") end if
   replace = "false"
   if repair then replace = "true" end if
-  payload = "{\"server_url\":" + json.quote(server) + ",\"opencode_url\":" + json.quote(opencode) + ",\"device_name\":" + json.quote(name) + ",\"password_env\":" + json.quote(environment) + ",\"local_password\":" + json.quote(password) + ",\"password_action\":" + json.quote(action) + ",\"pairing_code\":" + json.quote(code) + ",\"repair\":" + replace + "}\n"
+  oc = "false"; cx = "false"
+  if opencodeEnabled then oc = "true" end if
+  if codexEnabled then cx = "true" end if
+  payload = "{\"server_url\":" + json.quote(server) + ",\"opencode_url\":" + json.quote(opencode) + ",\"device_name\":" + json.quote(name) + ",\"password_env\":" + json.quote(environment) + ",\"local_password\":" + json.quote(password) + ",\"password_action\":" + json.quote(action) + ",\"pairing_code\":" + json.quote(code) + ",\"repair\":" + replace + ",\"opencode_enabled\":" + oc + ",\"codex_enabled\":" + cx + ",\"codex_executable\":" + json.quote(executable) + ",\"codex_socket\":" + json.quote(socket) + "}\n"
   if len(payload) > 16384 then return fail("Die Konfiguration ist zu groß. Bitte Eingaben kürzen.") end if
   uiState.pendingAutostart = checked(109)
   // Keep the user's Start/Stop intent but stop before replacing configuration.
@@ -509,19 +519,21 @@ function createControls()
   control("BUTTON", "Stop", 65536, 0, ID_STOP, 556, 64, 74, 30)
   label("Grün: Verbindung vom Portal bestätigt. Rot: nicht verbunden.", 24, 104, 606, 23)
   label("Portal (HTTPS)", 24, 138, 198); edit(101, 133, 2048)
-  label("Lokales OpenCode", 24, 176, 198); edit(102, 171, 2048)
-  label("Gerätename (bei Kopplung)", 24, 214, 198); edit(103, 209, 128)
-  label("Passwort-Umgebungsvariable", 24, 252, 204); edit(104, 247, 128)
-  label("Lokales Passwort (optional)", 24, 290, 198); edit(105, 285, 2048, true)
-  control("BUTTON", "Gespeichertes Passwort löschen", 65539, 0, 108, 230, 319, 400, 25)
-  label("Kopplungscode", 24, 362, 198); edit(106, 357, 256, true)
-  control("BUTTON", "Neu koppeln (ersetzt Geräteidentität)", 65539, 0, 107, 230, 389, 400, 25)
-  label("Bei neuer Kopplung das alte Gerät im Portal widerrufen.", 230, 417, 400, 23)
-  control("BUTTON", "Bei Windows-Anmeldung starten", 65539, 0, 109, 24, 455, 606, 26)
-  control("STATIC", "", 0, 0, 113, 24, 495, 606, 48)
-  control("BUTTON", "Speichern", 65537, 0, ID_SAVE, 382, 558, 120, 34)
-  control("BUTTON", "Schließen", 65536, 0, ID_CLOSE, 514, 558, 116, 34)
-  label("Schließen oder Minimieren lässt die App im Infobereich weiterlaufen.", 24, 607, 606, 24)
+  control("BUTTON", "OpenCode aktivieren", 65539, 0, 115, 24, 166, 198, 28); edit(102, 165, 2048)
+  label("Gerätename (bei Kopplung)", 24, 202, 198); edit(103, 197, 128)
+  label("Passwort-Umgebungsvariable", 24, 234, 204); edit(104, 229, 128)
+  label("Lokales Passwort (optional)", 24, 266, 198); edit(105, 261, 2048, true)
+  control("BUTTON", "Gespeichertes Passwort löschen", 65539, 0, 108, 230, 293, 400, 25)
+  label("Kopplungscode", 24, 330, 198); edit(106, 325, 256, true)
+  control("BUTTON", "Neu koppeln (ersetzt Geräteidentität)", 65539, 0, 107, 230, 357, 400, 25)
+  control("BUTTON", "Codex / ChatGPT aktivieren", 65539, 0, 116, 24, 391, 606, 26)
+  label("Codex-Programm / exe", 24, 428, 198); edit(117, 423, 2048)
+  label("Codex-Socket (optional)", 24, 460, 198); edit(118, 455, 2048)
+  control("BUTTON", "Bei Windows-Anmeldung starten", 65539, 0, 109, 24, 491, 606, 26)
+  control("STATIC", "", 0, 0, 113, 24, 527, 606, 48)
+  control("BUTTON", "Speichern", 65537, 0, ID_SAVE, 382, 585, 120, 34)
+  control("BUTTON", "Schließen", 65536, 0, ID_CLOSE, 514, 585, 116, 34)
+  label("Schließen oder Minimieren lässt die App im Infobereich weiterlaufen.", 24, 633, 606, 24)
   return true
 end function
 
@@ -558,7 +570,7 @@ function run(args)
   memory.put64(data, 24, uiState.instance); memory.put64(data, 40, win.loadCursor(0, 32512))
   memory.put64(data, 48, 16); memory.put64(data, 64, nativeBytesPtr(className))
   if win.registerClass(data) == 0 then return error(717, "Cannot register native configuration window") end if
-  rect = bytes(16, 0); buffers.writeU32LE(rect, 8, pixelSize(654)); buffers.writeU32LE(rect, 12, pixelSize(646))
+  rect = bytes(16, 0); buffers.writeU32LE(rect, 8, pixelSize(654)); buffers.writeU32LE(rect, 12, pixelSize(672))
   win.adjustRect(rect, WINDOW_STYLE, false, EX_STYLE, uiState.dpi)
   width = win.signed32(buffers.readU32LE(rect, 8)) - win.signed32(buffers.readU32LE(rect, 0))
   height = win.signed32(buffers.readU32LE(rect, 12)) - win.signed32(buffers.readU32LE(rect, 4))

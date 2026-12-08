@@ -338,9 +338,10 @@ class Pending:
 
 
 class AgentConnection:
-    def __init__(self, device_id: str, socket):
+    def __init__(self, device_id: str, socket, services=("opencode",)):
         self.device_id = device_id
         self.socket = socket
+        self.services = frozenset(services)
         self.lock = threading.RLock()
         self.send_lock = threading.Lock()
         self.pending: dict[str, Pending] = {}
@@ -477,12 +478,15 @@ class Bridge:
         self.publish(device_id, "status", {"online": False})
 
     def request(self, device_id: str, request: dict, timeout: float, authorize) -> dict:
+        service = "codex" if request.get("type") == "codex" else "opencode"
         with self.lock:
             if not authorize():
                 raise BridgeError("Device authorization was revoked.", 403)
             connection = self.connections.get(device_id)
             if connection is None or connection.closed:
                 raise BridgeError("Device is offline.")
+            if service not in connection.services:
+                raise BridgeError("This service is not enabled in the connected computer's connector.", 409)
 
         def admit():
             with self.lock:
@@ -490,6 +494,8 @@ class Bridge:
                     raise BridgeError("Device connection changed before delivery.")
                 if not authorize():
                     raise BridgeError("Device authorization was revoked.", 403)
+                if service not in connection.services:
+                    raise BridgeError("This service is not enabled in the connected computer's connector.", 409)
 
         return connection.submit(request, timeout, before_send=admit)
 

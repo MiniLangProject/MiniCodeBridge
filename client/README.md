@@ -4,9 +4,11 @@ This component is written in MiniLang and targets **Windows x64** and **Linux x6
 
 ## Current functionality
 
-Current native connector version: **`0.1.6`**, wire protocol **1**.
+Current native connector version: **`0.1.7`**, wire protocol **1**.
 
 - Register with a short-lived portal pairing code over HTTPS.
+- Advertise OpenCode, Codex or both on one paired computer; keep existing identity when service settings change.
+- Attach to the configured existing Codex daemon through a native no-shell proxy and independently restricted JSON-RPC adapter, including original-history reads and one-time callback replies.
 - Keep an authenticated, outbound WSS connection to the portal.
 - Relay a small allowlist of project/session/chat HTTP operations to a fixed local OpenCode endpoint, preserving its original IDs and ordinary response bodies.
 - Read available model names and IDs, select an OpenCode 2 session model, rename a session, and delete a session and its child conversations. OpenCode 1 model choices are carried with prompts.
@@ -163,16 +165,34 @@ on the user's behalf.
 
 ## Upgrade to the desktop/service connector
 
-Connector **0.1.6** keeps the existing protocol 1 and saved configuration.
-Use server **0.1.0.dev14** for question/form interaction, the corrected agent overview and automation
-controls. Servers predating monitoring remain usable; they do not send the
-optional monitoring command.
+Connector **0.1.7** keeps protocol 1 and the saved pairing but adds service
+capabilities to hello. **Upgrade the server to 0.1.0.dev15 first**: older strict
+servers reject that additional hello field. The new server still accepts older
+OpenCode-only connectors. Use the matched versions for both services and Codex
+questions/approvals. Existing OpenCode question/form and monitoring behavior
+remains available.
 Stop the old connector, replace the binaries, and use the same OS account and
 configuration. On Windows start `minicodebridge.exe`; on Linux install the user
 service or continue using the CLI. Existing 0.1.0–0.1.2 configurations load
 without re-pairing. The optional saved password and device display name are
 additive local fields; normal configuration edits preserve existing device
 credentials and deployment CA settings.
+
+## Codex / ChatGPT service
+
+Enable Codex alongside OpenCode in the Windows tray configuration or with
+`minicodebridge-agent configure --codex --codex-executable /absolute/path/to/codex`.
+The existing pairing is preserved. `--codex-socket PATH` selects an existing
+nondefault daemon; `--no-opencode` makes this a Codex-only computer. Restart an
+existing CLI/service process after configuration changes. Windows requires the
+native `codex.exe`, not a `.cmd` launcher. The connector owns and closes only
+its proxy process, not the existing Codex daemon.
+
+The current target is the experimental `codex-cli 0.172.0-alpha.2` app-server
+contract. No shell, API key, new runtime or cloud-history import is introduced.
+Read [Codex compatibility and setup](https://github.com/MiniLangProject/MiniCodeBridge/blob/main/docs/CODEX_COMPATIBILITY.md) before
+enabling it, particularly the loaded-thread/remote-environment restrictions
+and explicit new-local-chat directory requirement.
 
 ## Questions and forms
 

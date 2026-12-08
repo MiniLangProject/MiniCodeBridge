@@ -530,11 +530,12 @@ function renderGroup(group, context) {
   }
   const automation = role === "user" ? automationInfo(records[0]) : null;
   if (automation) article.classList.add("chat-turn-automation");
-  const avatar = node("span", "chat-avatar", automation ? "↻" : role === "user" ? t("YOU") : "OC");
+  const codex = records.some(record => record.service === "codex");
+  const avatar = node("span", "chat-avatar", automation ? "↻" : role === "user" ? t("YOU") : codex ? "CX" : "OC");
   avatar.setAttribute("aria-hidden", "true");
   const content = node("div", "chat-turn-content");
   const meta = node("div", "chat-turn-meta");
-  meta.append(node("span", "chat-turn-role", automation ? t("Automated task") : role === "user" ? t("You") : "OpenCode"));
+  meta.append(node("span", "chat-turn-role", automation ? t("Automated task") : role === "user" ? t("You") : codex ? "Codex" : "OpenCode"));
   if (automation && typeof automation.name === "string") meta.append(node("span", "chat-automation-name", automation.name));
   const times = records.map(record => record.time).filter(time => typeof time === "number" && time > 0 && Number.isFinite(new Date(time).getTime()));
   if (times.length) {

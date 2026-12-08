@@ -14,7 +14,7 @@ function copy(value) {
 }
 
 function originalSession(payload, expectedID) {
-  const session = unwrap(payload);
+  const session = payload?._codex || unwrap(payload);
   if (!session || typeof session !== "object" || Array.isArray(session) || session.id !== expectedID) {
     throw new Error("OpenCode returned an invalid session for export.");
   }
@@ -22,7 +22,7 @@ function originalSession(payload, expectedID) {
 }
 
 function originalID(value) {
-  const id = value?.info?.id ?? value?.id;
+  const id = value?.info?.id ?? value?.item?.id ?? value?.id;
   return typeof id === "string" && id ? id : null;
 }
 
@@ -43,7 +43,7 @@ export async function collectConversationExport({
   version, sessionID, directory, project, device, read, signal,
   onProgress = () => {}, now = () => new Date(), maxBytes = MAX_EXPORT_BYTES, maxPages = MAX_EXPORT_PAGES,
 }) {
-  if (version !== 1 && version !== 2) throw new Error("Select a connected OpenCode instance first.");
+  if (version !== 1 && version !== 2 && version !== 3) throw new Error("Select a connected OpenCode instance first.");
   if (typeof sessionID !== "string" || !sessionID) throw new Error("No conversation selected.");
   if (typeof read !== "function") throw new TypeError("A conversation reader is required.");
   if (!Number.isFinite(maxBytes) || maxBytes < 1) throw new TypeError("Invalid export size bound.");
@@ -80,7 +80,8 @@ export async function collectConversationExport({
     if (pages >= maxPages) throw new Error("The conversation is too large to export in this browser.");
     const page = collectionPage(await request("messages", { cursor }));
     pages += 1;
-    for (const raw of page.items) {
+    for (const value of page.items) {
+      const raw = version === 3 ? value.codex?.entry || value : value;
       const id = originalID(raw);
       // An overlapping page must not create duplicate response/token records.
       // The first observation wins; anonymous records are retained verbatim.
@@ -102,14 +103,14 @@ export async function collectConversationExport({
   account(finalSession);
   // V2 pages are newest first; preserving their order also handles identical
   // timestamps. Legacy arrays already arrive in chronological source order.
-  if (version === 2) messages.reverse();
+  if (version !== 1) messages.reverse();
   abortIfNeeded(signal);
   return {
     format: "minicodebridge.conversation",
     schema_version: 1,
     source: {
       application: "MiniCodeBridge",
-      opencode_api_version: version,
+      ...(version === 3 ? { service: "codex", protocol: "codex-app-server" } : { opencode_api_version: version }),
       device: sourceDevice,
       project: projectSnapshot,
     },
@@ -125,7 +126,7 @@ export async function collectConversationExport({
       session_metadata_changed: stableJSON(firstSession) !== stableJSON(finalSession),
       scope: "selected-session",
       descendant_sessions_included: false,
-      attachment_content: "as-returned-by-opencode-no-external-files-fetched",
+      attachment_content: version === 3 ? "as-returned-by-codex-no-external-files-fetched" : "as-returned-by-opencode-no-external-files-fetched",
     },
     session: finalSession,
     session_at_start: firstSession,

@@ -64,9 +64,13 @@ class DesktopWorker(unittest.TestCase):
         snapshot = self.invoke("desktop-snapshot")
         self.assertEqual(snapshot.returncode, 0, snapshot.stdout)
         value = json.loads(snapshot.stdout)
-        self.assertEqual(set(value), {"paired", "server_url", "opencode_url", "device_name", "password_env", "password_saved"})
+        self.assertEqual(set(value), {"paired", "server_url", "opencode_url", "device_name", "password_env", "password_saved",
+                                     "opencode_enabled", "codex_enabled", "codex_executable", "codex_socket"})
         self.assertTrue(value["paired"])
         self.assertTrue(value["password_saved"])
+        self.assertTrue(value["opencode_enabled"])
+        self.assertFalse(value["codex_enabled"])
+        self.assertEqual(value["codex_executable"], "codex")
         ipc = subprocess.run([os.environ["MCB_NATIVE_CLIENT"], "desktop-snapshot", "--status-events", "--config", str(self.config)],
                              capture_output=True, text=True, timeout=5)
         self.assertEqual(ipc.returncode, 0)
@@ -112,6 +116,21 @@ class DesktopWorker(unittest.TestCase):
         self.assertEqual(json.loads(self.config.read_text())["local_password"], secret)
         self.assertEqual(self.invoke("desktop-config", self.payload(password_action="clear")).returncode, 0)
         self.assertEqual(json.loads(self.config.read_text())["local_password"], "")
+
+    def test_codex_only_desktop_settings_preserve_original_identity(self):
+        payload = self.payload(opencode_enabled=False, opencode_url="", codex_enabled=True,
+                               codex_executable="/opt/Codex/bin/codex", codex_socket="/tmp/user runtime.sock")
+        result = self.invoke("desktop-config", payload)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        saved = json.loads(self.config.read_text())
+        self.assertEqual(saved["device_id"], self.record["device_id"])
+        self.assertEqual(saved["device_token"], self.record["device_token"])
+        self.assertEqual(saved["local_password"], self.record["local_password"])
+        self.assertFalse(saved["opencode_enabled"])
+        self.assertTrue(saved["codex_enabled"])
+        self.assertEqual(saved["codex_socket"], "/tmp/user runtime.sock")
+        self.assert_rejected_unchanged(dict(payload, codex_enabled=False))
+        self.assert_rejected_unchanged(dict(payload, opencode_enabled="false"))
 
     def test_invalid_settings_and_implicit_repair_never_change_existing_pairing(self):
         for changes in [

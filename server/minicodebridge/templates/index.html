@@ -50,10 +50,16 @@
           <select id="device-select" aria-label="{{ _("Select a computer") }}" data-i18n-aria-label="Select a computer"><option value="" data-i18n="Select a computer">{{ _("Select a computer") }}</option></select>
           <p id="device-status" class="status-line muted"><span class="status-dot"></span><span data-i18n="No computer selected">{{ _("No computer selected") }}</span></p>
         </div>
+        <div class="sidebar-section service-section">
+          <label class="section-label" for="service-select" data-i18n="SERVICE">{{ _("SERVICE") }}</label>
+          <select id="service-select" disabled aria-describedby="service-status"><option value="opencode">OpenCode</option><option value="codex">Codex / ChatGPT</option></select>
+          <p id="service-status" class="path-text" hidden></p>
+        </div>
         <div class="sidebar-section project-section">
           <label class="section-label" for="project-select" data-i18n="PROJECT">{{ _("PROJECT") }}</label>
           <select id="project-select" disabled><option value="" data-i18n="Select a project">{{ _("Select a project") }}</option></select>
           <p id="project-path" class="path-text"></p>
+          <label id="archived-sessions-label" class="archived-sessions" hidden><input id="archived-sessions" type="checkbox"><span data-i18n="Archived conversations">{{ _("Archived conversations") }}</span></label>
         </div>
         <div class="chat-list-heading"><span class="section-label"><span data-i18n="CONVERSATIONS">{{ _("CONVERSATIONS") }}</span> <span id="session-count" class="count">0</span></span><button class="icon-button" id="new-chat-button" aria-label="{{ _("New conversation") }}" data-i18n-aria-label="New conversation" title="{{ _("New conversation") }}" data-i18n-title="New conversation" disabled>+</button></div>
         <label class="sr-only" for="session-search" data-i18n="Filter loaded conversations">{{ _("Filter loaded conversations") }}</label><input id="session-search" class="search-input" type="search" placeholder="{{ _("Filter conversations…") }}" data-i18n-placeholder="Filter conversations…" disabled>
@@ -116,12 +122,12 @@
       </section>
     </section>
     <section id="view-devices" class="management-view" aria-labelledby="computers-title" hidden>
-      <header class="page-heading"><div><p class="eyebrow" data-i18n="YOUR CONNECTIONS">{{ _("YOUR CONNECTIONS") }}</p><h1 id="computers-title" data-i18n="Computers">{{ _("Computers") }}</h1><p class="muted" data-i18n="Choose where your OpenCode work happens.">{{ _("Choose where your OpenCode work happens.") }}</p></div><button id="add-computer-button" class="button primary"><span data-i18n="Add computer">{{ _("Add computer") }}</span> <span aria-hidden="true">+</span></button></header>
+      <header class="page-heading"><div><p class="eyebrow" data-i18n="YOUR CONNECTIONS">{{ _("YOUR CONNECTIONS") }}</p><h1 id="computers-title" data-i18n="Computers">{{ _("Computers") }}</h1><p class="muted" data-i18n="Choose where your OpenCode and Codex work happens.">{{ _("Choose where your OpenCode and Codex work happens.") }}</p></div><button id="add-computer-button" class="button primary"><span data-i18n="Add computer">{{ _("Add computer") }}</span> <span aria-hidden="true">+</span></button></header>
       <div id="devices-grid" class="devices-grid"></div>
-      <div class="management-note"><h2 data-i18n="One connection, your existing workspace.">{{ _("One connection, your existing workspace.") }}</h2><p data-i18n="Run the MiniCodeBridge connector under the same user account as OpenCode. A computer must be online and connected before you can open or continue its conversations.">{{ _("Run the MiniCodeBridge connector under the same user account as OpenCode. A computer must be online and connected before you can open or continue its conversations.") }}</p></div>
+      <div class="management-note"><h2 data-i18n="One connection, your existing workspace.">{{ _("One connection, your existing workspace.") }}</h2><p data-i18n="Run the MiniCodeBridge connector under the same user account as OpenCode or Codex. A computer must be online and connected before you can open or continue its conversations.">{{ _("Run the MiniCodeBridge connector under the same user account as OpenCode or Codex. A computer must be online and connected before you can open or continue its conversations.") }}</p></div>
     </section>
     <section id="view-automations" class="management-view automations-view" aria-labelledby="automations-title" hidden>
-      <header class="page-heading automations-heading"><div><p class="eyebrow" data-i18n="SCHEDULED WORK">{{ _("SCHEDULED WORK") }}</p><h1 id="automations-title" data-i18n="Automations">{{ _("Automations") }}</h1><p class="muted" data-i18n="View the automations on your computer and pause or resume their schedules.">{{ _("View the automations on your computer and pause or resume their schedules.") }}</p></div><button id="automations-refresh" type="button" class="button ghost" disabled data-i18n="Refresh">{{ _("Refresh") }}</button></header>
+      <header class="page-heading automations-heading"><div><p class="eyebrow" data-i18n="SCHEDULED WORK">{{ _("SCHEDULED WORK") }}</p><h1 id="automations-title" data-i18n="Automations">{{ _("Automations") }}</h1><p class="muted" data-i18n="View the OpenCode automations on your computer and pause or resume their schedules.">{{ _("View the OpenCode automations on your computer and pause or resume their schedules.") }}</p></div><button id="automations-refresh" type="button" class="button ghost" disabled data-i18n="Refresh">{{ _("Refresh") }}</button></header>
       <div class="automations-toolbar">
         <div><label for="automations-device" data-i18n="Computer">{{ _("Computer") }}</label><select id="automations-device"><option value="" data-i18n="Select a computer">{{ _("Select a computer") }}</option></select></div>
         <div class="automations-search-field"><label for="automations-search" data-i18n="Search automations">{{ _("Search automations") }}</label><input id="automations-search" type="search" placeholder="{{ _("Name or directory…") }}" data-i18n-placeholder="Name or directory…" disabled></div>
@@ -148,6 +154,16 @@
   <dialog id="workspace-drawer" class="layout-dialog workspace-drawer" aria-labelledby="workspace-drawer-title">
     <div class="layout-dialog-heading"><h2 id="workspace-drawer-title" data-i18n="Conversations">{{ _("Conversations") }}</h2><button type="button" id="sidebar-close" class="layout-icon-button" aria-label="{{ _("Close conversations") }}" data-i18n-aria-label="Close conversations">{{ icon('close') }}</button></div>
     <div id="workspace-drawer-content" class="layout-dialog-body"></div>
+  </dialog>
+  <dialog id="codex-create-dialog" class="modal compact-modal" aria-labelledby="codex-create-title" aria-describedby="codex-create-description">
+    <h2 id="codex-create-title" data-i18n="New local Codex conversation">{{ _("New local Codex conversation") }}</h2>
+    <p id="codex-create-description" class="muted"></p>
+    <form id="codex-create-form" class="stack-form">
+      <label for="codex-create-directory" data-i18n="Local project directory">{{ _("Local project directory") }}</label>
+      <input id="codex-create-directory" type="text" required autocomplete="off" maxlength="4096">
+      <p id="codex-create-notice" class="notice" role="alert" hidden></p>
+      <div class="confirm-actions"><button id="codex-create-cancel" type="button" class="button ghost" data-i18n="Cancel">{{ _("Cancel") }}</button><button id="codex-create-submit" type="submit" class="button primary" data-i18n="Create local conversation">{{ _("Create local conversation") }}</button></div>
+    </form>
   </dialog>
   <dialog id="rename-dialog" class="modal compact-modal" aria-labelledby="rename-title">
     <h2 id="rename-title" data-i18n="Rename conversation">{{ _("Rename conversation") }}</h2>

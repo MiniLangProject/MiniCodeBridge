@@ -29,12 +29,13 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from . import db, i18n, relay_audit
 from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, strict_json, validate_request
 from .capacity import CapacityPool
+from .codex import public_services, validate_codex_request, validate_services
 from .monitoring import MonitorChannel, MonitoringStore
 from .proxy import TrustedProxyFix
 from .statistics import CountingInput, CountingIterable, MeteredSocket, StatisticsStore, validate_export_report
 
 
-__version__ = "0.1.0.dev14"
+__version__ = "0.1.0.dev15"
 
 
 class RateLimiter:
@@ -142,12 +143,12 @@ def create_app(config: dict | None = None) -> Flask:
                 release()
         return g.bounded_form
 
-    def json_object():
+    def json_object(*, precise_numbers=False):
         if not request.is_json:
             raise ValueError("A JSON object is required.")
         release = rpc_slots.acquire(body_owner())
         try:
-            value = strict_json(request.get_data())
+            value = strict_json(request.get_data(), precise_numbers=precise_numbers)
         except (ValueError, RecursionError) as exc:
             raise ValueError("A valid JSON object without duplicate keys is required.") from exc
         finally:
@@ -440,6 +441,7 @@ def create_app(config: dict | None = None) -> Flask:
         return jsonify(devices=[{
             "id": row["id"], "name": row["name"], "platform": row["platform"],
             "version": row["version"], "last_seen": row["last_seen"],
+            "services": public_services(row["services"]),
             "online": row["revoked_at"] is None and bridge.online(row["id"]),
             "revoked": row["revoked_at"] is not None,
             "monitoring": monitoring.summary(row["id"], version=row["version"],
@@ -629,6 +631,7 @@ def create_app(config: dict | None = None) -> Flask:
         return jsonify(user=db.public_user(connection.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()))
 
     @app.post("/api/devices/<device_id>/request")
+    @app.post("/api/devices/<device_id>/codex")
     @require_user
     def relay(device_id):
         device = owned_device(device_id)
@@ -640,7 +643,8 @@ def create_app(config: dict | None = None) -> Flask:
         try:
             if device["revoked_at"] is not None:
                 return error("Device access was revoked.", 410)
-            value = validate_request(json_object())
+            codex = request.path.endswith("/codex")
+            value = validate_codex_request(json_object(precise_numbers=True)) if codex else validate_request(json_object())
             release = rpc_slots.acquire(g.user["id"])
             try:
                 audit_id = relay_audit.begin(g.user["id"], device_id, value)
@@ -724,7 +728,7 @@ def create_app(config: dict | None = None) -> Flask:
             ws.send(json.dumps({"type": "welcome", "protocol": 1}))
             raw = ws.receive(timeout=10)
             hello = strict_json(raw) if isinstance(raw, str) else None
-            if not isinstance(hello, dict) or set(hello) != {"type", "protocol", "version", "platform"} or hello.get("type") != "hello" or type(hello.get("protocol")) is not int or hello["protocol"] != 1:
+            if not isinstance(hello, dict) or not {"type", "protocol", "version", "platform"} <= set(hello) <= {"type", "protocol", "version", "platform", "services"} or hello.get("type") != "hello" or type(hello.get("protocol")) is not int or hello["protocol"] != 1:
                 ws.close(reason=1008, message="Protocol 1 hello is required.")
                 return
             for field, maximum in [("version", 64), ("platform", 32)]:
@@ -737,10 +741,12 @@ def create_app(config: dict | None = None) -> Flask:
                 # SQLite cannot store malformed Unicode, and metadata must not
                 # turn an otherwise bounded hello into an internal error.
                 value.encode("utf-8")
-            connection = AgentConnection(device_id, ws)
+            services = validate_services(hello.get("services", ["opencode"]))
+            connection = AgentConnection(device_id, ws, services=services)
             bridge.attach(connection, lambda: db.refresh_agent_metadata(
                 device_id, g.agent["user_id"], g.agent["token_hash"],
                 hello["version"].strip(), hello["platform"].strip(),
+                services=services,
             ))
             monitor = MonitorChannel(bridge, connection, hello["version"].strip(), monitoring)
             last_touch = 0

@@ -1,7 +1,7 @@
 # Bridge protocol v1
 
 This document defines the connector wire contract used by server
-`0.1.0.dev14` and native connector `0.1.6`. All internet-facing
+`0.1.0.dev15` and native connector `0.1.7`. All internet-facing
 requests use HTTPS and WSS with certificate and hostname verification. Explicit
 loopback HTTP is allowed only for development.
 
@@ -27,6 +27,11 @@ their existing operations. Older servers never request the new sample.
 Connector `0.1.6` independently allowlists existing OpenCode 1 question replies
 and OpenCode 2 form replies/cancellation. The portal polls their authoritative
 pending state; the wire protocol and saved pairing remain unchanged.
+
+Connector `0.1.7` adds the optional `services` hello field and a separately
+validated `codex` request type. Upgrade the server first: older strict hello
+validators reject the additional field. The new server accepts old hellos as
+OpenCode-only. The computer's identity and protocol number remain unchanged.
 
 ## Pairing
 
@@ -63,7 +68,7 @@ Connect to `/api/agent/connect` using WebSocket with
 placed in URLs. A connector identifies the protocol after connecting:
 
 ```json
-{"type":"hello","protocol":1,"version":"0.1.4","platform":"linux-x64"}
+{"type":"hello","protocol":1,"version":"0.1.7","platform":"linux-x64","services":["opencode","codex"]}
 ```
 
 The authenticated hello refreshes the paired device's version and platform
@@ -71,6 +76,11 @@ without changing its ID or credentials. Both fields must be nonempty valid
 Unicode without control characters; version is bounded to 64 characters and
 platform to 32. Authorization is rechecked atomically at attachment, so a stale
 or invalid hello cannot update a revoked device or replace a valid connection.
+`services`, when present, contains one or both of `opencode` and `codex`, with
+no duplicates or unknown values. It is authenticated connector capability
+metadata. The server persists it for offline display and also checks the active
+connection's capabilities at dispatch. An unavailable service fails explicitly;
+its requests are never redirected to the other service.
 
 The server acknowledges:
 
@@ -113,6 +123,80 @@ The browser invokes this with `POST /api/devices/<id>/request`, using its browse
 session and CSRF header. Its response is `{ "status": 200, "body": "..." }`.
 The outer HTTP response describes bridge transport; the `status` property
 describes the local OpenCode response.
+
+## Codex service
+
+The authenticated owner invokes `POST /api/devices/<id>/codex` with the same
+CSRF header as other relay mutations and an object containing `method` and
+`params`. Unknown fields, methods and parameter shapes fail before dispatch.
+The server sends:
+
+```json
+{"type":"codex","id":"<bridge-request-id>","method":"thread/read","params":"{\"threadId\":\"<original-thread-id>\",\"includeTurns\":true}"}
+```
+
+`params` is a strictly parsed JSON object encoded as a string, at most 1 MiB.
+The native response uses the existing `response` envelope; successful `body`
+contains the projected JSON-RPC result, not a browser-selectable RPC ID. The
+browser receives `{status, body}`. Both services share the same one-in-flight
+device window and bounded owner/global budgets.
+
+| Operations | Exposed behavior |
+| --- | --- |
+| `project/list`, `project/read` | Original project inventory and selected public fields |
+| `thread/list`, `thread/read`, `thread/turns/list`, `thread/items/list`, `thread/items/read`, `thread/loaded/list` | Bounded original history, pagination and loaded state |
+| `thread/resume`, `thread/unsubscribe` | Attach/detach the original thread; no caller-supplied runtime overrides |
+| `thread/start` | New local thread with required explicit absolute cwd and optional project/model |
+| `thread/name/set`, `thread/delete` | Original thread mutation |
+| `turn/start`, `turn/steer`, `turn/interrupt` | Plain-text input, optional model/reasoning choice, exact original turn interruption |
+| `model/list` | Projected model catalogue |
+| `environment/info`, `environment/status` | Display/status of an original environment |
+| `bridge/status` | Native adapter connection status, without authentication data |
+| `bridge/requests/list`, `bridge/requests/respond` | Generation/thread-bound pending callback inventory and explicit reply |
+
+The exact allowed optional parameters are in `server/minicodebridge/codex.py`
+and independently in `client/src/bridge/codex_policy.ml`. IDs are bounded
+ASCII letters/digits/underscores/hyphens (128 characters); original UUID IDs
+are supported. Page limits are 1–500; opaque cursors and directories are at
+most 4096 UTF-8 bytes. Caller-supplied executable/socket/authentication,
+environment selection, sandbox, permission policy, shell/filesystem commands,
+raw configuration, attachments and unsupported RPCs are rejected.
+
+New local threads use the connector-verified reserved `local` environment and
+the explicit native directory; URL/UNC/relative directory targets are not
+accepted. Loaded thread environments are checked before continuation. Unknown
+cold contexts require opening the thread in the intended Codex environment;
+read-only history remains available. The upstream API does not expose an
+atomic expected-environment/generation condition against concurrent local
+context changes. See [execution scope](CODEX_COMPATIBILITY.md#local-and-remote-execution).
+
+The native child command is locally configured `codex app-server proxy`,
+optionally with `--sock`. Its pipes carry a WebSocket byte stream after HTTP
+Upgrade. The connector initializes with `experimentalApi: true` and
+`requiredHumanApproval: true`. It never starts a replacement daemon, sends
+arbitrary browser-provided arguments or exposes the control socket remotely.
+
+`bridge/requests/list` returns `{data:[{requestId,method,params,threadId,turnId}]}`.
+The opaque request ID is scoped to the current native connection generation.
+At most 64 outstanding callbacks, 256 KiB per callback and 1 MiB combined
+callback data are retained. The connector binds an answer to the original
+JSON-RPC ID value **and type**, method, thread/turn and pending parameters.
+Replies use `bridge/requests/respond` with `{threadId,requestId,response}`.
+Only original question answers, bounded supported primitive forms, explicit
+one-time command/file decisions and empty turn-scoped permission denial are
+accepted. Session-wide grants and policy amendments are never accepted.
+
+After one local write, `{resolved:true,delivery:"sent"}` means forwarded, not
+execution completion. On lost acknowledgement the outcome remains unknown;
+answers and approvals are not replayed. A new connection invalidates old
+request tokens. Attaching a loaded original thread lets Codex replay its
+outstanding server requests; resolved events and authoritative refresh remove
+requests completed in another client.
+
+Mutations use content-free `codex_*` audit operations; original thread ID and
+outcome are retained, never prompts, form answers or approval payloads.
+Observation statistics namespace Codex IDs separately from OpenCode IDs.
+Stored host agent counts/history remain OpenCode-specific in this version.
 
 ## Allowed operations
 

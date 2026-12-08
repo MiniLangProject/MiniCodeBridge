@@ -2,8 +2,9 @@
 
 ## Ownership and identity
 
-OpenCode is the authoritative store of projects, sessions, messages, tools and
-execution state. MiniCodeBridge provides authenticated access to that service.
+Each selected OpenCode or Codex runtime is the authoritative store of its
+projects, conversations, messages, tools and execution state. MiniCodeBridge
+provides authenticated access to those existing services.
 It does not fork a conversation into a separately generated cloud chat.
 
 The bridge owns users, browser sessions, short-lived pairing codes and device
@@ -22,9 +23,11 @@ flowchart TB
   subgraph Local[User computer]
     C[MiniLang connector]
     O[Existing OpenCode service]
+    X[Existing Codex daemon]
     T[Local OpenCode client]
     F[Local projects and history]
     C <-->|Local API| O
+    C <-->|Owned proxy and local control socket| X
     T <--> O
     O <--> F
   end
@@ -39,8 +42,9 @@ server stores its digest and accepts it only on connector endpoints. Device
 revocation invalidates it and disconnects the active connector.
 
 An outbound TLS connection is sufficient; no incoming port is opened on the
-user's computer. The connector only connects to its configured local OpenCode
-endpoint. It validates relayed operations independently of the server.
+user's computer. The connector reaches its configured local OpenCode endpoint
+and, when enabled, its configured existing Codex daemon. It validates each
+service's relayed operations independently of the server.
 
 Both endpoints enforce minimal mutation-body schemas as well as route/query
 allowlists. A remote create or prompt cannot carry local permission changes,
@@ -105,6 +109,30 @@ of the selected conversation. That is state refresh, not a claim of lossless
 token-by-token event forwarding.
 
 ## API compatibility
+
+Service capabilities belong to the authenticated computer connection. Old
+connectors expose OpenCode; connector 0.1.7 can expose either service or both.
+The browser namespaces selections, drafts, model state and late responses by
+computer and service. Original IDs remain authoritative inside each namespace.
+The server stores service capabilities additively without replacing pairing.
+
+Codex uses a separate RPC adapter over an owned local proxy process. This
+attaches to the existing daemon rather than launching a new app-server runtime.
+Browser requests cannot choose executables, sockets, accounts or generic RPCs.
+Native projections remove opaque metadata and credential/configuration fields
+from project, thread, model, environment and callback envelopes. Pending answers
+retain the original numeric/string JSON-RPC identity behind a generation-bound
+portal token. One-time replies obey the same uncertain-delivery/no-replay rule.
+
+The Codex history inventory is scoped to the connected runtime and current
+account. A cold thread can lack execution-environment data; the connector then
+allows history reads but refuses portal continuation until it has been opened
+in its intended environment. A loaded thread's observed context is checked
+before/after attachment and before new work. The upstream API has no atomic
+environment-generation condition against changes by another local client.
+New local threads select the reserved host environment with an explicitly
+chosen directory. Project assignment alone never selects a remote computer.
+See [Codex compatibility](CODEX_COMPATIBILITY.md) for precise scope and setup.
 
 OpenCode V1 and V2 use different routes and response shapes. The web adapter
 discovers capabilities from `/api/info` or `/global/health` and maps operations.

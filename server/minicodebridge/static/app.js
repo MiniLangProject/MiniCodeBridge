@@ -1,4 +1,4 @@
-import { collectionPage, isMainSession, messageInfo, milliseconds, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionActivitySnapshot, sessionInfo, sessionModel, unwrap } from "./opencode.mjs";
+import { deviceServices, executeCodex, codexActivity, codexEnvironmentLabel, collectionPage, isMainSession, messageInfo, milliseconds, modelCatalog, modelKey, modelReference, operation, projectDirectory, projectName, sessionActivitySnapshot, sessionInfo, sessionModel, unwrap } from "./opencode.mjs";
 import { DeviceRequestQueue } from "./request-queue.mjs";
 import { renderSessionActivity, updateSessionActivity } from "./session-activity.mjs";
 import { renderConversation } from "./chat-view.mjs";
@@ -23,7 +23,7 @@ let workspaceLayout;
 let pairingFocusTarget;
 const state = {
   me: null, csrf: "", view: "workspace", devices: [], device: null, projects: [], project: null,
-  revokedDeviceIDs: new Set(),
+  revokedDeviceIDs: new Set(), service: "opencode", serviceChoices: new Map(), archived: false, codexCreateTarget: null,
   sessions: [], questionSessions: [], session: null, version: 0, sessionCursor: null, messageCursor: null,
   sessionPages: 1, messagePages: 1, sessionRevision: 0, projectsBusy: null,
   messages: new Map(), drafts: new Map(), scope: 0, readAbort: new AbortController(),
@@ -56,6 +56,11 @@ function uiNode(tag, className, key, params = {}) {
   const element = node(tag, className);
   bindText(element, key, params);
   return element;
+}
+
+function displayProjectName(project) {
+  const name = projectName(project);
+  return project?._codexScope ? t(name) : name;
 }
 
 function uiOption(key, value, params = {}) {
@@ -142,6 +147,33 @@ async function relay(command, { deviceID = state.device?.id, signal = state.read
   return requestQueue.enqueue(deviceID, async () => {
     // Keep an already dispatched read in the queue even when its view changes.
     // The native connector is synchronous; its RPC must finish before the next.
+    if (command.service === "codex") {
+      return executeCodex(command, async (method, params) => {
+        if (signal?.aborted) throw new DOMException("The selected workspace changed.", "AbortError");
+        const envelope = await api("/api/devices/" + encodeURIComponent(deviceID) + "/codex", { method: "POST", data: { method, params } });
+        let payload;
+        try { payload = typeof envelope.body === "string" && envelope.body ? JSON.parse(envelope.body) : envelope.body; }
+        catch { throw new APIError("Codex returned an unsupported response.", 502); }
+        if (envelope.status < 200 || envelope.status >= 300) {
+          const code = typeof payload?.error === "string" ? payload.error : payload?.error?.code || payload?.code;
+          if (code === "codex_thread_requires_local_resume") throw new APIError("Open this conversation in Codex on the paired computer with its original environment, then select it here again. Its saved history is still available.", envelope.status);
+          const known = {
+            codex_disabled: "Enable Codex in the local connector to use both services.",
+            codex_unavailable: "Codex is not connected. Start its local app server and check the connector configuration.",
+            codex_connection_lost: "The connection to Codex was lost. Reconnect Codex on this computer and select the conversation again.",
+            codex_thread_context_changed: "The Codex execution environment changed. Check it in Codex on this computer, then select the conversation again.",
+            codex_local_environment_unavailable: "The local Codex environment is unavailable. Create the local conversation in Codex on this computer, then refresh the list.",
+            codex_delivery_unknown: "Delivery to Codex could not be confirmed. Refresh the conversation before explicitly trying again.",
+            codex_response_delivery_unknown: "Delivery to Codex could not be confirmed. Refresh the conversation before explicitly trying again.",
+            codex_request_resolved_or_stale: "This Codex request is no longer pending. Refresh to see the current questions.",
+            codex_operation_not_allowed: "This Codex operation is unavailable. Update the connector and check the local Codex version.",
+          };
+          const detail = known[code] || (typeof payload?.error === "string" ? payload.error : payload?.error?.message || "Codex request failed.");
+          throw new APIError(message("{error} (Codex {status}).", { error: message(detail), status: envelope.status }), envelope.status);
+        }
+        return payload;
+      });
+    }
     const envelope = await api("/api/devices/" + encodeURIComponent(deviceID) + "/request", {
       method: "POST", data: command,
     });
@@ -166,7 +198,7 @@ function handleError(error, location = "global-notice") {
 }
 
 function draftKey(deviceID = state.device?.id, sessionID = state.session?.id) {
-  return deviceID && sessionID ? deviceID + ":" + sessionID : null;
+  return deviceID && sessionID ? deviceID + (state.service === "codex" ? ":codex" : "") + ":" + sessionID : null;
 }
 
 function sessionActivityScope() {
@@ -202,6 +234,7 @@ function sessionActivityGroups() {
 }
 
 function sessionActivity(session, now = Date.now()) {
+  if (state.version === 3) return session._codexSampledAt && now - session._codexSampledAt < ACTIVITY_TTL_MS ? codexActivity(session) : { type: "unknown" };
   if (state.session?.id === session.id && questionsView?.waiting()) return { type: "waiting" };
   const activity = ensureSessionActivity();
   const snapshot = activity.snapshots.get(sessionActivityDirectory(session));
@@ -238,6 +271,7 @@ function invalidateSessionActivity(target) {
 }
 
 async function refreshSessionActivity(force = false) {
+  if (state.version === 3) { updateSessionActivities(); return; }
   const activity = ensureSessionActivity();
   updateSessionActivities();
   if (!activity.key || document.hidden || state.passwordBusy || state.view !== "workspace") return;
@@ -369,7 +403,7 @@ function empty(title, description, canPair = false) {
   bindText($("empty-description"), description);
   $("empty-add-button").hidden = !canPair;
   $("message-list").hidden = true;
-  if (state.project) rawText($("conversation-title"), projectName(state.project));
+  if (state.project) rawText($("conversation-title"), displayProjectName(state.project));
   else bindText($("conversation-title"), "Ready when you are.");
   if (state.device) rawText($("conversation-context"), state.device.name);
   else bindText($("conversation-context"), "YOUR WORKSPACE");
@@ -422,6 +456,20 @@ function availableDevices(values = state.devices) {
   return values.filter(device => device && typeof device.id === "string" && !device.revoked && !state.revokedDeviceIDs.has(device.id));
 }
 
+function renderServicePicker() {
+  const select = $("service-select");
+  const services = deviceServices(state.device);
+  select.disabled = !state.device;
+  for (const option of select.options) option.disabled = !services.includes(option.value);
+  select.value = state.service;
+  const status = $("service-status");
+  bindText(status, state.service === "codex" ? "Codex sessions from the connected runtime. ChatGPT cloud history is separate." : "Enable Codex in the local connector to use both services.");
+  status.hidden = !state.device || (state.service === "opencode" && services.includes("codex"));
+  $("archived-sessions-label").hidden = state.service !== "codex";
+  $("archived-sessions").checked = state.archived;
+  bindText(document.querySelector('label[for="prompt-input"]'), state.service === "codex" ? "Message Codex" : "Message OpenCode");
+}
+
 function renderDevices() {
   const devices = availableDevices();
   automationsView?.setDevices(devices, state.device?.id);
@@ -434,6 +482,7 @@ function renderDevices() {
   }
   select.value = devices.some(device => device.id === state.device?.id) ? state.device.id : "";
   updateDeviceStatus();
+  renderServicePicker();
   syncQuestionsContext();
   const grid = $("devices-grid");
   const disclosures = new Map([...grid.querySelectorAll(".device-card")].map(card => [card.dataset.deviceId, {
@@ -527,6 +576,8 @@ async function refreshDevices() {
       $("session-list").replaceChildren(uiNode("p", "sidebar-hint", "The computer must be online to load its conversations."));
     } else if (old && state.device?.online && !state.device.revoked && !old.online) {
       await selectDevice(state.device.id);
+    } else if (old && state.device?.online && JSON.stringify(deviceServices(old)) !== JSON.stringify(deviceServices(state.device))) {
+      await selectDevice(state.device.id);
     } else if (old && state.device?.online && old.version !== state.device.version) {
       resetSessionActivity();
       void refreshSessionActivity(true);
@@ -547,10 +598,10 @@ function startEvents(deviceID) {
   const source = new EventSource("/api/devices/" + encodeURIComponent(deviceID) + "/events");
   state.source = source;
   source.addEventListener("opencode", (event) => {
-    if (state.source !== source || state.device?.id !== deviceID || document.hidden || state.passwordBusy) return;
+    if (state.source !== source || state.device?.id !== deviceID || state.service !== "opencode" || document.hidden || state.passwordBusy) return;
     clearTimeout(state.eventTimer);
     state.eventTimer = setTimeout(() => {
-      if (state.source !== source || state.device?.id !== deviceID || state.passwordBusy) return;
+      if (state.source !== source || state.device?.id !== deviceID || state.service !== "opencode" || state.passwordBusy) return;
       loadMessages().catch((e) => handleError(e, "workspace-notice"));
       void questionsView?.load();
       let payload;
@@ -586,11 +637,17 @@ function startEvents(deviceID) {
   };
 }
 
-async function selectDevice(id) {
+async function selectDevice(id, chosenService = null) {
   const scope = nextScope();
+  if ($("codex-create-dialog").open) $("codex-create-dialog").close();
   state.source?.close();
   state.source = null;
   state.device = availableDevices().find(device => device.id === id) || null;
+  const services = deviceServices(state.device);
+  const desired = chosenService || state.serviceChoices.get(id);
+  state.service = desired || services[0] || "opencode";
+  if (state.device) state.serviceChoices.set(id, state.service);
+  state.archived = false;
   state.project = null;
   state.projects = [];
   state.sessions = [];
@@ -622,9 +679,18 @@ async function selectDevice(id) {
     empty("This computer is offline.", "Start the MiniCodeBridge connector on this computer to access its OpenCode conversations.");
     return;
   }
-  empty("Opening your workspace…", message("Connecting to the OpenCode service on {name}.", { name: state.device.name }));
-  bindText($("sync-status"), "Connecting to OpenCode…");
-  try {
+  if (!services.includes(state.service)) {
+    empty("Service unavailable.", "Enable this service in the local MiniCodeBridge connector.");
+    return;
+  }
+  empty("Opening your workspace…", message("Connecting to {service} on {name}.", { service: state.service === "codex" ? "Codex" : "OpenCode", name: state.device.name }));
+  bindText($("sync-status"), state.service === "codex" ? "Connecting to Codex…" : "Connecting to OpenCode…");
+  if (state.service === "codex") {
+    const status = await relay({ service: "codex", method: "bridge/status", params: {} });
+    if (scope !== state.scope) return;
+    if (!status?.connected) throw new APIError("Codex is not connected. Start its local app server and check the connector configuration.", 503);
+    state.version = 3;
+  } else try {
     const info = await relay({ method: "GET", path: "/api/info", body: null });
     if (scope !== state.scope) return;
     // Older servers can serve their HTML web app for an unknown API path.
@@ -645,10 +711,10 @@ async function selectDevice(id) {
   state.projects = collectionPage(response).items.filter((project) => project && typeof project.id === "string");
   const select = $("project-select");
   select.replaceChildren(uiOption("Select a project", ""));
-  for (const project of state.projects) select.add(new Option(projectName(project), project.id));
+  for (const project of state.projects) select.add(project._codexScope ? uiOption(projectName(project), project.id) : new Option(displayProjectName(project), project.id));
   select.disabled = !state.projects.length;
-  bindText($("sync-status"), "OpenCode {version} · Connected", { version: state.version });
-  if (state.projects.length === 1) {
+  bindText($("sync-status"), state.version === 3 ? "Codex · Connected" : "OpenCode {version} · Connected", { version: state.version });
+  if (state.projects.length === 1 || state.version === 3) {
     select.value = state.projects[0].id;
     await selectProject(state.projects[0].id);
   } else {
@@ -667,7 +733,7 @@ async function refreshProjects() {
     state.projects = collectionPage(response).items.filter((project) => project && typeof project.id === "string");
     const select = $("project-select");
     select.replaceChildren(uiOption("Select a project", ""));
-    for (const project of state.projects) select.add(new Option(projectName(project), project.id));
+    for (const project of state.projects) select.add(project._codexScope ? uiOption(projectName(project), project.id) : new Option(displayProjectName(project), project.id));
     select.disabled = !state.projects.length;
     if (state.project) {
       const current = state.projects.find((project) => project.id === state.project.id);
@@ -702,7 +768,7 @@ async function selectProject(id) {
   $("new-chat-button").disabled = !state.project || !state.device?.online;
   renderSessions();
   if (!state.project) { empty("Choose a project.", "Select a project to browse its existing conversations."); return; }
-  empty("Loading conversations…", message("Reading the conversations in {name}.", { name: projectName(state.project) }));
+  empty("Loading conversations…", message("Reading the conversations in {name}.", { name: displayProjectName(state.project) }));
   await loadSessions();
   if (scope !== state.scope) return;
   empty(state.sessions.length || state.sessionCursor ? "Choose a conversation." : "Start a conversation.", state.sessions.length ? "Open an existing conversation from the sidebar, or start a new one in this project." : state.sessionCursor ? "No main conversations in the loaded pages. Load more conversations to continue." : "This project has no main conversations yet. Use the + button next to Conversations to create one.");
@@ -758,7 +824,7 @@ async function loadSessions(more = false) {
     // pages, with a bound and the original cursor available through Load more.
     for (let pageIndex = 0; pageIndex < wantedPages || (!foundMainSession && pageIndex < pageLimit); pageIndex += 1) {
       const response = await relay(operation(state.version, "sessions", {
-        projectID: state.project.id, directory: projectDirectory(state.project), cursor,
+        projectID: state.project.id, directory: projectDirectory(state.project), cursor, archived: state.archived,
       }));
       // Pagination may span a rename or model change in the serialized queue.
       // Never replace confirmed metadata with pages collected before that write.
@@ -822,12 +888,25 @@ async function selectSession(session) {
   state.modelError = "";
   resetConversation();
   state.session = session;
+  if (state.version === 3 && state.archived) {
+    state.session = { ...session, _codexAttached: false, _codexDirectInput: false };
+  } else if (state.version === 3) {
+    try {
+      const resumed = await relay(operation(3, "resume", { sessionID: session.id }));
+      if (scope !== state.scope) return;
+      state.session = { ...sessionInfo(resumed, session.id), _codexAttached: true };
+    } catch (error) {
+      if (scope !== state.scope) return;
+      state.session = { ...session, _codexDirectInput: false, _codexAttached: false };
+      handleError(error, "workspace-notice");
+    }
+  }
   syncQuestionsContext();
   $("workspace-empty").hidden = true;
   $("message-list").hidden = false;
   $("composer-form").hidden = false;
   rawText($("conversation-title"), session.title);
-  rawText($("conversation-context"), projectName(state.project) + " / " + state.device.name);
+  rawText($("conversation-context"), displayProjectName(state.project) + " / " + state.device.name + (state.service === "codex" ? " / Codex" : "") + (codexEnvironmentLabel(state.session) ? " / " + codexEnvironmentLabel(state.session) : ""));
   $("prompt-input").value = state.drafts.get(draftKey()) || "";
   $("refresh-chat-button").disabled = false;
   bindText($("sync-status"), "Loading messages…");
@@ -852,7 +931,7 @@ function syncQuestionsContext() {
 function renderMessages(older = false) {
   // V2 pages were requested newest first. Reverse the preserved server order,
   // rather than inventing an order for messages that share a timestamp.
-  const records = state.version === 2
+  const records = state.version !== 1
     ? [...state.messages.values()].reverse()
     : [...state.messages.values()].sort((a, b) => a.time - b.time);
   const serialized = JSON.stringify([getLanguage(), records]);
@@ -926,13 +1005,14 @@ async function refreshConversation() {
 }
 
 function updateComposer() {
-  const enabled = Boolean(state.session && state.device?.online && !state.device.revoked && state.version);
+  const connected = Boolean(state.session && state.device?.online && !state.device.revoked && state.version);
+  const enabled = connected && state.session._codexDirectInput !== false && (state.version !== 3 || state.session._codexAttached === true);
   $("composer-form").setAttribute("aria-busy", String(state.promptBusy));
   $("prompt-input").disabled = !enabled || state.sessionAction?.kind === "delete";
   $("send-button").disabled = !enabled || state.promptBusy || Boolean(state.modelBusy || state.sessionAction || state.exportBusy) || questionsView?.waiting() || state.uncertainModels.has(draftKey()) || !$("prompt-input").value.trim();
   $("abort-button").disabled = !enabled || Boolean(state.exportBusy);
-  $("new-chat-button").disabled = !state.project || !state.device?.online || state.creating || Boolean(state.exportBusy);
-  bindText($("composer-hint"), questionsView?.waiting() ? "Answer the pending question to continue." : state.promptBusy ? "Waiting for OpenCode to accept the message…" : enabled ? "Ctrl / ⌘ + Enter to send" : "Connect this computer to send a message.");
+  $("new-chat-button").disabled = !state.project || !state.device?.online || state.creating || Boolean(state.exportBusy) || (state.version === 3 && state.archived);
+  bindText($("composer-hint"), questionsView?.waiting() ? "Answer the pending question to continue." : state.promptBusy ? state.version === 3 ? "Waiting for Codex to accept the message…" : "Waiting for OpenCode to accept the message…" : enabled ? "Ctrl / ⌘ + Enter to send" : connected && state.version === 3 ? state.archived ? "Archived Codex history. Restore this conversation in Codex to continue it." : "History only. Open this conversation in Codex on the paired computer with its original environment, then select it here again." : "Connect this computer to send a message.");
   $("composer-hint").dataset.important = String(state.promptBusy || questionsView?.waiting() || !enabled);
   $("conversation-actions-menu").hidden = !state.session;
   for (const id of ["rename-session-button", "delete-session-button"]) {
@@ -942,7 +1022,7 @@ function updateComposer() {
   }
   bindText($("delete-session-button"), state.sessionAction?.kind === "delete" ? "Deleting…" : "Delete");
   $("export-session-button").hidden = !state.session;
-  $("export-session-button").disabled = !state.exportBusy && (!enabled || Boolean(state.sessionAction || state.modelBusy || state.promptBusy || state.creating));
+  $("export-session-button").disabled = !state.exportBusy && (!connected || Boolean(state.sessionAction || state.modelBusy || state.promptBusy || state.creating));
   bindText($("export-session-button"), state.exportBusy ? "Cancel export" : "Export JSON");
   renderModelPicker();
   workspaceLayout?.refreshComposer();
@@ -1016,7 +1096,7 @@ function conversationControlsAvailable() {
 }
 
 function modelScope() {
-  return state.device && state.project ? JSON.stringify([state.device.id, state.version, state.session?.directory || projectDirectory(state.project)]) : "";
+  return state.device && state.project ? JSON.stringify([state.device.id, state.version, state.project.id, state.session?.model?.providerID, state.session?.directory || projectDirectory(state.project)]) : "";
 }
 
 function availableModels() {
@@ -1024,7 +1104,7 @@ function availableModels() {
 }
 
 function chronologicalMessages() {
-  return state.version === 2
+  return state.version !== 1
     ? [...state.messages.values()].reverse()
     : [...state.messages.values()].sort((a, b) => a.time - b.time);
 }
@@ -1034,11 +1114,12 @@ function selectedModel() {
   if (state.uncertainModels.has(draftKey())) return null;
   if (state.modelBusy?.key === draftKey()) return state.modelBusy.model;
   if (state.version === 1) return state.modelChoices.get(draftKey()) || null;
+  if (state.version === 3 && state.modelChoices.has(draftKey())) return state.modelChoices.get(draftKey());
   return modelReference(state.version, state.session.model);
 }
 
 function modelLabel(model) {
-  if (!model) return t("OpenCode default");
+  if (!model) return t(state.version === 3 ? "Codex default" : "OpenCode default");
   const found = availableModels().find((item) => item.providerID === model.providerID && item.id === model.id);
   return (found?.name || model.id) + " · " + model.providerID + (model.variant ? " · " + model.variant : "");
 }
@@ -1052,7 +1133,7 @@ function renderModelPicker() {
   const stamp = JSON.stringify([modelScope(), state.modelsFor, state.modelsRevision, currentKey, state.version, uncertain, getLanguage()]);
   // Updating an open native select would interrupt keyboard/touch selection.
   if (select.dataset.optionsKey !== stamp && (document.activeElement !== select || state.modelBusy)) {
-    const placeholder = uiOption(uncertain ? "Model not confirmed" : "OpenCode default", "");
+    const placeholder = uiOption(uncertain ? "Model not confirmed" : state.version === 3 ? "Codex default" : "OpenCode default", "");
     placeholder.disabled = state.version === 2 && Boolean(current);
     select.replaceChildren(placeholder);
     const groups = new Map();
@@ -1092,10 +1173,10 @@ function renderModelPicker() {
   else if (uncertain) text = "The session model could not be confirmed. Refresh the conversation before sending a message.";
   else if (state.modelsBusy) text = "Loading models from this computer…";
   else if (state.modelError) text = state.modelError;
-  else if (current) text = state.version === 1 ? message("Selected for your next message · {model}", { model: modelLabel(current) }) : message("Session model · {model}", { model: modelLabel(current) });
+  else if (current) text = state.version === 1 || state.version === 3 ? message("Selected for your next message · {model}", { model: modelLabel(current) }) : message("Session model · {model}", { model: modelLabel(current) });
   else {
     const last = sessionModel(state.version, state.session, chronologicalMessages());
-    text = last ? message("OpenCode default · Last used: {model}", { model: modelLabel(last) }) : "OpenCode will choose its configured default model.";
+    text = last ? message(state.version === 3 ? "Codex default · Last used: {model}" : "OpenCode default · Last used: {model}", { model: modelLabel(last) }) : state.version === 3 ? "Codex will choose its configured default model." : "OpenCode will choose its configured default model.";
   }
   bindText(status, text);
   workspaceLayout?.refreshModelStatus();
@@ -1111,14 +1192,14 @@ async function loadModels(force = false) {
   renderModelPicker();
   try {
     const version = state.version;
-    const response = await relay(operation(version, "models", { directory: state.session.directory || projectDirectory(state.project) }), {
+    const response = await relay(operation(version, "models", { directory: state.session.directory || projectDirectory(state.project), providerID: state.session.model?.providerID }), {
       deviceID: state.device.id, signal: null,
     });
     if (modelScope() !== key) return;
     state.models = modelCatalog(version, response);
     state.modelsFor = key;
     state.modelsRevision += 1;
-    if (!state.models.some((model) => model.enabled !== false)) state.modelError = "No available models were reported. Configure a provider in local OpenCode, then refresh models.";
+    if (!state.models.some((model) => model.enabled !== false)) state.modelError = state.version === 3 ? "No available models were reported. Configure a provider in Codex on this computer, then refresh models." : "No available models were reported. Configure a provider in local OpenCode, then refresh models.";
   } catch (error) {
     if (modelScope() !== key || error.name === "AbortError" || error.status === 401) return;
     state.modelError = error.status === 403
@@ -1146,6 +1227,7 @@ async function loadSessionDetails(force = false) {
     if (scope !== state.scope || revision !== state.sessionRevision || state.session?.id !== id) return false;
     // A detail reply may update this record, but may never select another one.
     const current = sessionInfo(response, id);
+    if (state.version === 3) current._codexAttached = state.session._codexAttached === true;
     if (!isMainSession(current)) {
       state.sessions = state.sessions.filter((session) => session.id !== id);
       clearChildSelection();
@@ -1168,7 +1250,7 @@ async function loadSessionDetails(force = false) {
       resetConversation();
       state.sessions = state.sessions.filter((session) => session.id !== id);
       renderSessions();
-      empty("This conversation is no longer available.", "It may have been deleted in OpenCode. Choose another conversation from the sidebar.");
+      empty("This conversation is no longer available.", state.version === 3 ? "It may have been deleted in Codex. Choose another conversation from the sidebar." : "It may have been deleted in OpenCode. Choose another conversation from the sidebar.");
     } else if (!state.uncertainModels.has(key)) handleError(error, "workspace-notice");
     return false;
   } finally { if (state.detailBusy === pending) state.detailBusy = null; }
@@ -1199,7 +1281,7 @@ async function changeModel() {
   if (value && !model) { renderModelPicker(); return; }
   const chosen = model ? { id: model.id, providerID: model.providerID } : null;
   const key = draftKey();
-  if (state.version === 1) {
+  if (state.version === 1 || state.version === 3) {
     state.modelChoices.set(key, chosen);
     state.modelError = "";
     updateComposer();
@@ -1298,7 +1380,7 @@ async function deleteConversation() {
   const projectID = state.project.id;
   const version = state.version;
   const directory = target.directory || projectDirectory(state.project);
-  const approved = await confirmAction("Delete conversation?", message("Delete “{title}” and its child conversations from local OpenCode? This removes their chat history and cannot be undone.", { title: target.title }), "Delete conversation");
+  const approved = await confirmAction("Delete conversation?", message(state.version === 3 ? "Delete “{title}” from Codex? This removes its chat history and cannot be undone." : "Delete “{title}” and its child conversations from local OpenCode? This removes their chat history and cannot be undone.", { title: target.title }), "Delete conversation");
   if (!approved || scope !== state.scope || state.session?.id !== target.id || !state.device?.online || state.exportBusy) return;
   const pending = { kind: "delete", id: target.id };
   state.sessionAction = pending;
@@ -1315,9 +1397,9 @@ async function deleteConversation() {
     } while (removed.size !== count);
     nextScope();
     for (const id of removed) {
-      state.drafts.delete(deviceID + ":" + id);
-      state.modelChoices.delete(deviceID + ":" + id);
-      state.uncertainModels.delete(deviceID + ":" + id);
+      state.drafts.delete(draftKey(deviceID, id));
+      state.modelChoices.delete(draftKey(deviceID, id));
+      state.uncertainModels.delete(draftKey(deviceID, id));
     }
     resetConversation();
     state.sessions = state.sessions.filter((session) => !removed.has(session.id));
@@ -1332,25 +1414,38 @@ async function deleteConversation() {
   }
 }
 
-async function createConversation() {
+async function createConversation(localDirectory = null) {
   if (!state.project || state.creating || state.exportBusy) return;
+  if (state.version === 3 && typeof localDirectory !== "string") {
+    state.codexCreateTarget = { scope: state.scope, deviceID: state.device.id, projectID: state.project.id };
+    $("codex-create-directory").value = projectDirectory(state.project);
+    bindText($("codex-create-description"), "The new conversation will execute locally on {computer}. Enter a directory on that computer. Create remote conversations in Codex, then refresh this list.", { computer: state.device.name });
+    notice("codex-create-notice");
+    $("codex-create-dialog").showModal();
+    $("codex-create-directory").focus();
+    return;
+  }
+  if (state.version === 3 && (state.codexCreateTarget?.scope !== state.scope || state.codexCreateTarget.deviceID !== state.device.id || state.codexCreateTarget.projectID !== state.project.id)) return;
   const scope = state.scope;
   const deviceID = state.device.id;
   const projectID = state.project.id;
-  const command = operation(state.version, "create", { directory: projectDirectory(state.project) });
+  const codex = state.version === 3;
+  const command = operation(state.version, "create", { directory: state.version === 3 ? localDirectory : projectDirectory(state.project), projectID: state.project.id });
   state.creating = true;
+  if (codex) for (const control of $("codex-create-form").elements) control.disabled = true;
   updateComposer();
   try {
     const response = await relay(command, { deviceID, signal: null });
     invalidateSessionReads(deviceID, projectID);
     if (scope !== state.scope) return;
     const session = sessionInfo(response);
-    if (!isMainSession(session)) throw new Error("OpenCode returned a subconversation instead of a main conversation. Refresh the list before trying again.");
+    if (codex) $("codex-create-dialog").close();
+    if (!isMainSession(session)) throw new Error(codex ? "Codex returned a subconversation instead of a main conversation. Refresh the list before trying again." : "OpenCode returned a subconversation instead of a main conversation. Refresh the list before trying again.");
     state.sessions = [session, ...state.sessions.filter((current) => current.id !== session.id)];
     await selectSession(session);
     $("prompt-input").focus();
-  } catch (error) { handleError(error, "workspace-notice"); }
-  finally { state.creating = false; updateComposer(); }
+  } catch (error) { if (scope === state.scope) handleError(error, codex && $("codex-create-dialog").open ? "codex-create-notice" : "workspace-notice"); }
+  finally { state.creating = false; if (codex) for (const control of $("codex-create-form").elements) control.disabled = false; updateComposer(); }
 }
 
 function randomMessageID() {
@@ -1362,7 +1457,7 @@ function randomMessageID() {
 async function sendMessage(event) {
   event.preventDefault();
   const text = $("prompt-input").value;
-  if (!text.trim() || !state.session || state.promptBusy || state.modelBusy || state.sessionAction || state.exportBusy || questionsView?.waiting() || state.uncertainModels.has(draftKey()) || !state.device?.online) return;
+  if (!text.trim() || !state.session || state.promptBusy || state.modelBusy || state.sessionAction || state.exportBusy || questionsView?.waiting() || state.uncertainModels.has(draftKey()) || !state.device?.online || state.session._codexDirectInput === false || (state.version === 3 && state.session._codexAttached !== true)) return;
   const scope = state.scope;
   const deviceID = state.device.id;
   const key = draftKey();
@@ -1370,7 +1465,7 @@ async function sendMessage(event) {
   const messageID = state.retryCandidate?.key === key && state.retryCandidate.text === text ? state.retryCandidate.id : randomMessageID();
   const command = operation(state.version, "prompt", {
     sessionID: state.session.id, directory: state.session.directory || projectDirectory(state.project),
-    text, messageID, ...(state.version === 1 && state.modelChoices.get(key) ? { model: state.modelChoices.get(key) } : {}),
+    text, messageID, ...((state.version === 1 || state.version === 3) && state.modelChoices.get(key) ? { model: state.modelChoices.get(key) } : {}),
   });
   state.promptBusy = true;
   invalidateSessionActivity(activityTarget);
@@ -1383,7 +1478,7 @@ async function sendMessage(event) {
     if (scope !== state.scope) return;
     if ($("prompt-input").value === text) $("prompt-input").value = "";
     state.retryCandidate = null;
-    notice("workspace-notice", "OpenCode accepted your message. The conversation updates automatically.");
+    notice("workspace-notice", state.version === 3 ? "Codex accepted your message. The conversation updates automatically." : "OpenCode accepted your message. The conversation updates automatically.");
     await loadMessages();
   } catch (error) {
     if (scope !== state.scope) return;
@@ -1411,7 +1506,7 @@ async function abortConversation() {
       sessionID: state.session.id, directory: state.session.directory || projectDirectory(state.project),
     }), { deviceID: state.device.id, signal: null });
     if (scope !== state.scope) return;
-    notice("workspace-notice", "The stop request was accepted by OpenCode.");
+    notice("workspace-notice", state.version === 3 ? "The stop request was accepted by Codex." : "The stop request was accepted by OpenCode.");
     await loadMessages();
   } catch (error) {
     if (scope === state.scope) handleError(error, "workspace-notice");
@@ -1670,6 +1765,15 @@ function bindEvents() {
   });
   for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => showView(button.dataset.view));
   for (const id of ["add-computer-sidebar", "add-computer-button", "empty-add-button"]) $(id).addEventListener("click", openPairing);
+  $("codex-create-form").addEventListener("submit", event => { event.preventDefault(); createConversation($("codex-create-directory").value.trim()); });
+  $("codex-create-cancel").addEventListener("click", () => { if (!state.creating) $("codex-create-dialog").close(); });
+  $("codex-create-dialog").addEventListener("cancel", event => { if (state.creating) event.preventDefault(); });
+  $("codex-create-dialog").addEventListener("close", () => { state.codexCreateTarget = null; });
+  $("service-select").addEventListener("change", () => { selectDevice(state.device?.id || "", $("service-select").value).catch(error => handleError(error, "workspace-notice")); });
+  $("archived-sessions").addEventListener("change", () => {
+    state.archived = $("archived-sessions").checked;
+    selectProject(state.project?.id || "").catch(error => handleError(error, "workspace-notice"));
+  });
   $("device-select").addEventListener("change", (event) => selectDevice(event.target.value).catch((e) => handleError(e, "workspace-notice")));
   $("project-select").addEventListener("change", (event) => selectProject(event.target.value).catch((e) => handleError(e, "workspace-notice")));
   $("session-search").addEventListener("input", renderSessions);
@@ -1763,8 +1867,8 @@ async function start() {
   automationsView = createAutomationsView({ relay, confirm: confirmAction });
   monitoringView = createMonitoringView({ api });
   questionsView = createQuestionsView({ relay, confirm: confirmAction, onChange: () => { updateComposer(); updateSessionActivities(); },
-    onResolved: ({ deviceID }) => {
-      if (state.device?.id !== deviceID) return;
+    onResolved: ({ deviceID, version }) => {
+      if (state.device?.id !== deviceID || state.version !== version) return;
       void refreshSessionActivity(true);
       loadMessages().catch(error => handleError(error, "workspace-notice"));
     } });

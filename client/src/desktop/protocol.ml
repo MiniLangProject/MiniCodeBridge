@@ -4,7 +4,7 @@ package desktop.protocol
 import bridge.json as json
 import std.string as strings
 
-const MAX_LINE = 4096
+const MAX_LINE = 16384
 const MAX_PENDING = 65536
 
 function absoluteConfigPath(path)
@@ -72,11 +72,18 @@ function event(line)
   object = try(json.parse(strings.substr(line, len(prefix), len(line) - len(prefix))))
   if typeof(object) == "error" or not (object is json.Object) then return end if
   if kind == "snapshot" then
-    if len(object.keys) != 6 or typeof(json.get(object, "paired")) != "bool" or typeof(json.get(object, "password_saved")) != "bool" then return end if
+    if (len(object.keys) != 6 and len(object.keys) != 10) or typeof(json.get(object, "paired")) != "bool" or typeof(json.get(object, "password_saved")) != "bool" then return end if
     for each field in ["server_url", "opencode_url", "device_name", "password_env"]
       value = json.get(object, field)
       if typeof(value) != "string" or len(value) > 2048 then return end if
     end for
+    if len(object.keys) == 10 then
+      if typeof(json.get(object, "opencode_enabled")) != "bool" or typeof(json.get(object, "codex_enabled")) != "bool" then return end if
+      for each field in ["codex_executable", "codex_socket"]
+        value = json.get(object, field)
+        if typeof(value) != "string" or len(bytes(value)) > 4096 then return end if
+      end for
+    end if
     return [kind, object]
   end if
   if kind == "state" then

@@ -1,3 +1,5 @@
+import { codexOperation } from "./codex.mjs";
+export { deviceServices, executeCodex, codexActivity, codexEnvironmentLabel } from "./codex.mjs";
 /**
  * Small, explicit adapters for the OpenCode v1 and v2 HTTP contracts.
  * The bridge retains original IDs. It never creates an independent chat store.
@@ -52,7 +54,7 @@ export function sessionInfo(value, expectedID) {
 
 /** Sidebar membership uses ancestry, never titles or independent fork metadata. */
 export function isMainSession(session) {
-  return Boolean(session && !session.parentID && !session.parentId);
+  return Boolean(session && !session.parentID && !session.parentId && !session._codexIsChild);
 }
 
 /** A complete, validated status map; omission is interpreted only by its scope. */
@@ -113,6 +115,7 @@ export function messageInfo(entry, index = 0) {
     time: milliseconds(info.time?.created || info.createdAt || 0),
     parts,
     source: entry,
+    ...(entry?.codex ? { service: "codex" } : {}),
   };
 }
 
@@ -190,6 +193,7 @@ function query(path, values) {
 }
 
 export function operation(version, action, options = {}) {
+  if (version === 3) return codexOperation(action, options);
   if (version !== 1 && version !== 2) throw new Error("Select a connected OpenCode instance first.");
   const modern = version === 2;
   const prefix = modern ? "/api" : "";

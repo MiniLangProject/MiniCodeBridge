@@ -1,13 +1,13 @@
 # Linux systemd user service
 
-Connector **0.1.6** includes an installer for a **systemd user service**. The
+Connector **0.1.7** includes an installer for a **systemd user service**. The
 service runs the native MiniLang executable's existing `connect --config FILE`
 command as your ordinary Linux account. It uses your existing pairing identity
 and the same explicit local OpenCode endpoint you paired with. It neither
 starts another OpenCode backend nor copies its projects or conversations.
 
-For browser question/form replies, use connector **0.1.6** together with server
-**0.1.0.dev14**. Restart the upgraded connector with the existing configuration;
+For browser question/form replies, use connector **0.1.7** together with server
+**0.1.0.dev15**. Restart the upgraded connector with the existing configuration;
 pairing and local OpenCode authentication settings remain valid.
 
 The target remains Linux x64 with glibc, OpenSSL 3 (`libssl.so.3` and
@@ -24,8 +24,8 @@ compiler or Python runtime is needed to install it. Extract it, enter its
 top-level directory, and use the same commands as the repository layout:
 
 ```sh
-tar -xzf MiniCodeBridge-native0.1.6-linux-x64.tar.gz
-cd MiniCodeBridge-native0.1.6-linux-x64
+tar -xzf MiniCodeBridge-native0.1.7-linux-x64.tar.gz
+cd MiniCodeBridge-native0.1.7-linux-x64
 ./installers/linux/install.sh --binary "$PWD/client/build/minicodebridge-agent"
 ```
 
@@ -83,6 +83,50 @@ replace a token or contact the portal.
 Stop any previously launched foreground `connect` process before starting the
 service, so only one connector uses the pairing identity. Starting the service
 does not change the original OpenCode service's lifecycle or account.
+
+## Enable the existing Codex runtime
+
+Upgrade the portal to **0.1.0.dev15 before connector 0.1.7**. Older strict
+servers reject the new service capability hello. See [Codex compatibility](https://github.com/MiniLangProject/MiniCodeBridge/blob/main/docs/CODEX_COMPATIBILITY.md)
+for the experimental runtime target and exact local/remote history scope.
+
+Connector **0.1.7** and server **0.1.0.dev15** can expose OpenCode and Codex
+under the same paired computer. The bridge attaches to the existing Codex App
+Server through `codex app-server proxy`; it does not create another runtime.
+The installed Codex must support that command and the experimental project,
+thread, environment and question APIs. Start or open Codex locally under the
+same user first. A missing daemon is shown as unavailable without falling back
+to a new app server.
+
+Enable Codex on an already paired installation, then restart the bridge:
+
+```sh
+"$HOME/.local/bin/minicodebridge-agent" configure \
+  --codex --codex-executable "$(command -v codex)"
+systemctl --user restart minicodebridge-agent.service
+```
+
+This retains the existing device token, OpenCode URL and local password. Use
+an absolute path to the native Codex executable if its launcher depends on
+Node.js or a shell PATH unavailable to your user service. `--codex-socket
+/absolute/path/to/control.sock` selects a non-default existing control socket;
+use only the socket for the intended local Codex runtime. An empty socket
+setting uses Codex's own default. The executable and socket are configured
+locally and cannot be changed through the portal.
+
+Add `--no-opencode` to `configure` for a Codex-only computer; use
+`--enable-opencode` or `--opencode http://127.0.0.1:PORT` to enable it again.
+At least one service must remain enabled. `pair` accepts the same service
+options for a new computer, including `--codex --no-opencode` without an
+OpenCode endpoint. None of these settings logs the user into Codex.
+
+The portal can read the projects and persisted threads returned by that
+runtime. A thread with an unknown or unloaded execution environment stays
+readable, but must be opened locally in its intended Codex environment before
+it can be continued from the browser. The adapter verifies the observed
+working directory, selected environments and workspace roots before and after
+attachment. It does not expose unrelated ChatGPT website chats or treat a
+project's roots as an automatically selected remote execution target.
 
 ## Local OpenCode password
 
@@ -220,7 +264,7 @@ characters. An environment-file path cannot contain wildcard characters
 all paths. Literal dollar signs and percent signs are handled without shell
 or systemd variable expansion. None of the paths are evaluated as shell code.
 
-To upgrade, build connector 0.1.6 or later, then replace only the executable and
+To upgrade, build connector 0.1.7 or later, then replace only the executable and
 unit using the same account:
 
 ```sh

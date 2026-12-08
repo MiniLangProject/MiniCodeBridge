@@ -6,6 +6,7 @@ import std.string as strings
 import std.bytes as buffers
 import std.ds.list as lists
 import std.time as clock
+import bridge.process_io as childio
 
 const MAX_HEADERS = 65536
 const MAX_BODY = 4194304
@@ -22,6 +23,7 @@ struct Stream
   secure
   pending
   deadline
+  child = void
 end struct
 
 struct Response
@@ -214,6 +216,9 @@ function open(url, caFile, budget = 0)
 end function
 
 function close(stream)
+  if typeof(stream.child) != "void" then
+    childio.close(stream.child); stream.child = void; stream.socket = -1; return
+  end if
   if stream.socket == -1 then return end if
   if typeof(stream.secure) != "void" then tls.close(stream.secure) end if
   net.close(stream.socket); stream.socket = -1
@@ -240,6 +245,7 @@ function budgetTimeout(socket, milliseconds, reading)
 end function
 
 function send(stream, data)
+  if typeof(stream.child) != "void" then return childio.write(stream.child, data, stream.deadline) end if
   if stream.deadline > 0 then
     remaining = stream.deadline - clock.ticks()
     if remaining <= 0 then return fail("HTTP request deadline exceeded") end if
@@ -251,6 +257,7 @@ function send(stream, data)
 end function
 
 function rawRead(stream, count)
+  if typeof(stream.child) != "void" then return childio.read(stream.child, count, stream.deadline) end if
   if stream.deadline > 0 then
     remaining = stream.deadline - clock.ticks()
     if remaining <= 0 then return fail("HTTP request deadline exceeded") end if
@@ -423,7 +430,7 @@ function request(url, method, path, data, authorization, caFile, budget = 0)
   // Monitoring shares one small absolute connect+I/O budget. Ordinary relay
   // callers omit it and retain their existing connection and I/O deadlines.
   if budget > 0 then stream.deadline = deadline end if
-  wire = method + " " + path + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: MiniCodeBridge/0.1.6\r\n"
+  wire = method + " " + path + " HTTP/1.1\r\nHost: " + url.authority + "\r\nConnection: close\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nUser-Agent: MiniCodeBridge/0.1.7\r\n"
   if len(authorization) > 0 then wire = wire + "Authorization: " + authorization + "\r\n" end if
   wire = wire + "Content-Type: application/json\r\nContent-Length: " + len(bytes(data)) + "\r\n\r\n" + data
   dataBytes = bytes(wire); at = 0
