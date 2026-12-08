@@ -300,19 +300,23 @@ def test_relay_timeout_does_not_repeat_a_possibly_accepted_mutation(app, request
     assert not connection.pending
 
 
-def test_second_inflight_request_is_rejected_without_sending():
+def test_second_inflight_request_waits_without_sending():
     socket = FakeSocket()
     connection = AgentConnection("device1", socket)
     request = {"method": "GET", "path": "/api/project", "body": None}
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(connection.submit, request, 2)
         sent = socket.sent.get(timeout=1)
-        with pytest.raises(BridgeError) as rejected:
-            connection.submit(request, 2)
-        assert rejected.value.status == 429
-        assert socket.sent.empty()
+        second = pool.submit(connection.submit, request, 2)
+        with pytest.raises(queue.Empty):
+            socket.sent.get(timeout=0.05)
         connection.resolve({"type": "response", "id": sent["id"], "status": 200, "body": "[]"})
         assert first.result(timeout=1) == {"status": 200, "body": "[]"}
+        next_sent = socket.sent.get(timeout=1)
+        assert next_sent["id"] != sent["id"]
+        connection.resolve({"type": "response", "id": next_sent["id"], "status": 200, "body": "[]"})
+        assert second.result(timeout=1) == {"status": 200, "body": "[]"}
+    assert not connection.pending and not connection.waiting
 
 
 @pytest.mark.parametrize("request_value", [

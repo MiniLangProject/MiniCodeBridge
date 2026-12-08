@@ -12,7 +12,7 @@ by the OpenCode team or OpenAI.
 
 ## Development status
 
-The current server development version is `0.1.0.dev16`, with native connector
+The current server development version is `0.1.0.dev17`, with native connector
 `0.1.8`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,

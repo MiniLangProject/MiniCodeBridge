@@ -79,8 +79,11 @@ terminal input.
 One bridge RPC may be in flight per device in this version. The native connector
 uses bounded synchronous local HTTP requests; the single-request window ensures
 it can handle WebSocket Ping/Pong between them. Browser requests are serialized,
-and simultaneous requests from another browser may receive a retryable busy
-response. Mutations are never retried automatically.
+and the server keeps up to three additional callers in a FIFO for the current
+connection. Queueing, writer admission and the response use one monotonic
+deadline. Expired unsent work is removed; an active timeout closes the connection
+before queued work can proceed. Nothing carries over to a replacement socket.
+Mutations are never retried automatically.
 
 Separate global/per-user budgets bound live streams and outstanding HTTP relay
 waits in the supported 32-thread worker. The default 16 stream plus eight RPC

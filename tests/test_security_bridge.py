@@ -188,11 +188,11 @@ def test_revocation_before_final_dispatch_prevents_unsent_mutation():
     authorization = {"active": True}
 
     class PausedWriter:
-        def __enter__(self):
+        def acquire(self, timeout):
             reached.set()
-            assert resume.wait(2)
+            return resume.wait(timeout)
 
-        def __exit__(self, *_args):
+        def release(self):
             pass
 
     connection.send_lock = PausedWriter()

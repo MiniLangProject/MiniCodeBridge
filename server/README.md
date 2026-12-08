@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev16` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev17` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -24,6 +24,14 @@ parallel conversation or automatically replaying an uncertain answer.
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
 remains the source of truth for projects, sessions, messages, and execution.
+
+## Concurrent browser requests in 0.1.0.dev17
+
+Overlapping requests from multiple browser tabs or a reloaded page now wait in
+a bounded queue for the same live connector. The one-request native wire window
+is retained. Temporary workspace read errors disappear only after the same
+resource recovers; action warnings and uncertain mutation delivery are preserved.
+This is a server/browser update and requires no connector replacement or pairing.
 
 ## Interface in 0.1.0.dev16
 
@@ -99,9 +107,13 @@ be supported correctly. Persistent browser sessions, accounts, and device
 credential hashes, login-throttle windows and mutation audits live in SQLite.
 
 This version allows one in-flight RPC per device because the native connector
-processes local HTTP requests synchronously. The browser serializes its own
-requests; a simultaneous request from another browser receives HTTP 429. This
-keeps WebSocket Ping/Pong responsive and does not limit OpenCode's own background
+processes local requests synchronously. The browser serializes its own requests;
+the server admits up to three additional callers to a bounded FIFO for the
+same live connection. Concurrent browser tabs therefore wait their turn instead
+of immediately receiving HTTP 429. The existing global and per-user RPC budgets
+still apply. Queueing, writer admission and the response share one deadline;
+expired unsent work is removed and never replayed after reconnect. This keeps
+WebSocket Ping/Pong responsive and does not limit OpenCode's own background
 execution to the lifetime of an HTTP request.
 
 | Environment variable | Purpose |
@@ -608,13 +620,14 @@ WebSocket Ping/Pong; the server sends protocol pings every 25 seconds.
 - Outbound OpenCode JSON request body: at most 1 MiB.
 - Inbound OpenCode response body: at most 4 MiB, also subject to envelope size.
 - Event payload: at most 1 MiB.
-- Pending requests: at most one per connected device.
+- Requests sent to a connector: at most one per connected device.
+- Additional callers waiting for that connection: at most three, in FIFO order.
 - Combined live SSE/WebSocket streams: at most 16 globally and 8 per user.
 - Agent handshakes: at most 2 per device, including a replacing connection.
 - Waiting relay HTTP requests: at most 8 globally and 4 per user.
 - Browser event subscribers: at most 8 per device, with 32 queued events and
   4 MiB serialized payload per subscriber; either bound triggers resync.
-- Default RPC response deadline: 30 seconds.
+- Default total RPC deadline: 30 seconds, including queue and writer waits.
 
 JSON body reads and login/logout form reads share the relay-wait budget, with
 admission before reading. This prevents a slow upload from bypassing the wait
@@ -622,14 +635,17 @@ limit. API CSRF checks use only the header, so an unauthenticated or invalid-CSR
 API request cannot force form-body parsing. Login/logout retain their form-token
 support.
 
-A timeout or lost connection can leave delivery **unknown**. An accepted local
+A timeout before dispatch rejects and removes the unsent operation. A timeout
+after dispatch or a lost connection can leave delivery **unknown**. An accepted local
 prompt may continue running, and a model change, rename or deletion may already
 have taken effect. Neither the server nor the connector automatically resends
 mutations. Read the actual OpenCode state before deciding whether to submit an
 operation again. The current server does not persist or replay pending RPCs
 across a restart.
 
-Revocation closes the registered connection and wakes pending requests.
+Revocation closes the registered connection and wakes pending and queued requests.
+An active response timeout also closes that connection before any queued work
+can be sent behind an operation whose delivery is unknown.
 Authorization is checked again after a writer wait, at final dispatch admission.
 It prevents new authorized work; it cannot undo a command already admitted or
 accepted by OpenCode. Closing a browser likewise does not request abortion of

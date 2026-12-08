@@ -344,6 +344,10 @@ def test_monitor_dispatch_is_rate_gated_and_never_competes_with_existing_chat_or
         connection.pending["chat"] = Pending()
         assert not monitor.request(authorize(connection), timestamp=100)
         connection.pending.clear()
+        connection.waiting.append("waiting-chat")
+        assert not monitor.request(authorize(connection), timestamp=100)
+        assert socket.sent.empty(), "monitoring must not overtake queued chat work"
+        connection.waiting.clear()
         with connection.send_lock:
             assert not monitor.request(authorize(connection), timestamp=100)
         assert monitor.request(authorize(connection), timestamp=100)

@@ -304,9 +304,11 @@ All browser requests to one computer share a serial queue. A read that becomes
 stale while waiting is discarded before dispatch. A request already sent keeps
 its queue slot until the transport finishes, because changing the selected
 conversation cannot cancel a request already running on the computer. Mutations
-are sent once and are never automatically replayed. The initial native connector
-handles one request at a time; a competing browser can receive a busy response
-and must try the action again explicitly.
+are sent once and are never automatically replayed. The native connector handles
+one request at a time. Server `0.1.0.dev17` admits up to three additional callers
+to a FIFO on the current live connection, so competing browsers normally wait
+their turn. Queue capacity and the overall RPC deadline remain bounded; expired
+unsent work is rejected, and nothing is replayed after a connection replacement.
 
 Session metadata reads also capture a mutation revision. A successful rename,
 model change, creation or deletion in the current computer/project advances that

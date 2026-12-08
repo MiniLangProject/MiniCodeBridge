@@ -1,7 +1,7 @@
 # Bridge protocol v1
 
 This document defines the connector wire contract used by server
-`0.1.0.dev16` and native connector `0.1.8`. All internet-facing
+`0.1.0.dev17` and native connector `0.1.8`. All internet-facing
 requests use HTTPS and WSS with certificate and hostname verification. Explicit
 loopback HTTP is allowed only for development.
 
@@ -504,13 +504,17 @@ payloads retain the actual upstream OpenCode format.
 
 - An offline device is not a request queue.
 - Requests and responses have finite size and time limits.
-- The initial connector permits one in-flight request per device. The browser
-  serializes its requests; another simultaneous caller receives HTTP 429 rather
-  than adding work that could starve the connector's Ping/Pong processing.
+- The connector permits one in-flight request per device. The browser serializes
+  its requests. The server admits up to three additional callers to a bounded
+  FIFO for that live connection, within the global/per-user request budgets.
+  Queueing, writer admission and the response share one monotonic deadline
+  (30 seconds by default); expired unsent work is removed before dispatch.
+  Queue overflow or admission expiry returns HTTP 429 without sending the work.
 - Unknown, expired and mismatched response IDs are not accepted as a result.
-- Revocation closes the connection and wakes pending requests.
-- A timeout means the outcome may be unknown; it is not permission to resend a
-  mutating request.
+- Revocation closes the connection and wakes pending and queued requests.
+- A timeout after dispatch means the outcome may be unknown; it is not
+  permission to resend a mutating request. The connection is closed before
+  queued work can proceed. Unsent work is never moved to a replacement socket.
 - The first protocol does not promise exactly-once execution across crashes.
 
 The supported 32-thread server admits at most 16 combined SSE/WebSocket streams

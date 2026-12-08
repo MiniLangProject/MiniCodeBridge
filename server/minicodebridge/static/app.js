@@ -12,6 +12,9 @@ import { t, getLocale, getLanguage, bindText, message } from "./i18n.mjs";
 
 const $ = (id) => document.getElementById(id);
 const requestQueue = new DeviceRequestQueue();
+const workspaceReadFailures = new WeakMap();
+let workspaceReadNotice = null;
+let workspaceNoticeRevision = 0;
 const ACTIVITY_POLL_MS = 4000;
 const ACTIVITY_TTL_MS = 20000;
 const ACTIVITY_DIRECTORY_BUDGET = 4;
@@ -91,6 +94,7 @@ function dateLabel(value, detailed = false) {
 }
 
 function notice(id, message = "", tone = "") {
+  if (id === "workspace-notice") { workspaceReadNotice = null; workspaceNoticeRevision += 1; }
   const target = $(id);
   bindText(target, message);
   target.hidden = !message;
@@ -191,10 +195,44 @@ async function relay(command, { deviceID = state.device?.id, signal = state.read
   }, signal);
 }
 
+function workspaceReadContext() {
+  return JSON.stringify([state.scope, state.device?.id, state.service, state.version,
+    state.project?.id, state.project ? projectDirectory(state.project) : "", state.session?.id,
+    state.session?.directory || (state.project ? projectDirectory(state.project) : "")]);
+}
+
+function workspaceRead(resource, page = null) {
+  const context = workspaceReadContext();
+  return { context, key: JSON.stringify([context, resource, page]), noticeRevision: workspaceNoticeRevision };
+}
+
+function failedWorkspaceRead(error, read) {
+  if ([429, 502, 503, 504].includes(error?.status)) workspaceReadFailures.set(error, read);
+  return error;
+}
+
+function completedWorkspaceRead(read) {
+  // Only a successful refresh of the failed resource owns its error banner.
+  // Other reads must not dismiss a mutation warning or a newer user notice.
+  if (read.context === workspaceReadContext() && workspaceReadNotice?.key === read.key) notice("workspace-notice");
+}
+
 function handleError(error, location = "global-notice") {
   if (error?.name === "AbortError" || error?.status === 401) return;
+  const read = workspaceReadFailures.get(error);
+  if (read && read.context !== workspaceReadContext()) return;
+  // Preserve action warnings/errors and feedback newer than this read. An old
+  // success notice must not hide a genuine failure of a later refresh.
+  if (read && location === "workspace-notice" && !workspaceReadNotice) {
+    const banner = $("workspace-notice");
+    if (!banner.hidden && (read.noticeRevision !== workspaceNoticeRevision
+      || banner.classList.contains("notice-warning") || banner.classList.contains("notice-error"))) return;
+  }
   if (location === "global-notice") announce(error.translation || error.message || "Something went wrong.");
-  else notice(location, error.translation || error.message || "Something went wrong.", "error");
+  else {
+    notice(location, error.translation || error.message || "Something went wrong.", "error");
+    if (location === "workspace-notice" && read) workspaceReadNotice = read;
+  }
 }
 
 function draftKey(deviceID = state.device?.id, sessionID = state.session?.id) {
@@ -730,6 +768,7 @@ async function refreshProjects() {
   const scope = state.scope;
   if (state.projectsBusy === scope) return;
   state.projectsBusy = scope;
+  const read = workspaceRead("projects");
   try {
     const response = await relay(operation(state.version, "projects"));
     if (scope !== state.scope) return;
@@ -746,6 +785,10 @@ async function refreshProjects() {
       $("project-path").textContent = projectDirectory(current);
       $("project-path").title = projectDirectory(current);
     }
+    completedWorkspaceRead(read);
+  } catch (error) {
+    if (scope !== state.scope) return;
+    throw failedWorkspaceRead(error, read);
   } finally { if (state.projectsBusy === scope) state.projectsBusy = null; }
 }
 
@@ -811,6 +854,7 @@ async function loadSessions(more = false) {
   const revision = state.sessionRevision;
   if (state.sessionsBusy === scope) return;
   state.sessionsBusy = scope;
+  const read = workspaceRead("sessions", more ? ["more", state.sessionCursor] : ["current", state.sessionPages]);
   $("more-sessions").disabled = true;
   try {
     const merged = more ? new Map(state.sessions.filter(isMainSession).map((session) => [session.id, session])) : new Map();
@@ -863,10 +907,11 @@ async function loadSessions(more = false) {
     }
     renderSessions();
     updateComposer();
+    completedWorkspaceRead(read);
     void refreshSessionActivity();
   } catch (error) {
     if (scope !== state.scope || revision !== state.sessionRevision) return;
-    throw error;
+    throw failedWorkspaceRead(error, read);
   } finally {
     if (state.sessionsBusy === scope) {
       state.sessionsBusy = null;
@@ -960,6 +1005,7 @@ async function loadMessages(older = false) {
   const scope = state.scope;
   if (state.messagesBusy === scope) return;
   state.messagesBusy = scope;
+  const read = workspaceRead("messages", older ? ["older", state.messageCursor] : ["current", state.messagePages]);
   $("older-messages").disabled = true;
   try {
     const merged = older ? new Map(state.messages) : new Map();
@@ -992,6 +1038,10 @@ async function loadMessages(older = false) {
     renderModelPicker();
     state.lastUpdated = Date.now();
     bindText($("sync-status"), "Updated {time}", { time: new Date(state.lastUpdated).toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
+    completedWorkspaceRead(read);
+  } catch (error) {
+    if (scope !== state.scope) return;
+    throw failedWorkspaceRead(error, read);
   } finally {
     if (state.messagesBusy === scope) state.messagesBusy = null;
     $("older-messages").disabled = false;
@@ -1002,7 +1052,6 @@ async function refreshConversation() {
   if (!state.session) return;
   void refreshSessionActivity(true);
   void questionsView?.load();
-  if (!state.exportBusy) notice("workspace-notice");
   // Both reads replace their local snapshot while keeping drafts/disclosures.
   await loadSessionDetails(true);
   await loadMessages();
@@ -1222,6 +1271,7 @@ async function loadSessionDetails(force = false) {
   if (!force && state.detailBusy?.scope === scope) return false;
   const pending = { scope };
   state.detailBusy = pending;
+  const read = workspaceRead("session-details");
   const id = state.session.id;
   const key = draftKey();
   try {
@@ -1244,6 +1294,7 @@ async function loadSessionDetails(force = false) {
     rawText($("conversation-title"), current.title);
     renderSessions();
     updateComposer();
+    completedWorkspaceRead(read);
     void refreshSessionActivity();
     if (state.modelsFor !== modelScope()) await loadModels();
     return true;
@@ -1255,7 +1306,7 @@ async function loadSessionDetails(force = false) {
       state.sessions = state.sessions.filter((session) => session.id !== id);
       renderSessions();
       empty("This conversation is no longer available.", "Refresh the conversation list.");
-    } else if (!state.uncertainModels.has(key)) handleError(error, "workspace-notice");
+    } else if (!state.uncertainModels.has(key)) handleError(failedWorkspaceRead(error, read), "workspace-notice");
     return false;
   } finally { if (state.detailBusy === pending) state.detailBusy = null; }
 }

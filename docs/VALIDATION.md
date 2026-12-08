@@ -4,6 +4,56 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Concurrent browser relay requests and error recovery — 2026-12-08
+
+Server **0.1.0.dev17** fixes normal overlap being rejected immediately with
+`Device has too many pending requests.` The previous behavior was reproduced
+against the unmodified relay: while one status read waited for its response,
+a second question read received HTTP 429. No leaked pending entry was needed.
+Independent browser tabs, or a new page while an old server request is still
+running, can produce this overlap. This reproduces the code path, not the exact
+caller combination on the user's production server.
+
+The server now keeps one on-wire request and at most three unsent FIFO waiters
+per live connector. Queueing, writer admission and the response share one
+monotonic deadline. Authorization is checked at dispatch. Admission expiry
+rejects unsent work; an active timeout closes the connection atomically before
+queued work can proceed. A replacement socket inherits no requests, and
+possibly accepted mutations are never replayed. Monitoring gives waiting
+interactive work priority. Global/per-user request budgets remain unchanged.
+
+The browser removes a temporary workspace read error only when the same
+resource, page and computer/service/project/session context recovers. It keeps
+newer action feedback and mutation warnings. An older success notice does not
+hide a subsequent genuine read failure. Refresh does not assert that a mutation
+with unknown delivery completed, and does not resend it.
+
+Executed checks:
+
+- **719 server tests passed; four native integration tests skipped** because
+  no native executable was supplied in this environment. The full server suite
+  includes the **12 new queue regression cases** and the targeted 172-test run;
+  these counts are not added together. Coverage includes FIFO/overflow,
+  OpenCode/Codex sharing, total deadlines, revocation after waiting, connection
+  replacement, late replies, send failure, wakeup before a blocking close,
+  unsent-mutation audit outcomes and two authenticated Flask browser sessions
+  with foreign-owner denial. The monitoring priority regression also passed.
+- **288 JavaScript/DOM tests passed**, including **18 new recovery cases** for
+  resource/context/pagination boundaries, late reads, notice priority,
+  `mutation unknown → failed poll → successful poll`, retained drafts, old
+  success messages followed by real failures, Codex and authorization errors.
+- All **57 application files** in the built wheel match source. All **42 static
+  HTTP resources** match the packaged bytes. The application imported from the
+  extracted wheel passed health/version and English/German login rendering;
+  the wheel CRC and SHA-256 checksum passed.
+- Independent read-only review of the final relay and browser changes found
+  no remaining functional or security issues.
+
+Native connector **0.1.8**, wire envelopes, pairing and configuration storage are
+unchanged. No connector rebuild, actual Windows execution, live-account test or
+production deployment is claimed for this server/browser fix. DOM fixtures
+are not a visual browser acceptance test.
+
 ## Settings layout and web copy cleanup — 2026-12-08
 
 Server **0.1.0.dev16** replaces the two-column promotional login screen with

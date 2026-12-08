@@ -349,7 +349,7 @@ class MonitorChannel:
             return False
         try:
             with self.bridge.lock, self.connection.lock:
-                if not self._current() or self.connection.pending or not authorize():
+                if not self._current() or self.connection.pending or self.connection.waiting or not authorize():
                     return False
                 if self.pending is not None and now - self.pending[1] < REQUEST_TIMEOUT:
                     return False

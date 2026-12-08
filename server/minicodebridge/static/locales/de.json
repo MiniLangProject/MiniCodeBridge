@@ -345,6 +345,7 @@
   "A model reference with id, providerID and optional variant is required.": "Eine Modellreferenz mit id, providerID und optional variant wird benötigt.",
   "Device is offline.": "Der Rechner ist offline.",
   "Device has too many pending requests.": "Für den Rechner sind zu viele Anfragen offen.",
+  "Device request timed out before delivery.": "Die Wartezeit ist abgelaufen. Die Anfrage wurde nicht an den Rechner gesendet.",
   "Device disconnected before delivery.": "Der Rechner wurde vor der Zustellung getrennt.",
   "Device connection failed; delivery may be unknown.": "Die Rechnerverbindung ist fehlgeschlagen; die Zustellung ist möglicherweise unklar.",
   "Device response timed out. Delivery is unknown; inspect the chat before retrying.": "Zeitüberschreitung bei der Antwort des Rechners. Die Zustellung ist unklar; prüfe den Chat vor einem erneuten Versuch.",

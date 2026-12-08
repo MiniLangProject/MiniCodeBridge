@@ -11,7 +11,9 @@ import math
 import queue
 import re
 import threading
+import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlsplit
@@ -23,6 +25,7 @@ MAX_EVENT = 1024 * 1024
 # The initial native connector executes one local HTTP request at a time.
 # Bound the in-flight window so queued RPC frames cannot starve WS Ping/Pong.
 MAX_PENDING = 1
+MAX_WAITING = 3
 MAX_SUBSCRIBERS = 8
 MAX_QUEUED_EVENT_BYTES = 4 * 1024 * 1024
 MAX_ANSWER_TEXT = 65536
@@ -343,21 +346,47 @@ class AgentConnection:
         self.socket = socket
         self.services = frozenset(services)
         self.lock = threading.RLock()
+        self.changed = threading.Condition(self.lock)
         self.send_lock = threading.Lock()
         self.pending: dict[str, Pending] = {}
+        self.waiting: deque[object] = deque()
         self.closed = False
 
     def submit(self, request: dict, timeout: float, before_send=None) -> dict:
+        # Waiting is local to this live connection and consumes the caller's
+        # existing deadline. Only the FIFO head can become an on-wire request.
+        # A replacement connection never inherits work from this queue.
+        deadline = time.monotonic() + timeout
         request_id = uuid.uuid4().hex
         item = Pending()
-        with self.lock:
+        ticket = object()
+        with self.changed:
             if self.closed:
                 raise BridgeError("Device is offline.")
-            if len(self.pending) >= MAX_PENDING:
+            if len(self.waiting) >= MAX_WAITING:
                 raise BridgeError("Device has too many pending requests.", 429)
-            self.pending[request_id] = item
+            self.waiting.append(ticket)
+            try:
+                while True:
+                    if self.closed:
+                        raise BridgeError("Device disconnected before delivery.")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise BridgeError("Device request timed out before delivery.", 429)
+                    if self.waiting[0] is ticket and len(self.pending) < MAX_PENDING:
+                        self.waiting.popleft()
+                        self.pending[request_id] = item
+                        break
+                    self.changed.wait(remaining)
+            finally:
+                if ticket in self.waiting:
+                    self.waiting.remove(ticket)
+                    self.changed.notify_all()
         try:
-            with self.send_lock:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not self.send_lock.acquire(timeout=remaining):
+                raise BridgeError("Device request timed out before delivery.", 429)
+            try:
                 # Authorization can change while a writer is queued. Admit at
                 # the final dispatch boundary, not only when choosing a link.
                 if before_send is not None:
@@ -365,26 +394,40 @@ class AgentConnection:
                 with self.lock:
                     if self.closed:
                         raise BridgeError("Device disconnected before delivery.")
-                self.socket.send(json.dumps({"type": "request", "id": request_id, **request}))
-        except Exception as exc:
-            with self.lock:
+                    if time.monotonic() >= deadline:
+                        raise BridgeError("Device request timed out before delivery.", 429)
+                try:
+                    self.socket.send(json.dumps({"type": "request", "id": request_id, **request}))
+                except Exception as exc:
+                    self.close("Device connection failed; delivery may be unknown.")
+                    raise BridgeError("Device connection failed; delivery may be unknown.", delivery_unknown=True) from exc
+            finally:
+                self.send_lock.release()
+            item.ready.wait(max(0.0, deadline - time.monotonic()))
+            with self.changed:
+                # Decide response versus timeout under the same lock as
+                # resolve/close. Never release the wire slot before poisoning
+                # a timed-out link: the native operation may still be running.
+                timed_out = not item.ready.is_set()
+                if timed_out:
+                    close_socket = self._close_locked("Device response timed out; delivery may be unknown.")
+                else:
+                    close_socket = False
+            if timed_out:
+                if close_socket:
+                    self._close_socket("Device response timed out; delivery may be unknown.")
+                raise BridgeError(
+                    "Device response timed out. Delivery is unknown; inspect the chat before retrying.",
+                    504,
+                    delivery_unknown=True,
+                )
+            if item.error:
+                raise BridgeError(item.error, delivery_unknown=True)
+            return item.response
+        finally:
+            with self.changed:
                 self.pending.pop(request_id, None)
-            if isinstance(exc, BridgeError):
-                raise
-            self.close("Device connection failed; delivery may be unknown.")
-            raise BridgeError("Device connection failed; delivery may be unknown.", delivery_unknown=True) from exc
-        completed = item.ready.wait(timeout)
-        with self.lock:
-            self.pending.pop(request_id, None)
-        if not completed:
-            raise BridgeError(
-                "Device response timed out. Delivery is unknown; inspect the chat before retrying.",
-                504,
-                delivery_unknown=True,
-            )
-        if item.error:
-            raise BridgeError(item.error, delivery_unknown=True)
-        return item.response
+                self.changed.notify_all()
 
     def resolve(self, message: dict) -> None:
         request_id, status, body = message.get("id"), message.get("status"), message.get("body")
@@ -400,20 +443,30 @@ class AgentConnection:
                 item.response = {"status": status, "body": body}
                 item.ready.set()
 
-    def close(self, reason: str) -> None:
-        with self.lock:
-            if self.closed:
-                return
-            self.closed = True
-            for item in self.pending.values():
-                item.error = reason
-                item.ready.set()
-            self.pending.clear()
+    def _close_locked(self, reason: str) -> bool:
+        if self.closed:
+            return False
+        self.closed = True
+        for item in self.pending.values():
+            item.error = reason
+            item.ready.set()
+        self.pending.clear()
+        self.waiting.clear()
+        self.changed.notify_all()
+        return True
+
+    def _close_socket(self, reason: str) -> None:
         try:
             # Do not wait for a blocked writer before waking pending callers.
             self.socket.close(reason=1008, message=reason[:100])
         except Exception:
             pass
+
+    def close(self, reason: str) -> None:
+        with self.changed:
+            close_socket = self._close_locked(reason)
+        if close_socket:
+            self._close_socket(reason)
 
 
 class EventQueue(queue.Queue):
