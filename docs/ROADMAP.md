@@ -77,7 +77,9 @@
 
 ## Later
 
-- PostgreSQL and shared routing for multiple server workers.
+- Shared routing for multiple server workers; MySQL storage alone does not
+  provide a shared live connector registry. PostgreSQL would be an additional
+  database backend beyond the implemented MySQL and legacy SQLite support.
 - Optional offline read cache with retention controls.
 - Additional access roles and explicit sharing of devices.
 - Optional second-factor authentication and expanded audit views.

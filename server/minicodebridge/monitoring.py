@@ -1,7 +1,7 @@
 """Bounded, owner-scoped host telemetry; no transcripts or executable commands.
 
 Collection runs in each existing connector receive loop. It has no additional
-thread or RPC slot and never retries a chat mutation. SQLite failures degrade
+thread or RPC slot and never retries a chat mutation. Database failures degrade
 monitoring alone, with an explicit persistent gap marker on the next write.
 """
 
@@ -10,10 +10,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sqlite3
 import threading
 import time
 import uuid
+
+from . import db
 
 
 INTERVAL_SECONDS = 15
@@ -26,6 +27,7 @@ MAX_HISTORY_SAMPLE_BYTES = 16 * 1024
 MAX_LATEST_ROWS = 512
 MAX_HISTORY_ROWS = 100000
 MAX_HISTORY_BYTES = 128 * 1024 * 1024
+PRUNE_BATCH_SIZE = 256
 MAX_SAFE_INTEGER = 9007199254740991
 ERROR_CODES = frozenset({
     "cpu_warming_up", "cpu_unavailable", "cpu_scope_unsupported",
@@ -182,14 +184,34 @@ class MonitoringStore:
         self.degraded = False
 
     def _connect(self):
-        connection = sqlite3.connect(self.path, timeout=0.1)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        return connection
+        return db.connect(self.path, timeout=0.1)
 
     def _fail(self):
         with self.lock:
             self.degraded = True
+
+    @staticmethod
+    def _prune_history(connection, totals):
+        count, payload_bytes = map(int, totals)
+        # A normal capture exceeds a budget by at most one sample. Walk the
+        # expiry index only as far as the oldest records that must be removed;
+        # a window over all 100,000 rows can exceed the capture socket timeout.
+        while count > MAX_HISTORY_ROWS or payload_bytes > MAX_HISTORY_BYTES:
+            rows = connection.execute(
+                "SELECT id,payload_bytes FROM monitoring_history ORDER BY timestamp,id LIMIT ?",
+                (PRUNE_BATCH_SIZE,),
+            ).fetchall()
+            if not rows:
+                break
+            identifiers = []
+            for row in rows:
+                if count <= MAX_HISTORY_ROWS and payload_bytes <= MAX_HISTORY_BYTES:
+                    break
+                identifiers.append(row["id"])
+                count -= 1
+                payload_bytes -= row["payload_bytes"]
+            parameters = ",".join("?" for _ in identifiers)
+            connection.execute(f"DELETE FROM monitoring_history WHERE id IN ({parameters})", identifiers)
 
     def record(self, device_id, sample, *, timestamp=None):
         payload = validate_sample(sample)
@@ -208,39 +230,38 @@ class MonitoringStore:
                        WHERE d.id=? AND d.revoked_at IS NULL AND u.active=1""", (device_id,),
                 ).fetchone() is None:
                     return False
-                connection.execute(
-                    """INSERT INTO monitoring_latest(device_id,received_at,payload) VALUES(?,?,?)
-                       ON CONFLICT(device_id) DO UPDATE SET received_at=excluded.received_at,payload=excluded.payload""",
-                    (device_id, timestamp, payload),
-                )
-                connection.execute(
-                    """INSERT INTO monitoring_history(device_id,timestamp,minute,payload,payload_bytes) VALUES(?,?,?,?,?)
-                       ON CONFLICT(device_id,minute) DO UPDATE SET timestamp=excluded.timestamp,
-                       payload=excluded.payload,payload_bytes=excluded.payload_bytes""",
-                    (device_id, timestamp, timestamp // 60, history, size),
-                )
+                if connection.dialect == "mysql":
+                    latest_statement = """INSERT INTO monitoring_latest(device_id,received_at,payload)
+                                          VALUES(?,?,?) AS incoming ON DUPLICATE KEY UPDATE
+                                          received_at=incoming.received_at,payload=incoming.payload"""
+                    history_statement = """INSERT INTO monitoring_history(device_id,timestamp,minute,payload,payload_bytes)
+                                           VALUES(?,?,?,?,?) AS incoming ON DUPLICATE KEY UPDATE timestamp=incoming.timestamp,
+                                           payload=incoming.payload,payload_bytes=incoming.payload_bytes"""
+                else:
+                    latest_statement = """INSERT INTO monitoring_latest(device_id,received_at,payload) VALUES(?,?,?)
+                                          ON CONFLICT(device_id) DO UPDATE SET
+                                          received_at=excluded.received_at,payload=excluded.payload"""
+                    history_statement = """INSERT INTO monitoring_history(device_id,timestamp,minute,payload,payload_bytes)
+                                           VALUES(?,?,?,?,?) ON CONFLICT(device_id,minute) DO UPDATE SET timestamp=excluded.timestamp,
+                                           payload=excluded.payload,payload_bytes=excluded.payload_bytes"""
+                connection.execute(latest_statement, (device_id, timestamp, payload))
+                connection.execute(history_statement, (device_id, timestamp, timestamp // 60, history, size))
                 connection.execute("DELETE FROM monitoring_latest WHERE received_at<?", (timestamp - RETENTION_SECONDS,))
                 connection.execute(
                     """DELETE FROM monitoring_latest WHERE device_id IN (
-                       SELECT device_id FROM monitoring_latest ORDER BY received_at DESC,device_id DESC LIMIT -1 OFFSET ?)
-                    """, (MAX_LATEST_ROWS,),
+                       SELECT device_id FROM (
+                         SELECT device_id,ROW_NUMBER() OVER (ORDER BY received_at DESC,device_id DESC) AS sample_rank
+                         FROM monitoring_latest
+                       ) AS ranked_latest WHERE sample_rank>?)""", (MAX_LATEST_ROWS,),
                 )
                 connection.execute("DELETE FROM monitoring_history WHERE timestamp<?", (timestamp - RETENTION_SECONDS,))
                 totals = connection.execute("SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM monitoring_history").fetchone()
-                if totals[0] > MAX_HISTORY_ROWS or totals[1] > MAX_HISTORY_BYTES:
-                    connection.execute(
-                        """DELETE FROM monitoring_history WHERE id IN (
-                           SELECT id FROM (
-                             SELECT id,ROW_NUMBER() OVER (ORDER BY timestamp DESC,id DESC) AS position,
-                                    SUM(payload_bytes) OVER (ORDER BY timestamp DESC,id DESC) AS bytes
-                             FROM monitoring_history)
-                           WHERE position>? OR bytes>?)""", (MAX_HISTORY_ROWS, MAX_HISTORY_BYTES),
-                    )
+                self._prune_history(connection, totals)
                 with self.lock:
                     if self.degraded:
                         connection.execute("UPDATE monitoring_metadata SET capture_degraded=1 WHERE id=1")
             return True
-        except (sqlite3.Error, OSError):
+        except (*db.ERRORS, OSError):
             self._fail()
             return False
         finally:
@@ -272,16 +293,17 @@ class MonitoringStore:
                     result["stale"] = (not result["supported"] or not online
                                        or not 0 <= timestamp - latest["received_at"] < STALE_SECONDS)
                 bucket = {1: 60, 24: 300, 168: 900}[hours]
+                partition = "timestamp DIV ?" if connection.dialect == "mysql" else "CAST(timestamp / ? AS INTEGER)"
                 rows = connection.execute(
-                    """SELECT timestamp,payload FROM (
+                    f"""SELECT timestamp,payload FROM (
                          SELECT timestamp,payload,ROW_NUMBER() OVER (
-                           PARTITION BY CAST(timestamp / ? AS INTEGER) ORDER BY timestamp DESC,id DESC
-                         ) AS position FROM monitoring_history WHERE device_id=? AND timestamp>=? AND timestamp<=?
-                       ) WHERE position=1 ORDER BY timestamp""",
+                           PARTITION BY {partition} ORDER BY timestamp DESC,id DESC
+                         ) AS sample_rank FROM monitoring_history WHERE device_id=? AND timestamp>=? AND timestamp<=?
+                       ) AS bucketed_history WHERE sample_rank=1 ORDER BY timestamp""",
                     (bucket, device_id, timestamp - hours * 3600, timestamp),
                 ).fetchall()
                 result["history"] = [{"timestamp": row["timestamp"], **json.loads(row["payload"])} for row in rows]
-        except (sqlite3.Error, OSError, ValueError, TypeError):
+        except (*db.ERRORS, OSError, ValueError, TypeError):
             self._fail()
             result.update(stale=True, received_at=None, sample=None, history=[], capture_degraded=True)
         finally:
@@ -318,7 +340,7 @@ class MonitoringStore:
                 result["errors"] = sample["errors"]
                 result["received_at"] = row["received_at"]
                 result["stale"] = not result["supported"] or not online or not 0 <= timestamp - row["received_at"] < STALE_SECONDS
-        except (sqlite3.Error, OSError, ValueError, TypeError):
+        except (*db.ERRORS, OSError, ValueError, TypeError):
             self._fail()
             result["capture_degraded"] = True
         finally:

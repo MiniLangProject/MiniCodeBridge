@@ -7,8 +7,8 @@ import hmac
 import json
 import os
 import queue
+import re
 import secrets
-import sqlite3
 import threading
 import time
 import uuid
@@ -35,7 +35,7 @@ from .proxy import TrustedProxyFix
 from .statistics import CountingInput, CountingIterable, MeteredSocket, StatisticsStore, validate_export_report
 
 
-__version__ = "0.1.0.dev17"
+__version__ = "0.1.0.dev18"
 
 
 class RateLimiter:
@@ -74,7 +74,7 @@ def create_app(config: dict | None = None) -> Flask:
     i18n.install(app)
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("MCB_SECRET_KEY"),
-        DATABASE=os.environ.get("MCB_DATABASE", str(Path(app.instance_path) / "bridge.sqlite3")),
+        **db.environment_config(default_database=Path(app.instance_path) / "bridge.sqlite3"),
         ALLOW_HTTP=os.environ.get("MCB_ALLOW_HTTP") == "1",
         TRUST_PROXY=os.environ.get("MCB_TRUST_PROXY") == "1",
         TRUSTED_PROXIES=os.environ.get("MCB_TRUSTED_PROXIES", "127.0.0.1/32,::1/128"),
@@ -105,7 +105,10 @@ def create_app(config: dict | None = None) -> Flask:
         app.wsgi_app = TrustedProxyFix(app.wsgi_app, app.config["TRUSTED_PROXIES"])
     app.teardown_appcontext(db.close_db)
     with app.app_context():
+        from .migration import require_migrated_database
+
         db.initialize()
+        require_migrated_database(app.config, db.get_db())
         relay_audit.initialize()
 
     bridge = Bridge()
@@ -122,9 +125,9 @@ def create_app(config: dict | None = None) -> Flask:
     app.extensions["stream_capacity"] = streams
     app.extensions["rpc_capacity"] = rpc_slots
     app.extensions["password_capacity"] = hash_slots
-    statistics = StatisticsStore(app.config["DATABASE"])
+    statistics = StatisticsStore(db.database_config(app.config))
     app.extensions["statistics"] = statistics
-    monitoring = MonitoringStore(app.config["DATABASE"])
+    monitoring = MonitoringStore(db.database_config(app.config))
     app.extensions["monitoring"] = monitoring
     dummy_password = generate_password_hash(secrets.token_urlsafe(32))
 
@@ -304,6 +307,10 @@ def create_app(config: dict | None = None) -> Flask:
 
     @app.get("/healthz")
     def health():
+        try:
+            db.get_db().execute("SELECT 1").fetchone()
+        except db.ERRORS:
+            return jsonify(status="unavailable", version=__version__), 503
         return jsonify(status="ok", version=__version__)
 
     @app.route("/login", methods=["GET", "POST"])
@@ -324,7 +331,10 @@ def create_app(config: dict | None = None) -> Flask:
                 username = form_data().get("username", "")
                 password = form_data().get("password", "")
                 user = None
-                if len(username) <= 64:
+                # Match account creation before the ASCII/case-insensitive SQL
+                # lookup. MySQL's account-name collation pads spaces; invalid
+                # Unicode or trailing spaces must not alias a valid account.
+                if re.fullmatch(r"[A-Za-z0-9._-]{3,64}", username):
                     user = db.get_db().execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
                 try:
                     matches = bool(password) and check_password_hash(user["password_hash"] if user else dummy_password, password)
@@ -561,7 +571,7 @@ def create_app(config: dict | None = None) -> Flask:
     @bounded_password_work
     def users():
         if request.method == "GET":
-            rows = db.get_db().execute("SELECT * FROM users ORDER BY username COLLATE NOCASE").fetchall()
+            rows = db.get_db().execute("SELECT * FROM users ORDER BY username").fetchall()
             return jsonify(users=[db.public_user(row) for row in rows])
         value = json_object()
         try:
@@ -569,7 +579,7 @@ def create_app(config: dict | None = None) -> Flask:
                 value.get("username"), value.get("password"), value.get("is_admin", False),
                 actor_id=g.user["id"], actor_sid=session.get("sid"),
             )
-        except sqlite3.IntegrityError:
+        except db.INTEGRITY_ERRORS:
             return error("This username is already in use.", 409)
         return jsonify(user=user), 201
 
@@ -583,7 +593,7 @@ def create_app(config: dict | None = None) -> Flask:
             return error("Statistics days must be 7, 30 or 90.")
         try:
             return jsonify(statistics.snapshot(int(days), bridge.online))
-        except sqlite3.Error:
+        except db.ERRORS:
             return error("Statistics are temporarily unavailable.", 503)
 
     @app.post("/api/devices/<device_id>/exports")
@@ -812,8 +822,8 @@ def create_app(config: dict | None = None) -> Flask:
             raise click.ClickException("Passwords do not match.")
         try:
             user = db.create_user(username, password, True)
-        except (ValueError, sqlite3.IntegrityError) as exc:
-            raise click.ClickException("Username already exists." if isinstance(exc, sqlite3.IntegrityError) else str(exc)) from exc
+        except (ValueError, *db.INTEGRITY_ERRORS) as exc:
+            raise click.ClickException("Username already exists." if isinstance(exc, db.INTEGRITY_ERRORS) else str(exc)) from exc
         db.audit("user.bootstrap_admin", user["id"], user["id"])
         click.echo(f"Created administrator {user['username']}.")
 

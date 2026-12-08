@@ -13,12 +13,13 @@ import hashlib
 import json
 import logging
 import re
-import sqlite3
 import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
+
+from . import db
 
 
 COUNTERS = (
@@ -184,9 +185,7 @@ class StatisticsStore:
         self.last_failure_at = None
 
     def _connect(self):
-        connection = sqlite3.connect(self.path, timeout=0.25)
-        connection.row_factory = sqlite3.Row
-        return connection
+        return db.connect(self.path, timeout=0.25)
 
     def _flush_failures(self, connection):
         if self.pending_failures:
@@ -206,7 +205,7 @@ class StatisticsStore:
                     result = action(connection, int(time.time()))
                 self.pending_failures = 0
                 return result
-            except sqlite3.Error:
+            except (*db.ERRORS, OSError):
                 self.pending_failures += 1
                 self.last_failure_at = int(time.time())
                 if self.pending_failures == 1:
@@ -218,9 +217,14 @@ class StatisticsStore:
 
     @staticmethod
     def _increment(connection, timestamp, values):
+        if connection.dialect == "mysql":
+            statement = """INSERT INTO statistics_daily(date,metric,value) VALUES(?,?,?) AS incoming
+                           ON DUPLICATE KEY UPDATE value=statistics_daily.value+incoming.value"""
+        else:
+            statement = """INSERT INTO statistics_daily(date,metric,value) VALUES(?,?,?)
+                           ON CONFLICT(date,metric) DO UPDATE SET value=value+excluded.value"""
         connection.executemany(
-            """INSERT INTO statistics_daily(date,metric,value) VALUES(?,?,?)
-               ON CONFLICT(date,metric) DO UPDATE SET value=value+excluded.value""",
+            statement,
             [(_day(timestamp), name, value) for name, value in values.items() if value],
         )
 
@@ -248,14 +252,14 @@ class StatisticsStore:
             if prompt:
                 values["prompts_accepted"] = 1
             for identity in sessions:
-                inserted = connection.execute(
-                    "INSERT OR IGNORE INTO statistics_seen(kind,id_hash,first_seen) VALUES('session',?,?)", (identity, timestamp),
+                inserted = connection.insert_ignore(
+                    "INSERT INTO statistics_seen(kind,id_hash,first_seen) VALUES('session',?,?)", (identity, timestamp),
                 )
                 if inserted.rowcount:
                     values["observed_sessions"] = values.get("observed_sessions", 0) + 1
             for identity, role in messages:
-                inserted = connection.execute(
-                    "INSERT OR IGNORE INTO statistics_seen(kind,id_hash,first_seen) VALUES('message',?,?)", (identity, timestamp),
+                inserted = connection.insert_ignore(
+                    "INSERT INTO statistics_seen(kind,id_hash,first_seen) VALUES('message',?,?)", (identity, timestamp),
                 )
                 if inserted.rowcount:
                     values["observed_messages"] = values.get("observed_messages", 0) + 1
@@ -270,8 +274,8 @@ class StatisticsStore:
         identity = _identity(device_id, value["export_id"])
 
         def capture(connection, timestamp):
-            inserted = connection.execute(
-                "INSERT OR IGNORE INTO statistics_export_reports(id_hash,reported_at) VALUES(?,?)", (identity, timestamp),
+            inserted = connection.insert_ignore(
+                "INSERT INTO statistics_export_reports(id_hash,reported_at) VALUES(?,?)", (identity, timestamp),
             )
             if not inserted.rowcount:
                 return False
@@ -296,11 +300,12 @@ class StatisticsStore:
                 totals = dict.fromkeys(COUNTERS, 0)
                 for row in connection.execute("SELECT metric,SUM(value) AS value FROM statistics_daily GROUP BY metric"):
                     if row["metric"] in totals:
-                        totals[row["metric"]] = row["value"]
+                        # MySQL returns SUM(BIGINT) as Decimal; preserve JSON integers.
+                        totals[row["metric"]] = int(row["value"])
                 buckets = {date: {"date": date, **dict.fromkeys(COUNTERS, 0)} for date in dates}
                 for row in connection.execute("SELECT * FROM statistics_daily WHERE date>=? AND date<=?", (dates[0], dates[-1])):
                     if row["metric"] in totals:
-                        buckets[row["date"]][row["metric"]] = row["value"]
+                        buckets[row["date"]][row["metric"]] = int(row["value"])
                 users = connection.execute(
                     "SELECT COUNT(*) AS total,COALESCE(SUM(active),0) AS active,COALESCE(SUM(is_admin),0) AS admin FROM users",
                 ).fetchone()
@@ -319,7 +324,7 @@ class StatisticsStore:
             "period": {name: sum(row[name] for row in daily) for name in COUNTERS},
             "daily": daily,
             "inventory": {
-                "users_total": users["total"], "users_active": users["active"], "users_admin": users["admin"],
+                "users_total": int(users["total"]), "users_active": int(users["active"]), "users_admin": int(users["admin"]),
                 "devices_total": len(devices), "devices_active": len(active),
                 "devices_revoked": sum(row["revoked_at"] is not None for row in devices),
                 "devices_online": sum(bool(online(row["id"])) for row in active),

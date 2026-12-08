@@ -9,7 +9,13 @@ services:
     restart: unless-stopped
     environment:
       MCB_SECRET_KEY: ${MCB_SECRET_KEY:?Set a persistent random MCB_SECRET_KEY in .env}
+      MCB_DATABASE_BACKEND: ${MCB_DATABASE_BACKEND:?Run setup_mysql.py --fresh or --prepare-migration before deployment}
       MCB_DATABASE: /data/minicodebridge.sqlite3
+      MCB_MYSQL_HOST: ${MCB_MYSQL_HOST:-mysql}
+      MCB_MYSQL_PORT: ${MCB_MYSQL_PORT:-3306}
+      MCB_MYSQL_DATABASE: ${MCB_MYSQL_DATABASE:-minicodebridge}
+      MCB_MYSQL_USER: ${MCB_MYSQL_USER:-minicodebridge}
+      MCB_MYSQL_PASSWORD: ${MCB_MYSQL_PASSWORD:?Run setup_mysql.py to generate private database credentials}
       MCB_TRUST_PROXY: "1"
       MCB_TRUSTED_PROXIES: ${MCB_TRUSTED_PROXIES:?Set exact trusted proxy IPs or explicitly trusted CIDRs in .env}
       MCB_TRUSTED_HOSTS: ${MCB_TRUSTED_HOSTS:?Set the public hostname and 127.0.0.1 in .env}
@@ -19,6 +25,11 @@ services:
       - "8000"
     security_opt:
       - no-new-privileges:true
+    networks:
+      database:
+    depends_on:
+      mysql:
+        condition: service_healthy
     deploy:
       replicas: 1
     healthcheck:
@@ -37,5 +48,44 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_bin
+      - --default-storage-engine=InnoDB
+      - --mysqlx=0
+    environment:
+      MYSQL_DATABASE: ${MCB_MYSQL_DATABASE:-minicodebridge}
+      MYSQL_USER: ${MCB_MYSQL_USER:-minicodebridge}
+      MYSQL_PASSWORD: ${MCB_MYSQL_PASSWORD:?Run setup_mysql.py to generate private database credentials}
+      MYSQL_ROOT_PASSWORD: ${MCB_MYSQL_ROOT_PASSWORD:?Run setup_mysql.py to generate private database credentials}
+      MYSQL_ROOT_HOST: localhost
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      database:
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP --host=127.0.0.1 --user="$${MYSQL_USER}" --database="$${MYSQL_DATABASE}" --execute="SELECT 1" >/dev/null 2>&1'
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  database:
+    internal: true
+
 volumes:
   bridge-data:
+  mysql-data:

@@ -12,7 +12,7 @@ by the OpenCode team or OpenAI.
 
 ## Development status
 
-The current server development version is `0.1.0.dev17`, with native connector
+The current server development version is `0.1.0.dev18`, with native connector
 `0.1.8`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
@@ -26,6 +26,10 @@ Removed computers disappear from the inventory. Every account can view its
 own computer's resource, project/state and active-volume history in Statistics,
 below the administrator's server statistics when those are available.
 Computer statistics retain a bounded seven-day history.
+New production deployments store portal data in MySQL 8.4 / InnoDB. Existing
+SQLite installations have a verified offline import that preserves accounts,
+password hashes, browser sessions and paired-device identities. Project files
+and chat history stay in the connected OpenCode/Codex runtime.
 The main-conversation sidebar displays live activity independently of the
 selected chat. OpenCode 2 automations can be inspected, paused and resumed;
 their definitions remain read-only.
@@ -242,8 +246,8 @@ JSON download totals come from a single browser report after starting a local
 download, so they do not prove that the file was saved. No transcript is sent
 with that report.
 
-Statistics persist as counters and hashed record identifiers in the existing
-SQLite database, without storing chat content or credentials for analytics.
+Statistics persist as counters and hashed record identifiers in the selected
+database, without storing chat content or credentials for analytics.
 Capture failures show a warning that totals may be incomplete. These server
 aggregates are administrator-only and do not grant access to another user's chats. See
 [the server definitions](server/README.md#administrator-statistics) for details.
@@ -345,13 +349,16 @@ it is not updated when you change your password.
 
 ## Run the server locally
 
-Requires Python 3.11 or newer. From the repository root:
+Requires Python 3.11 or newer. This isolated development example explicitly
+uses SQLite. Production MySQL deployment and migration follow below.
+From the repository root:
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate
 python -m pip install -e '.[test,production]'
 export MCB_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export MCB_DATABASE_BACKEND=sqlite
 export MCB_DATABASE="$PWD/instance/minicodebridge.sqlite3"
 export MCB_ALLOW_HTTP=1
 flask --app minicodebridge create-admin --username admin
@@ -373,24 +380,40 @@ environment-variable syntax; Gunicorn is a Linux deployment dependency.
 
 If the server already hosts other sites, use the
 [existing-proxy deployment](installers/server/README.md) to add only the
-application container. It supports a host proxy or an existing Docker network.
+application and MySQL containers. It supports a host proxy or an existing Docker network.
 
-The deployment scaffold runs one threaded Gunicorn worker behind Caddy. Caddy
-terminates TLS and is the only service with publicly published ports.
+The standalone deployment runs one threaded Gunicorn worker and MySQL 8.4
+behind Caddy. Caddy terminates TLS and is the only service with publicly
+published ports. For a **new installation**:
 
 ```sh
 cp .env.example .env
-# Edit .env: set a DNS name and a long random MCB_SECRET_KEY.
+python3 installers/server/setup_mysql.py --fresh
+# Edit .env: set MCB_DOMAIN to the server's real DNS name; retain generated secrets.
+docker compose --env-file .env -f installers/server/compose.yaml config --quiet
 docker compose --env-file .env -f installers/server/compose.yaml build
-docker compose --env-file .env -f installers/server/compose.yaml run --rm server \
+docker compose --env-file .env -f installers/server/compose.yaml up -d --wait --wait-timeout 180 mysql
+docker compose --env-file .env -f installers/server/compose.yaml run --rm --no-deps server \
   flask --app minicodebridge create-admin --username admin
-docker compose --env-file .env -f installers/server/compose.yaml up -d
+docker compose --env-file .env -f installers/server/compose.yaml up -d --wait --wait-timeout 180
 ```
 
 Point the configured DNS name to this server and make ports 80/443 reachable.
-The named volume `bridge-data` holds account/device state. Back up that volume
-together with your deployment secret. The application does not copy local
+The named volume `mysql-data` holds portal state. MySQL has a dedicated internal
+network, no published host port and a separate non-root application account.
+The retained `bridge-data` volume holds the legacy SQLite source and import
+backups. Back up the database together with the private deployment environment;
+do not remove volumes during updates. The application does not copy local
 OpenCode provider credentials to this database.
+
+For an **existing installation**, keep its `.env`, signing secret and volume
+names. Follow the [offline SQLite-to-MySQL migration](installers/server/README.md#migrate-an-existing-sqlite-installation-to-mysql):
+prepare MySQL settings, stop the application, create a private verified backup
+and import into an empty MySQL database, then explicitly select MySQL and
+restart. Importing preserves existing passwords, sessions, revocation and
+pairing; no new administrator or connector pairing is needed. The update does
+not perform this operational cutover automatically. SQLite remains available
+until migration is complete.
 
 **Use a single server worker in this version.** Active connector connections and
 pending relay requests are owned by that process. Multiple workers require a

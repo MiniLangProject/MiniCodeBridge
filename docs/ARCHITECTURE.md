@@ -12,14 +12,17 @@ registrations. Every device belongs to one user. Browser reads, mutations and
 event subscriptions must resolve that ownership server-side. Being a portal
 administrator does not implicitly grant access to another user's computers.
 
-The initial server uses SQLite for account/device metadata and a single process
-for active WebSocket routing. PostgreSQL and a shared routing backend are future
-deployment options, not prerequisites for a personal installation.
+Production deployments use MySQL 8.4 / InnoDB for account/device metadata,
+browser sessions, login limits, audit records, monitoring and statistics. The
+database runs on a private network with a dedicated application account.
+SQLite remains available for development and existing installations until an
+explicit offline import and cutover. Active WebSocket routing still belongs to
+one process; changing databases does not enable multiple application workers.
 
 ```mermaid
 flowchart TB
   B[Browser] <-->|HTTPS and events| S[Flask server]
-  S --- D[Accounts and device registrations]
+  S --- D[MySQL accounts and device registrations]
   subgraph Local[User computer]
     C[MiniLang connector]
     O[Existing OpenCode service]
@@ -55,6 +58,23 @@ Login throttling persists across restarts and covers both account and source IP.
 Administrator writes recheck the acting session and role inside the write
 transaction. Forwarded headers are processed only from configured proxy
 addresses, with explicit hostname restrictions in supplied deployments.
+
+MySQL write transactions and standalone updates acquire the same InnoDB row
+lock, preserving the previous SQLite writer boundary. Authorization is read
+again after acquiring that lock under READ COMMITTED. Consistent multi-query
+statistics/history reads use a separate read-only REPEATABLE READ snapshot.
+Connection failures, including an uncertain COMMIT, are propagated without
+automatically replaying writes. Opaque identifiers use a case-sensitive NO PAD
+collation; account names are validated ASCII and case-insensitive.
+
+The offline importer reads the stopped SQLite source without modifying it,
+creates a new private durable backup, and copies into an empty MySQL database.
+It compares row counts and content digests for every copied table and commits
+the rows and completion marker together. Existing IDs, hashes, revocations and
+autoincrement high-water marks are preserved. The application refuses a MySQL
+cutover when the retained SQLite file has no successful import marker in the
+target. The source must stay stopped throughout migration; source-change
+checks do not replace that operational requirement.
 
 TLS authenticates the server and encrypts the two transport legs. The Flask
 server can see the data it relays. This design does not claim end-to-end

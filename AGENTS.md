@@ -11,8 +11,10 @@ connector code in `client/`, and distribution tooling in `installers/`.
 - Route browser requests only to user-owned devices. Keep independent server
   and client operation allowlists and checked TLS hostname verification.
 - Never replay a possibly accepted mutation after reconnect or timeout.
-- The first deployment uses SQLite and one threaded Flask/Gunicorn worker.
-  Multiple workers require shared routing before they can be enabled.
+- Production deployments use MySQL 8.4 / InnoDB and one threaded
+  Flask/Gunicorn worker. Preserve SQLite compatibility for offline migration
+  and existing installations until they explicitly complete their cutover.
+  Multiple workers still require shared routing before they can be enabled.
 - Keep documentation in English and distinguish implemented behavior, fixture
   coverage, cross-compilation and actual target-system execution.
 - Read `docs/PROTOCOL.md`, `docs/OPENCODE_COMPATIBILITY.md` and the nearest component

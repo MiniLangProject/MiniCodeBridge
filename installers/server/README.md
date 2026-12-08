@@ -1,8 +1,13 @@
 # Deploy behind an existing reverse proxy
 
 Use this deployment when the server already hosts other sites. It adds one
-MiniCodeBridge application container and its persistent database volume. It
+MiniCodeBridge application container and one MySQL 8.4 container. It
 does not start another reverse proxy or claim host ports 80/443.
+MySQL uses InnoDB, `utf8mb4` and the case-sensitive, no-pad
+`utf8mb4_0900_bin` collation. The application and MySQL are the only services on
+the dedicated internal database network; no MySQL host port is published. The
+application uses its own database user and receives no MySQL root credential.
+The root account is created for connections local to the MySQL container only.
 
 The original `compose.yaml` remains available for a standalone deployment with
 its own Caddy instance. Do not combine it with the files below.
@@ -29,8 +34,9 @@ requires write access to the actual bound Caddyfile and Docker access, without
 changing either permission. It refuses an existing MiniCodeBridge project,
 database volume, `.env`, hostname route (including imports), or network alias.
 
-The installer generates a private `.env`, builds one application container,
-checks backend health/login, and creates the admin account. Credentials are
+The installer generates a private `.env` with independent signing, application
+database and root database secrets. It builds the application, starts MySQL,
+waits for database and application health, and creates the admin account. Credentials are
 passed to Python inside the container over standard input, saved in the ignored
 `instance/deployment-admin.json` with mode 0600, and never printed in setup logs.
 The final output identifies the private file to open for the initial password.
@@ -48,8 +54,8 @@ temporary candidate file is added to an import directory. A private backup and
 recovery journal are synchronized to disk, including their parent directory.
 The new route is then appended without rewriting the existing configuration or
 replacing its bind-mounted inode. Validation and reload follow the append.
-Failures undo only a recognized appended suffix and stop only the new
-application; unrelated concurrent edits require manual recovery. Database data
+Failures undo only a recognized appended suffix and stop only the newly created
+application and MySQL services; unrelated concurrent edits require manual recovery. Database data
 is retained. Existing containers are not restarted and no additional host port
 is published.
 
@@ -82,26 +88,60 @@ Run the commands from the repository root with Docker Compose v2 and permission
 to use the Docker daemon. Inspect the existing proxy, occupied ports and Docker
 networks before choosing a connection mode.
 
-Create a private `.env` for this deployment, retaining any existing secret if
-the application was already installed:
+For a **new installation**, generate private settings from the repository root:
+
+```sh
+python3 installers/server/setup_mysql.py --fresh
+```
+
+This creates `.env` with mode 0600, a persistent signing secret, independent
+database passwords and `MCB_DATABASE_BACKEND=mysql`. It never prints credentials.
+Add the chosen proxy settings to that same file:
 
 ```dotenv
-MCB_SECRET_KEY=
 MCB_BIND_PORT=18080
 MCB_PROXY_NETWORK=
 MCB_TRUSTED_PROXIES=
 MCB_TRUSTED_HOSTS=bridge.example.com,127.0.0.1
 ```
 
-Fill `MCB_SECRET_KEY` with a newly generated random value, for example the output
-of `openssl rand -hex 32`, then run `chmod 600 .env`. Keep this secret stable
-across restarts and back it up with the database. Leave `MCB_ALLOW_HTTP` unset.
-No password, default account or remote access credential ships with these files.
+The helper also accepts a copied `.env.example` whose signing secret is still
+empty. An existing signing secret without an explicit backend is recognized as
+a legacy configuration and must use `--prepare-migration` instead. Explicit
+SQLite configurations and locally discovered SQLite files cannot be converted
+by `--fresh`. No database is migrated or service started by this helper.
+The application additionally refuses MySQL startup when the retained SQLite
+file exists without a successful import record in the target database.
+
+For an **existing installation**, retain its signing secret and follow
+[the offline migration procedure](#migrate-an-existing-sqlite-installation-to-mysql).
+Do not run the fresh installer or copy a new environment over its existing one.
+Keep the signing secret and both database passwords stable across restarts and
+back them up privately with the database. Leave `MCB_ALLOW_HTTP` unset.
+No fixed password, default account or remote access credential ships with these files.
 Set `MCB_TRUSTED_PROXIES` to comma-separated exact proxy source addresses
 (`/32` for IPv4, `/128` for IPv6), plus `127.0.0.1/32,::1/128` for local probes.
 Replace the example public hostname in `MCB_TRUSTED_HOSTS`; `127.0.0.1` permits
 the container's local health check. Compose rejects an empty setting instead
 of starting an application that accepts untrusted forwarding headers.
+
+The generated database settings are:
+
+| Setting | Purpose |
+| --- | --- |
+| `MCB_DATABASE_BACKEND` | Explicit `mysql` for new production deployments; `sqlite` while preparing a legacy migration. Missing values stop Compose validation. |
+| `MCB_MYSQL_HOST`, `MCB_MYSQL_PORT` | `mysql`, `3306` on the private Compose network. |
+| `MCB_MYSQL_DATABASE`, `MCB_MYSQL_USER` | Dedicated `minicodebridge` database and non-root application user. |
+| `MCB_MYSQL_PASSWORD` | Independently generated application database password. |
+| `MCB_MYSQL_ROOT_PASSWORD` | Independently generated administrative password, passed only to MySQL. |
+
+These are initialization credentials for a new MySQL data volume. Editing them
+later does not change accounts already stored in MySQL; coordinate credential
+rotation with the database before replacing the application. Do not remove the
+volume to apply a configuration change. Use `compose config --quiet`, as shown
+below; ordinary `compose config` prints interpolated secrets. Avoid exported
+`MCB_*` overrides when operating this deployment, because the shell environment
+takes precedence over the saved `.env`.
 
 For a hostname such as `bridge.example.com`, point its DNS A record to your
 server. Any AAAA record must reach the same deployment over IPv6; do not retain
@@ -162,10 +202,11 @@ mcb_compose() {
 }
 
 mcb_compose config --quiet
-mcb_compose build
-mcb_compose run --rm server \
+mcb_compose build server
+mcb_compose up -d --wait --wait-timeout 180 mysql
+mcb_compose run --rm --no-deps server \
   flask --app minicodebridge create-admin --username nils
-mcb_compose up -d
+mcb_compose up -d --wait --wait-timeout 180
 mcb_compose ps
 ```
 
@@ -173,9 +214,15 @@ The admin command asks for a freely chosen, nonempty password twice without
 echoing it. Run it once per new username; for an existing installation,
 keep its accounts and skip this initialization step.
 
-The Compose project is named `minicodebridge`. The named volume `bridge-data`
-stores account/device state under `/data`; it survives container replacement
-and ordinary `mcb_compose down`. The image runs as UID/GID `10001:10001` and
+The existing-proxy Compose project is named `minicodebridge`. The new named
+volume `mysql-data` stores MySQL data under `/var/lib/mysql`. The existing
+`bridge-data` volume remains mounted at `/data`, retaining the original SQLite
+database and migration backups. Both survive container replacement and ordinary
+`mcb_compose down`; never use `down --volumes` during an update or migration.
+Keep the existing project name and any custom volume names, including a
+previously customized `server_data` volume. The standalone file retains its
+original project naming behavior and its Caddy volume/network identities.
+The application image runs as UID/GID `10001:10001` and
 initializes `/data` with matching ownership. Docker logs rotate at 10 MiB with
 three files retained.
 
@@ -186,7 +233,10 @@ is not supported by this version.
 ## Update an existing installation
 
 Keep the existing `.env`, Compose project name, proxy connection mode, and
-database volume. From the repository root, first check `git status` and retain
+database volumes. Existing SQLite installations must either complete the
+explicit migration below or remain explicitly configured for SQLite; checking
+out this update never migrates application data. From the repository root,
+first check `git status` and retain
 any local source changes before selecting the revision to deploy:
 
 ```sh
@@ -237,10 +287,121 @@ This command only migrates configuration. Continue with the application update
 below; it does not create an administrator, regenerate secrets, change Caddy,
 start containers or delete data.
 
+### Migrate an existing SQLite installation to MySQL
+
+Schedule a maintenance window. Use the same Compose files and project name that
+already own the running application and its `bridge-data` volume. If the volume
+was renamed locally, preserve that override; do not create an empty replacement
+volume. Keep the existing signing secret and do not create the administrator
+again. The importer retains account/device identities, password/token hashes,
+settings, pairing data and stored monitoring/statistics/audit records.
+
+Run the following commands as the operating-system identity that owns the
+private `.env`, with access to the Docker daemon. An installation created by
+`sudo python3 deploy_existing_caddy.py` has a root-owned mode-0600 `.env`:
+open `sudo -s`, then change to the actual existing repository directory. Keep
+all migration commands in that shell; do not relax `.env` permissions.
+
+For the existing **Docker Caddy/proxy** deployment, define the helper again in
+this shell; the function from a previous installation shell does not persist:
+
+```sh
+MCB_PROXY_COMPOSE=installers/server/compose.docker-proxy.yaml
+mcb_compose() {
+  docker compose --project-name minicodebridge --env-file .env \
+    -f installers/server/compose.app.yaml \
+    -f "$MCB_PROXY_COMPOSE" "$@"
+}
+```
+
+For a **host proxy**, select `installers/server/compose.host-proxy.yaml` instead.
+Retain an originally customized project name and any override files. For the
+**standalone Caddy deployment**, use its original project name and replace the
+helper above with `mcb_compose() { docker compose --env-file .env -f
+installers/server/compose.yaml "$@"; }` on one line. These definitions do not run
+the fresh-install administrator command.
+
+First prepare the database environment while the old application can still run:
+
+```sh
+python3 installers/server/setup_mysql.py --prepare-migration
+mcb_compose config --quiet
+mcb_compose build server
+```
+
+`--prepare-migration` adds only absent or empty settings. It selects `sqlite`
+for the original environment format and preserves an already selected backend,
+existing credentials, signing secret, comments and unrelated settings. A changed
+environment is replaced atomically with mode 0600 after a private backup under
+`instance/`. Duplicate, multiline, interpolated database identity settings or
+an unsafe file type are rejected. A second unchanged run creates no new backup.
+This step does not contact MySQL, switch databases or change proxy configuration.
+
+Stop **every** application process using this SQLite database before running the
+importer. For the supported one-container deployment, use:
+
+```sh
+mcb_compose stop server
+mcb_compose up -d --wait --wait-timeout 180 mysql
+mcb_compose run --rm --no-deps -e MCB_DATABASE_BACKEND=mysql server \
+  python -m minicodebridge.migration \
+    --source /data/minicodebridge.sqlite3 \
+    --backup /data/backups/pre-mysql-$(date -u +%Y%m%dT%H%M%SZ).sqlite3
+```
+
+The module runs without initializing the Flask application. It opens the source
+read-only, creates a consistent private SQLite backup (including committed WAL
+data), checks the source, imports into an empty MySQL target and verifies row
+counts and content digests before committing. A successful import records its
+completion in MySQL. A nonempty target, invalid source, failed check or failed
+copy stops the import; it does not enable MySQL or start the application. Keep
+the SQLite source and backup, and copy the verified backup and private `.env`
+to your ordinary secure backup destination before completing the cutover.
+The backup parent must be an owned real directory with mode 0700; the command
+creates `/data/backups` that way when absent. Existing backup files are never
+overwritten. The importer also rejects unrelated tables, views, triggers or
+non-InnoDB target tables. Keep every source writer stopped until cutover;
+its source-change check is an additional guard, not a substitute for downtime.
+
+After the importer reports success, edit **only** the backend selection in the
+existing `.env` from `MCB_DATABASE_BACKEND=sqlite` to:
+
+```dotenv
+MCB_DATABASE_BACKEND=mysql
+```
+
+Then start the application and verify it through the existing proxy:
+
+```sh
+mcb_compose config --quiet
+mcb_compose up -d --no-deps server
+mcb_compose ps
+curl --fail --show-error https://bridge.example.com/healthz
+curl --fail --show-error --head https://bridge.example.com/login
+```
+
+Use the real hostname. Sign in with an existing account, confirm the existing
+paired computers reconnect without pairing again, and check stored settings,
+statistics and monitoring history. MySQL remains unreachable through a host
+port and through the proxy's shared network. The existing external network
+alias `minicodebridge` still names the application.
+
+If the import fails, leave `MCB_DATABASE_BACKEND=sqlite` and use
+`mcb_compose up -d --no-deps server` to resume the retained SQLite database.
+If MySQL was selected but has not accepted application writes, stop the
+application and explicitly restore `sqlite` before starting it with the same
+command. Once new writes have reached MySQL, the retained SQLite file is an
+older snapshot: stop the application and reconcile those new writes before
+choosing a rollback. Do not delete either volume as a recovery step.
+
+To postpone migration, run only `setup_mysql.py --prepare-migration` and rebuild
+the application with `up -d --no-deps --build server`; its explicit `sqlite`
+selection keeps the existing database in use and does not start MySQL.
+
 ### Rebuild and replace the application
 
-For an installation using the Docker proxy mode, rebuild and replace only the
-application service:
+For an already migrated installation using the Docker proxy mode, keep MySQL
+running and rebuild and replace only the application service:
 
 ```sh
 docker compose --project-name minicodebridge --env-file .env \
@@ -255,9 +416,10 @@ connector connections briefly disconnect when the application is replaced and
 reconnect with their existing credentials. Verify `/healthz` and `/login`
 afterward; the health response includes the running server version.
 
-The password updates through `0.1.0.dev3` require no database migration or
-connector update. Do not rerun the fresh-install helper, regenerate the secret,
-create the admin again, or remove the database volume as part of this update.
+Do not rerun the fresh-install helper, regenerate the secret, create the admin
+again, or remove a database volume as part of an ordinary update. MySQL database
+upgrades and credential rotation are separate maintenance operations; retain a
+verified database backup before either.
 
 ## Proxy requirements
 

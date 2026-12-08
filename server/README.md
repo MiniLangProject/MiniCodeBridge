@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev17` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev18` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -24,6 +24,27 @@ parallel conversation or automatically replaying an uncertain answer.
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
 remains the source of truth for projects, sessions, messages, and execution.
+
+## MySQL storage in 0.1.0.dev18
+
+New Compose installations use MySQL **8.4 / InnoDB** with `utf8mb4`. Accounts,
+browser sessions, pairing/device credentials, login limits, audit records,
+monitoring and statistics all use the selected database. Chat content and
+project files remain in the connected OpenCode/Codex runtime.
+
+Existing SQLite installations require an explicit offline migration. The
+standalone importer creates a private consistent backup, verifies table row
+counts and content digests, and commits all copied rows and its completion
+record together. It preserves IDs, hashes and pairing, refuses a populated
+target, and never retries an uncertain database write. The application blocks
+MySQL startup if a legacy SQLite file is present without a completed import.
+See the [complete migration procedure](../installers/server/README.md#migrate-an-existing-sqlite-installation-to-mysql).
+The native connector remains **0.1.8**; this change requires no new pairing.
+
+The MySQL service has its own persistent volume and private Docker network,
+with no published database port. The application uses a dedicated non-root
+account; the root password is supplied only to MySQL. Keep using **one threaded
+application worker** because live connector routing remains process-local.
 
 ## Concurrent browser requests in 0.1.0.dev17
 
@@ -59,11 +80,13 @@ See [Codex compatibility](../docs/CODEX_COMPATIBILITY.md) and the
 
 ## Run locally
 
-Python 3.11 or newer is required. From the repository root:
+Python 3.11 or newer is required. This isolated development example uses SQLite;
+production MySQL setup is described below. From the repository root:
 
 ```sh
 python -m pip install -e .
 export MCB_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+export MCB_DATABASE_BACKEND=sqlite
 export MCB_DATABASE="$PWD/var/bridge.sqlite3"
 export MCB_ALLOW_HTTP=1
 flask --app minicodebridge create-admin --username admin
@@ -104,7 +127,8 @@ The deployment must use **one worker process**. The live connector registry,
 pending RPCs, non-login rate-limit buckets, and event queues are process-local. Multiple
 workers or multiple replicas need shared routing and a broker before they can
 be supported correctly. Persistent browser sessions, accounts, and device
-credential hashes, login-throttle windows and mutation audits live in SQLite.
+credential hashes, login-throttle windows and mutation audits live in the
+selected persistent database, MySQL in the supplied production deployment.
 
 This version allows one in-flight RPC per device because the native connector
 processes local requests synchronously. The browser serializes its own requests;
@@ -119,7 +143,12 @@ execution to the lifetime of an HTTP request.
 | Environment variable | Purpose |
 | --- | --- |
 | `MCB_SECRET_KEY` | Required persistent random Flask signing secret, at least 32 characters. |
-| `MCB_DATABASE` | SQLite file path; defaults to Flask's instance directory. |
+| `MCB_DATABASE_BACKEND` | `mysql` or `sqlite`. Compose requires an explicit selection; direct development startup defaults to `sqlite` for legacy compatibility. |
+| `MCB_DATABASE` | SQLite file path; defaults to Flask's instance directory. Retained as the legacy-source guard when MySQL is selected. |
+| `MCB_MYSQL_HOST` / `MCB_MYSQL_PORT` | MySQL host and port; direct defaults `127.0.0.1` / `3306`, Compose host `mysql`. |
+| `MCB_MYSQL_DATABASE` / `MCB_MYSQL_USER` | Dedicated schema and non-root application account; both default to `minicodebridge`. |
+| `MCB_MYSQL_PASSWORD` | Required nonempty password when MySQL is selected; never put it in a command-line argument or source control. |
+| `MCB_MYSQL_SSL_CA` | Optional trusted CA file for direct/external MySQL connections; enables certificate and hostname verification. Mount and configure explicitly when using an external database. |
 | `MCB_ALLOW_HTTP` | `1` enables loopback-only HTTP development; absent by default. |
 | `MCB_TRUST_PROXY` | `1` enables one-hop forwarded address/scheme/host processing only for peers listed in `MCB_TRUSTED_PROXIES`. |
 | `MCB_TRUSTED_PROXIES` | Comma- or whitespace-separated proxy IPs/CIDRs. Defaults to `127.0.0.1/32,::1/128`; Docker proxies require their actual source addresses. |
@@ -135,7 +164,8 @@ pairing. The reverse proxy handles the public hostname and certificate.
 The proxy must allow WebSocket upgrades and long-lived SSE responses. Disable
 response buffering for `/api/devices/*/events`. `/healthz` is an unauthenticated,
 non-sensitive readiness endpoint; it also works over backend HTTP for container
-health checks.
+health checks. It executes a database probe and returns HTTP 503 with no database
+details if the configured database is unavailable.
 
 With `MCB_TRUST_PROXY=1`, only explicitly trusted network peers can supply
 forwarded headers. The original socket peer is checked before any address
@@ -157,7 +187,7 @@ successful change replaces the password hash and invalidates all of that user's
 browser sessions and unused pairing codes in one transaction. The browser
 returns to sign-in. Existing paired computers and other users are unaffected.
 
-Login attempts are limited in persistent SQLite windows: ten attempts per IP
+Login attempts are limited in persistent database windows: ten attempts per IP
 and twenty per case-insensitive account name in ten minutes. Rejected attempts
 do not extend a window, and active entries are never evicted to admit new keys.
 Only hashed bucket identifiers and timestamps are stored; expired rows are
@@ -182,14 +212,26 @@ regular files owned by the server user with one hardlink; they receive mode
 trusted. This does not claim Windows ACL protection or safety in an
 attacker-writable directory.
 
-SQLite is the initial deployment database. PostgreSQL, versioned schema
-migration tooling, multi-process routing, password recovery, MFA, and production operational
-hardening are subsequent work; their presence is not implied by this release.
+MySQL writes, including standalone logout updates, share a transaction-scoped
+InnoDB writer lock. Authorization checks run after lock acquisition using READ
+COMMITTED. Multi-query statistics and monitoring reads use a consistent
+read-only snapshot. An uncertain COMMIT invalidates its connection; no database
+or remote mutation is automatically replayed. MySQL opaque IDs use NO PAD
+comparisons, and login validates the same ASCII account-name format as account
+creation before its case-insensitive lookup.
+
+PostgreSQL, general-purpose schema migration history, multi-process routing,
+password recovery and MFA remain subsequent work; this release supplies the
+specific verified SQLite-to-MySQL import and explicit MySQL schema.
 
 ### Upgrade from an earlier development version
 
-Keep the existing SQLite database, signing secret and device configuration when
-rebuilding the server container. Version `0.1.0.dev9` creates additive
+Keep the existing database, signing secret and device configuration when
+rebuilding the server container. For a SQLite deployment moving to **dev18**,
+first follow the [offline migration](../installers/server/README.md#migrate-an-existing-sqlite-installation-to-mysql)
+or explicitly retain `MCB_DATABASE_BACKEND=sqlite` after preparing the new
+environment. An ordinary image update does not import data or select MySQL.
+Version `0.1.0.dev9` created additive
 `login_attempts` and `relay_audit` tables automatically. Existing accounts,
 statistics and paired-device credentials remain valid.
 
@@ -268,7 +310,7 @@ existing pairing credentials remain valid.
 
 Connector `0.1.4` responds to authenticated server monitoring requests about
 every 15 seconds without a browser connection. Latest samples and one sample
-per minute are persisted in additive SQLite tables. History expires after
+per minute are persisted in the selected database. History expires after
 seven days and also has global ceilings of 100,000 samples and 128 MiB of
 sample payload; older samples may be pruned sooner at capacity. Longer chart
 ranges use the last recorded point in each display bucket. Offline/missing
@@ -449,7 +491,7 @@ is counted once. This report is not retried automatically, contains no transcrip
 or project/session details, and cannot confirm the user saved the file. Reported
 JSON byte totals are separate from server payload transfer totals.
 
-Counters and hashed deduplication identifiers persist in the existing SQLite
+Counters and hashed deduplication identifiers persist in the selected
 database across restarts. No chat content or credentials are stored for
 statistics; there is currently no reset or automatic retention purge. Capture
 errors do not fail or repeat OpenCode operations. A degradation warning flags

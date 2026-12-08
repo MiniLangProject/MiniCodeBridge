@@ -1,7 +1,6 @@
 """Bounded, content-free mutation audit with explicit uncertain outcomes."""
 
 import logging
-import sqlite3
 import uuid
 from urllib.parse import urlsplit
 
@@ -15,7 +14,11 @@ MAX_ENTRIES = 100000
 
 
 def initialize():
-    db.get_db().executescript("""
+    connection = db.get_db()
+    if connection.dialect == "mysql":
+        # MySQL's complete schema is created together by db.initialize().
+        return
+    connection.executescript("""
         CREATE TABLE IF NOT EXISTS relay_audit (
             id TEXT PRIMARY KEY,
             actor_id TEXT NOT NULL,
@@ -75,8 +78,8 @@ def begin(actor_id, device_id, request):
             operation = "prompt"
     identifier = uuid.uuid4().hex
     timestamp = db.now()
-    connection = db.get_db()
     try:
+        connection = db.get_db()
         with connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("DELETE FROM relay_audit WHERE created_at<?", (timestamp - RETENTION_SECONDS,))
@@ -86,8 +89,10 @@ def begin(actor_id, device_id, request):
                 # completed entries. If all slots are occupied, fail closed.
                 connection.execute(
                     """DELETE FROM relay_audit WHERE id IN (
-                       SELECT id FROM relay_audit WHERE finished_at IS NOT NULL
-                       ORDER BY created_at,id LIMIT ?
+                       SELECT id FROM (
+                         SELECT id FROM relay_audit WHERE finished_at IS NOT NULL
+                         ORDER BY created_at,id LIMIT ?
+                       ) AS completed_audits
                     )""", (count - MAX_ENTRIES + 1,),
                 )
                 if connection.execute("SELECT COUNT(*) FROM relay_audit").fetchone()[0] >= MAX_ENTRIES:
@@ -97,7 +102,7 @@ def begin(actor_id, device_id, request):
                    VALUES(?,?,?,?,?,?,'unknown')""",
                 (identifier, actor_id, device_id, session_id, operation, timestamp),
             )
-    except sqlite3.Error as exc:
+    except db.ERRORS as exc:
         raise BridgeError("Mutation audit is unavailable. The request was not sent.", 503) from exc
     return identifier
 
@@ -112,7 +117,7 @@ def finish(identifier, outcome, status=None):
             "UPDATE relay_audit SET finished_at=?,outcome=?,upstream_status=? WHERE id=?",
             (db.now(), outcome, status, identifier),
         )
-    except sqlite3.Error:
+    except db.ERRORS:
         # Preserve the already-written unknown intent. Logging failure after
         # remote execution must not turn a success into an invitation to retry.
         logging.getLogger(__name__).warning("Relay audit completion failed; intent remains unconfirmed.")

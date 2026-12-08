@@ -5,3 +5,8 @@ services:
   server:
     ports:
       - "127.0.0.1:${MCB_BIND_PORT:-18080}:8000"
+    networks:
+      default:
+
+networks:
+  default:

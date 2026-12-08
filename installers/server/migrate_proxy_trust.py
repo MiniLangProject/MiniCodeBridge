@@ -258,7 +258,7 @@ def proposed_environment(text, values):
     return text.encode("utf-8")
 
 
-def apply_environment(root, original, info, updated):
+def apply_environment(root, original, info, updated, *, backup_prefix="env-before-trust-"):
     path, instance = root / ".env", root / "instance"
     if not instance.exists() and not instance.is_symlink():
         instance.mkdir(mode=0o700)
@@ -273,7 +273,7 @@ def apply_environment(root, original, info, updated):
         if ((check.st_dev, check.st_ino) != (info.st_dev, info.st_ino)
                 or check.st_nlink != 1 or current.read(len(original) + 1) != original):
             raise MigrationError(".env changed during discovery; rerun the migration after checking it.")
-        backup = instance / ("env-before-trust-" + secrets.token_hex(8) + ".bak")
+        backup = instance / (backup_prefix + secrets.token_hex(8) + ".bak")
         private_file(backup, original)
         temporary_fd, temporary = tempfile.mkstemp(prefix=".env-update-", dir=root)
         try:

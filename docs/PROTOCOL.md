@@ -1,7 +1,7 @@
 # Bridge protocol v1
 
 This document defines the connector wire contract used by server
-`0.1.0.dev17` and native connector `0.1.8`. All internet-facing
+`0.1.0.dev18` and native connector `0.1.8`. All internet-facing
 requests use HTTPS and WSS with certificate and hostname verification. Explicit
 loopback HTTP is allowed only for development.
 
@@ -474,7 +474,7 @@ ceiling is reached. Expired records are cleaned up when a new sample arrives.
 Historical summaries retain CPU/RAM, total agents, aggregate project/state
 counts and volume capacity. Individual session IDs, session names, prompts and
 message contents are excluded. Aggregate series identifiers are hashed and
-labels are bounded. SQLite capture failure affects monitoring freshness and
+labels are bounded. Database capture failure affects monitoring freshness and
 coverage, without replaying or failing an already accepted chat mutation.
 
 Server 0.1.0.dev13 additionally exposes `agent_observed` in history and computer

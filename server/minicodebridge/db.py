@@ -1,4 +1,4 @@
-"""Small SQLite persistence layer for accounts and device credentials.
+"""Persistence for accounts and device credentials.
 
 Chat content belongs to OpenCode and is deliberately not stored here.
 """
@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 import stat
 import time
 import uuid
@@ -17,6 +16,8 @@ from pathlib import Path
 
 from flask import current_app, g
 from werkzeug.security import generate_password_hash
+
+from .storage import Connection, ERRORS, INTEGRITY_ERRORS, connect, database_config, environment_config
 
 
 SCHEMA = """
@@ -137,15 +138,11 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def get_db() -> sqlite3.Connection:
+def get_db() -> Connection:
     if "db" not in g:
-        connection = sqlite3.connect(
-            current_app.config["DATABASE"], timeout=10, isolation_level=None
-        )
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 10000")
-        g.db = connection
+        # Resolve each context independently. Besides keeping credentials out
+        # of path strings, this preserves callers that select a SQLite fixture.
+        g.db = connect(database_config(current_app.config), timeout=10)
     return g.db
 
 
@@ -156,6 +153,10 @@ def close_db(_error=None) -> None:
 
 
 def initialize() -> None:
+    if database_config(current_app.config).backend == "mysql":
+        from . import mysql_schema
+        mysql_schema.initialize(get_db(), now())
+        return
     path = Path(current_app.config["DATABASE"]).expanduser()
     if str(path) == ":memory:":
         raise ValueError("Use a file database; request connections are independent.")
@@ -174,8 +175,8 @@ def initialize() -> None:
     connection.executescript(SCHEMA)
     if "services" not in {row["name"] for row in connection.execute("PRAGMA table_info(devices)")}:
         connection.execute("ALTER TABLE devices ADD COLUMN services TEXT NOT NULL DEFAULT '[\"opencode\"]'")
-    connection.execute(
-        "INSERT OR IGNORE INTO statistics_metadata(id,tracking_started_at) VALUES(1,?)",
+    connection.insert_ignore(
+        "INSERT INTO statistics_metadata(id,tracking_started_at) VALUES(1,?)",
         (now(),),
     )
 

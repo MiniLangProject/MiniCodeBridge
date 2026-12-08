@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Install one fresh MiniCodeBridge container behind an existing local Caddy 2."""
+"""Install a fresh MiniCodeBridge application and MySQL behind local Caddy 2."""
 
 import argparse
 import base64
 import fcntl
 import fnmatch
+import importlib.util
 import ipaddress
 import json
 import os
@@ -26,8 +27,9 @@ def run(args, *, data=None, timeout=120, raw=False):
     result = subprocess.run(args, input=data, text=not raw, capture_output=True,
                             cwd=ROOT, env=ENV, timeout=timeout)
     if result.returncode:
-        detail = result.stderr.decode(errors="replace") if raw else result.stderr
-        raise RuntimeError(f"Command failed ({args[0]}): {detail[-1800:]}")
+        # Compose/Caddy diagnostics can contain expanded credentials or config.
+        # They must not be copied into installation logs, even on failure.
+        raise RuntimeError(f"Command failed ({args[0]}); inspect its configuration locally.")
     return result.stdout if raw else result.stdout.strip()
 
 
@@ -138,6 +140,18 @@ def print_deployment_location(domain, username, credentials, backup):
     print(f"Private credentials: {credentials}\nOriginal Caddyfile backup: {backup}")
 
 
+def fresh_deployment_environment(network, proxies, domain):
+    spec = importlib.util.spec_from_file_location(
+        "minicodebridge_fresh_mysql_setup", Path(__file__).with_name("setup_mysql.py")
+    )
+    setup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(setup)
+    return setup.mysql_environment(fresh=True) + (
+        "MCB_PROXY_NETWORK=" + network + "\nMCB_TRUSTED_PROXIES=" + proxies
+        + "\nMCB_TRUSTED_HOSTS=" + domain + ",127.0.0.1\n"
+    ).encode("utf-8")
+
+
 def trusted_proxy_networks(attachment):
     """Trust only the inspected proxy addresses, never its entire shared subnet."""
     addresses = []
@@ -215,7 +229,7 @@ def main():
     if run(["docker", "ps", "-aq", "--filter", project_filter]):
         raise RuntimeError("A minicodebridge Compose project already exists.")
     volumes = run(["docker", "volume", "ls", "--format", "{{.Name}}"])
-    if "minicodebridge_bridge-data" in volumes.splitlines() or run(
+    if {"minicodebridge_bridge-data", "minicodebridge_mysql-data"}.intersection(volumes.splitlines()) or run(
         ["docker", "volume", "ls", "-q", "--filter", project_filter]
     ):
         raise RuntimeError("Existing MiniCodeBridge data volumes must not be overwritten.")
@@ -286,20 +300,17 @@ def main():
     sync_directory(instance.parent)
     backup = instance / ("caddyfile-before-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + ".txt")
     private_file(backup, original)
-    private_file(env_file, ("MCB_SECRET_KEY=" + secrets.token_urlsafe(48)
-                           + "\nMCB_PROXY_NETWORK=" + network
-                           + "\nMCB_TRUSTED_PROXIES=" + trusted_proxies
-                           + "\nMCB_TRUSTED_HOSTS=" + args.domain + ",127.0.0.1\n").encode())
+    private_file(env_file, fresh_deployment_environment(network, trusted_proxies, args.domain))
     compose = ["docker", "compose", "--project-name", "minicodebridge", "--env-file", str(env_file),
                "-f", str(ROOT / "installers/server/compose.app.yaml"),
                "-f", str(ROOT / "installers/server/compose.docker-proxy.yaml")]
     state = {"app": False, "caddy": False}
     try:
         run(compose + ["config", "--quiet"])
-        print("Building the additional application container...", flush=True)
+        print("Building the application and preparing its private MySQL service...", flush=True)
         run(compose + ["build"], timeout=900)
         state["app"] = True
-        run(compose + ["up", "-d"], timeout=120)
+        run(compose + ["up", "-d", "--wait", "--wait-timeout", "180"], timeout=240)
         probe = """import json,urllib.request
 for path in ('/healthz','/login'):
  r=urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000'+path,headers={'Host':DOMAIN,'X-Forwarded-Proto':'https'}),timeout=3)

@@ -6,7 +6,13 @@ services:
     restart: unless-stopped
     environment:
       MCB_SECRET_KEY: ${MCB_SECRET_KEY:?Set a long random MCB_SECRET_KEY in .env}
+      MCB_DATABASE_BACKEND: ${MCB_DATABASE_BACKEND:?Run setup_mysql.py --fresh or --prepare-migration before deployment}
       MCB_DATABASE: /data/minicodebridge.sqlite3
+      MCB_MYSQL_HOST: ${MCB_MYSQL_HOST:-mysql}
+      MCB_MYSQL_PORT: ${MCB_MYSQL_PORT:-3306}
+      MCB_MYSQL_DATABASE: ${MCB_MYSQL_DATABASE:-minicodebridge}
+      MCB_MYSQL_USER: ${MCB_MYSQL_USER:-minicodebridge}
+      MCB_MYSQL_PASSWORD: ${MCB_MYSQL_PASSWORD:?Run setup_mysql.py to generate private database credentials}
       MCB_TRUST_PROXY: "1"
       MCB_TRUSTED_PROXIES: "127.0.0.1/32,::1/128,${MCB_PROXY_IPV4:-172.31.253.2}/32"
       MCB_TRUSTED_HOSTS: "${MCB_DOMAIN:?Set MCB_DOMAIN to your public hostname},127.0.0.1"
@@ -18,6 +24,60 @@ services:
       - no-new-privileges:true
     networks:
       - backend
+      - database
+    depends_on:
+      mysql:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).close()"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_bin
+      - --default-storage-engine=InnoDB
+      - --mysqlx=0
+    environment:
+      MYSQL_DATABASE: ${MCB_MYSQL_DATABASE:-minicodebridge}
+      MYSQL_USER: ${MCB_MYSQL_USER:-minicodebridge}
+      MYSQL_PASSWORD: ${MCB_MYSQL_PASSWORD:?Run setup_mysql.py to generate private database credentials}
+      MYSQL_ROOT_PASSWORD: ${MCB_MYSQL_ROOT_PASSWORD:?Run setup_mysql.py to generate private database credentials}
+      MYSQL_ROOT_HOST: localhost
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - database
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP --host=127.0.0.1 --user="$${MYSQL_USER}" --database="$${MYSQL_DATABASE}" --execute="SELECT 1" >/dev/null 2>&1'
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
   proxy:
     image: caddy:2
     restart: unless-stopped
@@ -39,6 +99,8 @@ services:
 
 networks:
   default:
+  database:
+    internal: true
   backend:
     internal: true
     ipam:
@@ -47,5 +109,6 @@ networks:
 
 volumes:
   bridge-data:
+  mysql-data:
   caddy-data:
   caddy-config:

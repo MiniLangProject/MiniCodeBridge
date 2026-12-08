@@ -4,6 +4,92 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## MySQL storage and verified SQLite migration — 2026-12-08
+
+Server **0.1.0.dev18** adds explicit MySQL **8.4 / InnoDB** storage and makes it
+the standard for new Compose deployments. All 14 portal data tables use the
+selected backend: accounts, sessions, login limits, pairing/device identities,
+audit records, monitoring and statistics. SQLite remains available for legacy
+installations and development until an explicit offline cutover. No connector
+wire format, credential, local project or chat storage changes are required;
+native connector **0.1.8** remains unchanged.
+
+MySQL write transactions and standalone updates share an InnoDB writer lock.
+Authorization after a lock wait uses READ COMMITTED; consistent multi-query
+reads use a read-only REPEATABLE READ snapshot. Lost connections or uncertain
+commits are never automatically replayed. Variable opaque IDs use NO PAD
+comparisons, and login validates the ASCII username grammar before lookup.
+The readiness endpoint returns HTTP 503 without database details when its
+database probe fails.
+
+The standalone migration module opens the stopped SQLite source read-only,
+makes a new private durable backup including committed WAL data, and verifies
+each table using row counts and content digests. Source IDs, hashes, session
+cookies, pairing, revocation and pruned autoincrement high-water marks survive
+the import. Copied rows and the completion marker commit together. Unsupported
+source data/schema, source changes, populated targets, unrelated target tables,
+triggers and non-InnoDB tables stop the import. Existing backups are not
+overwritten. The application rejects a MySQL startup that would bypass an
+unimported retained SQLite source. Keeping every source writer stopped is an
+operational prerequisite, even with the additional source-change checks.
+
+Executed checks:
+
+- **791 tests passed** in the complete default server/deployment suite, with
+  **44 skipped**: the 40 opt-in MySQL tests described below and four native
+  integration cases without a supplied connector executable. This includes
+  SQLite compatibility, existing authorization regressions, private deployment
+  environment preparation, proxy installation/upgrade, 22 SQLite/CLI import
+  checks and simulated lost-COMMIT outcomes.
+- **40 additional tests passed against actual MySQL 8.4.13**, using the
+  official portable MySQL distribution: seven adapter/transaction tests,
+  seven store/capacity tests, seven application tests using real HTTPX TCP
+  requests to a threaded HTTP server, and 19 SQLite-to-MySQL migration tests.
+  Each uses a disposable randomly named `mcb_test_` database. These are the
+  same 40 skipped in the default run, so **831 distinct tests passed** across
+  the two runs; four native cases remain unexecuted for this server-only change.
+- MySQL concurrency checks include logout waiting for an authorizing writer,
+  fresh authorization after a lock wait, consistent read snapshots, 40
+  concurrent login admissions with exactly 20 accepted, and two simultaneous
+  pairing redemptions with exactly one success. HTTP checks cover cookie replay
+  after logout, owner/admin isolation, revocation/deactivation and invalid
+  username/ID aliases.
+- The importer was exercised across all 14 tables with independently compared
+  row multisets and digests, Unicode and payloads above 64 KiB, committed WAL
+  records, retained password/session/device hashes, explicit ID zero, deleted
+  high sequence values, legacy service defaults, mid-import failures, marker
+  atomicity, source changes and corrupted verification results. Nonempty or
+  unsafe targets remain unimported.
+- Real MySQL monitoring tests fill the actual **100,000-row** and **128-MiB**
+  history limits and successfully capture subsequent samples while pruning
+  the oldest necessary records. The test exposed a full-table window-pruning
+  timeout; index-backed bounded deletion and a covering index corrected it.
+  The original 100-ms monitoring timeout remains unchanged.
+- All **60 application files** in the built wheel match source. All **42
+  static HTTP resources** match the packaged bytes. Import from the extracted
+  wheel, readiness/version, English/German login rendering, the importer module,
+  the wheel CRC and the SHA-256 sidecar passed.
+- Independent read-only reviews of storage, application integration, migration
+  and deployment instructions found no remaining blocking issues. Compose
+  structure was parsed and installer commands tested with fixtures; **Docker
+  was unavailable**, so no real Compose startup or production cutover is claimed.
+
+The deployment uses a private MySQL network, no published database port, a
+separate application user and a root credential supplied only to MySQL. Keep
+one application worker; live relay routing remains process-local. Existing
+production data must still be backed up, imported while stopped and verified
+by the operator using the [migration procedure](../installers/server/README.md#migrate-an-existing-sqlite-installation-to-mysql).
+JavaScript and the native connector were not changed or rebuilt for this task.
+
+To repeat the MySQL gate, supply `MCB_TEST_MYSQL_HOST`, `MCB_TEST_MYSQL_PORT`,
+`MCB_TEST_MYSQL_USER` and `MCB_TEST_MYSQL_PASSWORD` for an isolated MySQL 8.4
+instance with create/drop/table privileges on disposable `mcb_test_` databases:
+
+```sh
+python -m pytest -q tests/test_mysql_storage.py tests/test_mysql_stores.py \
+  tests/test_mysql_application.py tests/test_mysql_migration.py
+```
+
 ## Concurrent browser relay requests and error recovery — 2026-12-08
 
 Server **0.1.0.dev17** fixes normal overlap being rejected immediately with

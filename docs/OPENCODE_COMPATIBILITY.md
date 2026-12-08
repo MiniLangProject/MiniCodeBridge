@@ -444,7 +444,7 @@ initiated JSON downloads are separate activity counters.
 
 Only counters, timestamps and hashed record identifiers are retained for these
 statistics; chat contents and credentials are not stored. They persist with the
-SQLite database, without a reset or automatic retention purge. The UI warns
+selected portal database, without a reset or automatic retention purge. The UI warns
 when capture failures may have left totals incomplete. See
 [server accounting definitions](../server/README.md#administrator-statistics)
 for the exact transfer scope, export-report bounds and inventory semantics.
