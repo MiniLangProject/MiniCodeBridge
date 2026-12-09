@@ -40,8 +40,8 @@ test("project zeros require a complete snapshot; missing volumes and incomplete 
   assert.equal(monitoringProjectValue(point(NOW, { agents_complete: false }), "missing"), null);
   assert.equal(monitoringProjectValue(point(NOW, { project_counts: [{ id: "other", label: null, total: 1, busy: 1, retry: 0, running: 0, partial: true }] }), "missing"), null);
   assert.equal(monitoringVolumeValue(point(), "missing"), null);
-  const zero = point(NOW, { volumes: [{ id: "full", label: "/full", total_bytes: 100, available_bytes: 0 }] });
-  assert.equal(monitoringVolumeValue(zero, "full"), 0);
+  const full = point(NOW, { volumes: [{ id: "full", label: "/full", total_bytes: 100, available_bytes: 0 }] });
+  assert.equal(monitoringVolumeValue(full, "full"), 100);
   assert.equal(monitoringAgentValue(point(), "", "busy"), 1);
   assert.equal(monitoringAgentValue(point(), "hash_project", "retry"), 0);
   assert.equal(monitoringAgentValue(point(NOW, { agents_complete: false, project_counts: [] }), "", "retry"), null);
@@ -173,7 +173,7 @@ test("history has independent project and volume series, exact recent measuremen
     f.$("monitoring-project").value = "hash_project"; f.$("monitoring-project").dispatchEvent(new f.dom.window.Event("change"));
     assert.equal(f.$("monitoring-agents-chart").querySelectorAll("circle").length, 3);
     assert.match(f.$("monitoring-agents-chart").textContent, /≥ 1/);
-    assert.equal(f.$("monitoring-volume-chart").querySelector("svg").getAttribute("aria-label"), "Available disk space");
+    assert.equal(f.$("monitoring-volume-chart").querySelector("svg").getAttribute("aria-label"), "Used disk space");
     assert.equal(f.$("monitoring-project").value, "hash_project");
     const requestCount = f.calls.length;
     f.$("monitoring-agent-state").value = "retry"; f.$("monitoring-agent-state").dispatchEvent(new f.dom.window.Event("change"));
@@ -183,6 +183,46 @@ test("history has independent project and volume series, exact recent measuremen
     await f.view.load();
     assert.equal(f.$("monitoring-project").value, "hash_project");
     assert.equal(f.$("monitoring-agent-state").value, "retry");
+  } finally { f.close(); }
+});
+
+test("resource history shows used capacity from each sample, with gaps and matching exact measurements", async () => {
+  const GiB = 1024 ** 3;
+  const disk = (id, total, available) => ({ id, label: "/" + id, total_bytes: total * GiB, available_bytes: available * GiB });
+  const values = [
+    point(NOW - 1800, { memory_total_bytes: 16 * GiB, memory_available_bytes: 12 * GiB, volumes: [disk("disk_a", 512, 128), disk("disk_b", 64, 16)] }),
+    point(NOW - 1500, { memory_available_bytes: null, volumes: [] }),
+    point(NOW - 1200, { memory_total_bytes: null, memory_available_bytes: 4 * GiB, volumes: [] }),
+    point(NOW - 900, { memory_total_bytes: 16 * GiB, memory_available_bytes: 16 * GiB, volumes: [disk("disk_a", 512, 512)] }),
+    point(NOW - 600, { memory_total_bytes: 32 * GiB, memory_available_bytes: 8 * GiB, volumes: [disk("disk_a", 1024, 256), disk("disk_b", 128, 32)] }),
+    point(NOW - 300, { memory_total_bytes: 32 * GiB, memory_available_bytes: 0, volumes: [disk("disk_a", 1024, 0)] }),
+    point(NOW, { memory_total_bytes: 64 * GiB, memory_available_bytes: 64 * GiB, volumes: [disk("disk_a", 0, 0)] }),
+  ];
+  const before = structuredClone(values);
+  const f = fixture(async url => reply(url, { history: values }));
+  const tips = id => [...f.$(id).querySelectorAll("circle title")].map(value => value.textContent.split(" · ").at(-1));
+  const axis = id => [...f.$(id).querySelectorAll("svg > text")].slice(0, 2).map(value => value.textContent);
+  try {
+    f.view.setDevices([device()]); await f.view.setActive("statistics");
+    assert.equal(f.$("monitoring-memory-title").textContent, "Used RAM");
+    assert.equal(f.$("monitoring-volume-title").textContent, "Used disk space");
+    assert.equal(f.$("monitoring-memory-chart").querySelector("svg").getAttribute("aria-label"), "Used RAM");
+    assert.deepEqual(tips("monitoring-memory-chart"), ["4 GiB", "0 B", "24 GiB", "32 GiB", "0 B"]);
+    assert.deepEqual(tips("monitoring-volume-chart"), ["384 GiB", "0 B", "768 GiB", "1 TiB", "0 B"]);
+    assert.deepEqual(axis("monitoring-memory-chart"), ["0 B", "64 GiB"]);
+    assert.deepEqual(axis("monitoring-volume-chart"), ["0 B", "1 TiB"]);
+    assert.equal(f.$("monitoring-memory-chart").querySelectorAll("path").length, 1, "missing capacities break the line");
+    const rows = [...f.$("monitoring-history-rows").children];
+    assert.deepEqual(rows.map(row => row.children[2].textContent), ["0 B", "32 GiB", "24 GiB", "0 B", "Unavailable", "Unavailable", "4 GiB"]);
+    assert.deepEqual(rows.map(row => row.children[5].textContent), ["/disk_a: 0 B", "/disk_a: 1 TiB", "/disk_a: 768 GiB; /disk_b: 96 GiB", "/disk_a: 0 B", "Not reported", "Not reported", "/disk_a: 384 GiB; /disk_b: 48 GiB"]);
+    const headers = f.$("monitoring-history-rows").closest("table").querySelectorAll("thead th");
+    assert.equal(headers[2].textContent, "Used RAM"); assert.equal(headers[5].textContent, "Used disk space");
+    f.$("monitoring-volume").value = "disk_b"; f.$("monitoring-volume").dispatchEvent(new f.dom.window.Event("change"));
+    assert.deepEqual(tips("monitoring-volume-chart"), ["48 GiB", "96 GiB"]);
+    assert.deepEqual(axis("monitoring-volume-chart"), ["0 B", "128 GiB"], "the selected drive determines its capacity scale");
+    assert.equal(f.$("monitoring-volume-chart").querySelectorAll("path").length, 0, "absent drives remain gaps");
+    assert.equal(f.calls.length, 1, "usage is derived locally from existing history");
+    assert.deepEqual(values, before, "usage rendering preserves source telemetry");
   } finally { f.close(); }
 });
 
@@ -277,7 +317,10 @@ test("German history labels update without translating project labels or volume 
   try {
     f.view.setDevices([device()]); await f.view.setActive("statistics");
     setLanguage("de", { document: f.document, persist: false });
-    assert.match(f.$("monitoring-memory-chart").textContent, /Verfügbarer RAM/);
+    assert.equal(f.$("monitoring-memory-title").textContent, "Belegter RAM");
+    assert.equal(f.$("monitoring-volume-title").textContent, "Belegter Speicherplatz");
+    assert.equal(f.$("monitoring-memory-chart").querySelector("svg").getAttribute("aria-label"), "Belegter RAM");
+    assert.equal(f.$("monitoring-volume-chart").querySelector("svg").getAttribute("aria-label"), "Belegter Speicherplatz");
     assert.equal(f.$("monitoring-project").querySelector('[value="hash_project"]').textContent, "Working");
     assert.match(f.$("monitoring-history-rows").textContent, /C:\\/);
     assert.equal(f.calls.length, 1);

@@ -1,6 +1,6 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev18` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev19` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
@@ -24,6 +24,15 @@ parallel conversation or automatically replaying an uncertain answer.
 The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
 remains the source of truth for projects, sessions, messages, and execution.
+
+## Resource history in 0.1.0.dev19
+
+Statistics now shows used RAM and used disk space, calculated from each recorded
+sample's total minus available capacity. Charts, tooltips and exact measurement
+rows use the same values. Axes run from zero to the largest reported capacity
+for the selected resource and period; missing capacity leaves a gap.
+Existing history needs no conversion. Computer cards retain available RAM,
+and the connector remains **0.1.8** with no new pairing required.
 
 ## MySQL storage in 0.1.0.dev18
 

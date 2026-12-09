@@ -12,7 +12,7 @@ by the OpenCode team or OpenAI.
 
 ## Development status
 
-The current server development version is `0.1.0.dev18`, with native connector
+The current server development version is `0.1.0.dev19`, with native connector
 `0.1.8`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. The browser formats Markdown,
@@ -269,8 +269,11 @@ the computer's activity. The same distinction applies to history, including
 previously recorded samples. Collection failures have a specific explanation
 instead of being confused with partial but valid observations.
 
-The computer section of **Statistics** charts CPU, RAM, project/state counts
-and active-volume free space for the last hour, 24 hours or seven days. It
+The computer section of **Statistics** charts CPU usage, used RAM, project/state
+counts and used active-volume space for the last hour, 24 hours or seven days.
+Memory and disk usage are derived from each sample's total minus available
+capacity. Their axes start at zero and use the largest reported capacity in the
+selected history; missing measurements remain gaps. The section
 follows the existing server statistics and uses the same centered width with
 compact charts. Ordinary users still have access to their own history while
 the administrator-only server section remains hidden. Recording continues while the connector is online,

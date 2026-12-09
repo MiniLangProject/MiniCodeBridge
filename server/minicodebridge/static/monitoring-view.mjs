@@ -98,7 +98,13 @@ export function monitoringProjectValue(point, projectID, state = "") {
   if (project) return project[state || "total"];
   return point.agents_available && point.agents_complete && point.project_counts.every(value => !value.partial && value.id !== "other") ? 0 : null;
 }
-export const monitoringVolumeValue = (point, id) => point.volumes.find(value => value.id === id)?.available_bytes ?? null;
+// Derive usage from the same observation; either missing capacity leaves a gap.
+const usedBytes = (total, available) => count(total) && count(available) && available <= total ? total - available : null;
+const memoryUsed = point => usedBytes(point.memory_total_bytes, point.memory_available_bytes);
+export function monitoringVolumeValue(point, id) {
+  const volume = point.volumes.find(value => value.id === id);
+  return usedBytes(volume?.total_bytes, volume?.available_bytes);
+}
 
 function projectCounts(values) {
   if (!Array.isArray(values) || values.length > 32) return null;
@@ -297,18 +303,20 @@ export function createMonitoringView({ api, document = globalThis.document }) {
     if (matchesPeriod) historyOptions(points);
     else { projectSelect.disabled = true; volumeSelect.disabled = true; }
     const hours = Number(period.value);
+    const memoryCapacity = Math.max(0, ...points.map(point => point.memory_total_bytes ?? 0));
+    const volumeCapacity = Math.max(0, ...points.map(point => point.volumes.find(value => value.id === selectedVolume)?.total_bytes ?? 0));
     chart($("monitoring-cpu-chart"), points, point => point.cpu_percent, { title: "Host CPU", format: percent, hours, ceiling: 100 });
-    chart($("monitoring-memory-chart"), points, point => point.memory_available_bytes, { title: "Available RAM", format: monitoringBytes, hours });
+    chart($("monitoring-memory-chart"), points, memoryUsed, { title: "Used RAM", format: monitoringBytes, hours, ceiling: memoryCapacity });
     const state = Object.hasOwn(STATES, stateSelect.value) ? stateSelect.value : "";
     const agentTitle = t(selectedProject ? "Observed active agents in project" : "Active agents") + (state ? " · " + t(STATES[state]) : "");
     chart($("monitoring-agents-chart"), points, point => monitoringAgentValue(point, selectedProject, state), { title: agentTitle, format: number, hours, partial: point => selectedProject ? point.project_counts.find(value => value.id === selectedProject)?.partial : state ? !point.agents_complete : point.agent_total === null });
-    chart($("monitoring-volume-chart"), points, point => monitoringVolumeValue(point, selectedVolume), { title: "Available disk space", format: monitoringBytes, hours });
+    chart($("monitoring-volume-chart"), points, point => monitoringVolumeValue(point, selectedVolume), { title: "Used disk space", format: monitoringBytes, hours, ceiling: volumeCapacity });
     const rows = document.createDocumentFragment();
     for (const point of points.slice(-60).reverse()) {
       const row = node(document, "tr"); const when = node(document, "th", "", dateTime(point.timestamp)); when.scope = "row";
       const projects = point.project_counts.map(value => `${value.label || t(value.id === "other" ? "Other projects" : "Unknown project")}: ${value.partial ? "≥ " : ""}${number(value.total)} (${t("Working")} ${number(value.busy)}, ${t("Retrying")} ${number(value.retry)}, ${t("Running")} ${number(value.running)})`).join("; ") || t("Not reported");
-      const disks = point.volumes.map(value => `${value.label}: ${monitoringBytes(value.available_bytes)}`).join("; ") || t("Not reported");
-      row.append(when, ...[percent(point.cpu_percent), monitoringBytes(point.memory_available_bytes), agentCountLabel(point, point.project_counts), projects, disks].map(value => node(document, "td", "", value))); rows.append(row);
+      const disks = point.volumes.map(value => `${value.label}: ${monitoringBytes(usedBytes(value.total_bytes, value.available_bytes))}`).join("; ") || t("Not reported");
+      row.append(when, ...[percent(point.cpu_percent), monitoringBytes(memoryUsed(point)), agentCountLabel(point, point.project_counts), projects, disks].map(value => node(document, "td", "", value))); rows.append(row);
     }
     $("monitoring-history-rows").replaceChildren(rows);
     bindText($("monitoring-history-count"), "Latest {count} samples", { count: number(Math.min(60, points.length)) });

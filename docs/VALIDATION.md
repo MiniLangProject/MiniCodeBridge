@@ -4,6 +4,29 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Resource history shows consumption — 2026-12-09
+
+Server **0.1.0.dev19** changes Statistics RAM and disk charts from available to
+used bytes. The browser derives usage from each historical sample's total minus
+available capacity, preserving the original telemetry and database records.
+Chart headings, accessible SVG names, tooltips and recent exact measurements
+agree in English and German. Axes use the largest reported capacity for the
+selected resource and period. CPU and computer-card summaries are unchanged.
+
+**27 focused JavaScript/DOM tests passed**, with no failures or skips:
+
+```sh
+node --test tests/test_monitoring_view.mjs tests/test_statistics_view.mjs tests/test_i18n.mjs
+```
+
+The focused usage regression verifies asymmetric values, genuine zero/full
+usage, either missing RAM capacity field, changing historical totals, selected
+drive capacity, absent-drive gaps, matching table/tooltips and unchanged source
+data. Existing tests also cover stale responses, revoked devices, localization
+and administrator statistics. Independent source review found no issues.
+These are Node/JSDOM checks; no production deployment or real-browser acceptance
+was executed for this change. The native connector remains **0.1.8**.
+
 ## Server update launcher from any working directory — 2026-12-08
 
 The earlier pasted update block assumed it was already inside the existing Git

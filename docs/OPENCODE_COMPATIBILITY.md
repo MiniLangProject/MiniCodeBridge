@@ -213,6 +213,13 @@ and global storage ceilings can shorten a busy installation's available
 history. Older connector versions retain normal chat support and receive an
 upgrade notice for these metrics.
 
+Server 0.1.0.dev19 displays RAM and volume history as used bytes: each sample's
+total capacity minus its available capacity. Chart tooltips and recent exact
+measurements use the same calculation, including for previously stored history.
+An unknown total or available value remains unknown. Axes run from zero to the
+largest reported total for the selected resource and period. Computer cards
+continue to show available RAM.
+
 CPU is measured between native OS snapshots, so the first value is unavailable.
 Available RAM and filesystem capacity describe the view available to the
 connector's operating-system account. Unsupported resource scopes, missing
