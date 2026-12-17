@@ -124,6 +124,18 @@ session and CSRF header. Its response is `{ "status": 200, "body": "..." }`.
 The outer HTTP response describes bridge transport; the `status` property
 describes the local OpenCode response.
 
+The connector also removes embedded attachment bytes from the relayed body.
+OpenCode stores some tool results as JSON strings such as
+`"uri":"data:image/png;base64,<payload>"`. When such a string ends with at least
+1024 base64 characters after `data:<type>;base64,`, the connector deletes only
+those payload characters and keeps the JSON string, so the field becomes
+`"uri":"data:image/png;base64,"`. Separate name/MIME fields, all other body
+content and short data URIs remain unchanged. This keeps image-heavy message
+pages below the **4 MiB** response body and **8 MiB** complete-message bounds
+(documented in [Failure semantics](#failure-semantics)) that would otherwise
+close the device connection. The OpenCode record on the computer is not
+modified, and the browser receives no encoded attachment bytes.
+
 ## Codex service
 
 The authenticated owner invokes `POST /api/devices/<id>/codex` with the same

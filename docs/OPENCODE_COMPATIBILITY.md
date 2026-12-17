@@ -334,6 +334,22 @@ the view reloads the history. The initial native connector may use polling
 without subscribing to OpenCode's event feed; the UI therefore does not promise
 token-by-token streaming.
 
+### Embedded attachment payloads
+
+OpenCode stores some tool results with inline data URIs
+(`"uri":"data:image/png;base64,<payload>"`). The connector removes only the
+base64 payload from relayed JSON strings and keeps the field structure, so the
+value arrives as `data:image/png;base64,` while the separate name and MIME
+fields stay intact. Oversized pages are the reason: one conversation whose
+newest 50 messages contained several read images weighed **7.9 MB**, which
+exceeds the server's 4 MiB response-body and the connector's 8 MiB message
+limits and previously closed the device connection instead of loading the chat. After
+stripping, the same page is about **279 KB**. Short data URIs (fewer than 1024
+base64 characters) and ordinary text remain unchanged, and the OpenCode record
+on the computer is not modified. The browser therefore neither displays nor
+exports the removed image bytes; attachments remain identified by name and MIME
+type only.
+
 ## Appearance and language
 
 The sign-in page and application header offer English/German and
@@ -593,7 +609,8 @@ This is not yet a complete replacement for every OpenCode UI feature:
 
 - Separate permission-policy controls and undocumented global elicitations are
   not exposed; existing session questions/forms are supported as described above.
-- File attachments are identified but are not downloaded or uploaded.
+- File attachments are identified but are not downloaded or uploaded; embedded
+  base64 payloads are removed from relayed JSON as described above.
 - Provider configuration, a separate model-variant selector, and resetting an
   explicit V2 session model to its default are not exposed in the browser.
 - Plugin UI panels, interactive terminals, additional tool formats and archiving need dedicated controls;

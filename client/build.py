@@ -74,7 +74,7 @@ def build() -> None:
         if platform.machine().lower() not in {"x86_64", "amd64"}:
             parser.error("native tests require an x64 host")
         host_target = "windows-x64" if os.name == "nt" else "linux-x64"
-        tests = ["protocol", "desktop_protocol", "monitoring", "codex_policy"]
+        tests = ["protocol", "desktop_protocol", "monitoring", "codex_policy", "media"]
         if host_target == "windows-x64":
             tests.append("desktop_text")
         for source in tests:

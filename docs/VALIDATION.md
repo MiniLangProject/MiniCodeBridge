@@ -4,6 +4,42 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Image-heavy conversation no longer drops the connector — 2026-12-17
+
+A real Windows conversation could not be opened through the bridge. Its newest
+50 messages contained nine base64 images from `read` tool calls on generated PNG
+files and weighed **7,937,276 bytes**. The connector serialized that page into
+one response above the server's **4 MiB** body limit, so the server rejected the
+frame and closed the WebSocket; the browser retried the same page every three
+seconds and the chat never rendered. The model turn itself had succeeded.
+
+Native connector **0.1.8** (wire protocol 1) now removes embedded base64
+payloads from relayed JSON strings: a string that ends with at least 1024
+base64 characters after `data:<type>;base64,` keeps everything except those
+characters, so `uri` becomes `data:image/png;base64,`. Names, MIME fields, all
+other body content and data URIs shorter than the threshold are unchanged, and
+OpenCode's stored records are not modified. The same page measures
+**278,876 bytes** after stripping; the largest single record is 49,100 bytes.
+The repository's existing data is unchanged, and model-catalog projection and
+allowlists are untouched.
+
+The new `client/tests/media.ml` covers payload removal, repeated payloads,
+parameters before `;base64,`, the full base64 alphabet, unterminated strings,
+Unicode text after a payload, the 1024-character threshold, prose that merely
+mentions a data URI, and non-string bodies. `client/build.py --test` now also
+builds it. **All native Windows x64 checks passed** (protocol, 55 desktop
+protocol checks, monitoring metrics, Codex policy, media, 8 desktop-text
+checks) with the MiniLang 1.3.30 Python compiler. The self-hosted 1.3.28
+compiler rejects the unmodified `tests/codex_policy.ml` with "Missing required
+argument 'method' for callback", and 1.3.32 rejects
+`import bridge.transport as memory` because its new `std._native_memory`
+package collides with that alias; 1.3.30 was therefore used to rebuild both
+`minicodebridge.exe` and `minicodebridge-agent.exe`.
+
+No production deployment, real-browser acceptance or Linux artifact build was
+executed for this change. The connector remains **0.1.8** and the server version
+is unchanged.
+
 ## Resource history shows consumption — 2026-12-09
 
 Server **0.1.0.dev19** changes Statistics RAM and disk charts from available to

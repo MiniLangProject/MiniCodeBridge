@@ -6,6 +6,7 @@ import bridge.websocket as ws
 import bridge.storage as storage
 import bridge.policy as policy
 import bridge.catalog as catalog
+import bridge.media as media
 import bridge.monitoring as monitoring
 import bridge.codex as codex
 import desktop.protocol as ipc
@@ -256,6 +257,10 @@ function handleRequest(connection, config, message, monitor = void)
     else
       result.body = "{\"error\":\"model_catalog_unavailable\",\"message\":\"OpenCode could not provide the model catalog for this project.\"}"
     end if
+  end if
+  if typeof(result.body) == "string" then
+    stripped = try(media.stripDataUris(result.body))
+    if typeof(stripped) == "string" then result.body = stripped end if
   end if
   envelope = responseEnvelope(id, result.status, result.body)
   if len(envelope) > ws.MAX_MESSAGE then envelope = responseEnvelope(id, 413, "{\"error\":\"response_too_large\"}") end if
