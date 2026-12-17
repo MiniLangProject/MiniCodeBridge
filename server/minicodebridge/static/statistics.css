@@ -21,16 +21,23 @@
 .statistics-measure .statistics-measure-detail { color: var(--muted); font-size: .71rem; font-weight: 400; }
 .statistics-traffic, .statistics-inventory, .statistics-daily { margin-top: 20px; }
 .statistics-section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
-.statistics-legend { display: flex; gap: 18px; font-size: .73rem; color: var(--muted); }
+.statistics-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .73rem; color: var(--muted); }
 .statistics-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 2px; }
-.statistics-legend .download-key::before { background: var(--accent); }
-.statistics-legend .upload-key::before { background: var(--muted); }
-.statistics-chart { min-width: 0; margin-bottom: 12px; }
+.statistics-legend .portal-key::before { background: var(--chart-portal); }
+.statistics-legend .relay-key::before { background: var(--chart-relay); }
+.statistics-legend .monitor-key::before { background: var(--chart-monitor); }
+.statistics-legend .link-key::before { background: var(--chart-link); }
+.statistics-legend .other-key::before { background: var(--chart-other); }
+.statistics-chart { min-width: 0; margin-bottom: 8px; }
 .statistics-chart svg { display: block; width: 100%; height: auto; max-height: 240px; overflow: visible; }
 .statistics-chart text { font-family: inherit; font-size: 12px; fill: var(--muted); }
 .statistics-chart .statistics-gridline { stroke: var(--line); stroke-width: 1; }
-.statistics-chart .download-bar { fill: var(--accent); }
-.statistics-chart .upload-bar { fill: var(--muted); }
+.statistics-chart .portal-segment { fill: var(--chart-portal); }
+.statistics-chart .relay-segment { fill: var(--chart-relay); }
+.statistics-chart .monitor-segment { fill: var(--chart-monitor); }
+.statistics-chart .link-segment { fill: var(--chart-link); }
+.statistics-chart .other-segment { fill: var(--chart-other); }
+.statistics-chart-hint { margin: 0 0 12px; color: var(--muted); font-size: .72rem; }
 .statistics-table-wrap { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 .statistics-table { width: 100%; border-collapse: collapse; font-size: .78rem; }
 .statistics-table th { color: var(--muted); font-weight: 600; text-align: left; }

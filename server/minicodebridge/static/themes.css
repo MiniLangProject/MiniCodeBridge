@@ -16,6 +16,11 @@
   --accent-bg: #e1f3ed;
   --danger: #a33130;
   --danger-bg: #fff0ee;
+  --chart-portal: #2f6ea3;
+  --chart-relay: #147059;
+  --chart-monitor: #9a6f14;
+  --chart-link: #6f4bab;
+  --chart-other: #7d8fa0;
 }
 
 /* Preferences stay available on the sign-in page and inside every app view. */

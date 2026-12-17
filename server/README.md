@@ -484,6 +484,17 @@ framing, compression, WebSocket control frames and traffic from other containers
 are excluded. Emitting bytes does not confirm their receipt by a remote client.
 These are application counters, not a host/network billing meter.
 
+The daily transfers chart stacks each day's download and upload bars by
+function: web portal (HTTP/SSE), chat relay, monitoring and connection
+messages over the connector WebSocket, plus an unclassified remainder. The
+`relay_`, `monitor_` and `link_` byte counters attribute connector payloads
+by wire message type (`request`/`response`/`event`/`codex` to relay,
+`monitor`/`telemetry` to monitoring, `hello`/`welcome`/`heartbeat`/`ping` to
+connection); unknown or unparseable types remain in the WebSocket totals and
+in the chart's unclassified remainder, so traffic recorded before this
+version stays visible. Tooltips, the legend and the counting notes are
+translated; the channel, daily and lifetime tables are unchanged.
+
 **Observed history** deduplicates original session/message IDs in successful
 history and session reads, scoped to the paired device and session. Counts are
 assigned to the day of first observation, so an old message first read today

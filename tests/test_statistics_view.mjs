@@ -7,6 +7,9 @@ import { setLanguage } from "../server/minicodebridge/static/i18n.mjs";
 const counters = {
   http_requests: 20, http_errors: 2, http_received_bytes: 1024, http_sent_bytes: 2048,
   ws_received_messages: 4, ws_sent_messages: 5, ws_received_bytes: 512, ws_sent_bytes: 1024,
+  relay_sent_bytes: 512, relay_received_bytes: 256,
+  monitor_sent_bytes: 256, monitor_received_bytes: 128,
+  link_sent_bytes: 256, link_received_bytes: 128,
   relay_requests: 6, relay_succeeded: 4, relay_failed: 2, prompts_accepted: 3,
   observed_sessions: 2, observed_messages: 10, observed_user_messages: 3,
   observed_assistant_messages: 6, observed_other_messages: 1,
@@ -55,12 +58,34 @@ test("statistics keeps selected-period traffic separate from lifetime totals and
   assert.match(root.querySelector("#statistics-exports").closest("article").textContent, /16 KiB of browser-generated JSON/);
   assert.equal(root.querySelector("#statistics-online").textContent, "2");
   assert.equal(root.querySelectorAll("#statistics-channels tr").length, 2);
-  assert.equal(root.querySelectorAll("#statistics-chart rect").length, 2);
+  assert.equal(root.querySelectorAll("#statistics-chart rect").length, 8);
   assert.equal(root.querySelector("#statistics-daily th").title, "2026-12-07 UTC");
   renderStatistics(root, { ...report(30), tracking_started_at: null, generated_at: "bad", daily: [{ ...counters, date: "2026-02-30" }] });
   assert.equal(root.querySelector("#statistics-since").textContent, "Tracking since Unavailable");
   assert.equal(root.querySelector("#statistics-updated").textContent, "Updated Unavailable");
   assert.equal(root.querySelector("#statistics-daily th").textContent, "Unavailable");
+  dom.window.close();
+});
+
+test("the transfers chart stacks function segments and keeps pre-split WebSocket traffic unclassified", () => {
+  setLanguage("en", { persist: false });
+  const { dom, root } = fixture();
+  renderStatistics(root, report(30));
+  const classes = () => [...root.querySelectorAll("#statistics-chart rect")].map(rect => rect.getAttribute("class"));
+  const titles = () => [...root.querySelectorAll("#statistics-chart rect title")].map(title => title.textContent);
+  assert.deepEqual(classes(), [
+    "portal-segment", "relay-segment", "monitor-segment", "link-segment",
+    "portal-segment", "relay-segment", "monitor-segment", "link-segment",
+  ]);
+  assert.match(titles()[0], /^2026-12-07 UTC · Download · Web portal: /);
+  assert.match(titles()[1], /Download · Chat relay: 512 B/);
+  assert.match(titles()[4], /^2026-12-07 UTC · Upload · Web portal: /);
+  renderStatistics(root, {
+    ...report(30),
+    daily: [{ date: "2026-12-01", ...counters, relay_sent_bytes: 0, relay_received_bytes: 0, monitor_sent_bytes: 0, monitor_received_bytes: 0, link_sent_bytes: 0, link_received_bytes: 0 }],
+  });
+  assert.deepEqual(classes(), ["portal-segment", "other-segment", "portal-segment", "other-segment"]);
+  assert.match(titles()[1], /Download · Unclassified: 1 KiB/);
   dom.window.close();
 });
 

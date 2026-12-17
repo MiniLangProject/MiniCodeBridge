@@ -4,6 +4,46 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Statistics daily transfers are split by function — 2026-12-17
+
+The administrator statistics chart drew one download and one upload bar per
+day without attributing the traffic. The daily transfers chart now stacks
+each bar by function — web portal (HTTP/SSE), chat relay, monitoring and
+connection messages over the connector WebSocket, plus an unclassified
+remainder — with a five-item legend, per-segment tooltips, an updated
+accessible chart description and a direction hint, in English and German.
+The channel, daily and summary tables are unchanged.
+
+Six content-free WebSocket byte counters (`relay_sent_bytes`,
+`relay_received_bytes`, `monitor_sent_bytes`, `monitor_received_bytes`,
+`link_sent_bytes`, `link_received_bytes`) are recorded by `MeteredSocket`
+from the wire message type: `request`/`response`/`event`/`codex` to relay,
+`monitor`/`telemetry` to monitoring, `hello`/`welcome`/`heartbeat`/`ping` to
+connection. Unknown or unparseable payloads still count in the WebSocket
+totals and appear as the chart's unclassified remainder, so traffic recorded
+before this version remains visible. The `statistics_daily` key-value schema
+needs no migration, and the snapshot totals/period/measurement notes expose
+the new counters like the existing ones.
+
+Executed on Windows (Python 3.11 virtual environment, Node 24.14.1):
+`python -m pytest -q tests/test_statistics.py` — **19 passed**, including the
+extended WebSocket handshake test (welcome/hello attributed to connection)
+and the new wire-function split test covering every mapped type plus unknown
+types and unparseable payloads. `node --test tests/test_monitoring_view.mjs
+tests/test_statistics_view.mjs tests/test_i18n.mjs` — **28 passed**,
+including the new stacked-segment test and the pre-split unclassified
+remainder case; the German catalog test verifies the new template labels.
+The full suites were compared against a clean HEAD worktree: pytest passed
+**695** with one pre-existing Windows-only failure in
+`test_private_backup_contains_committed_wal_rows_and_preserves_source`
+(temporary-directory permission check; file untouched by this change), and
+the full Node suite fails on exactly the same ten pre-existing files as
+HEAD (CRLF checkout versus LF-expecting `new Function` source rewriting in
+workspace tests) — no new failures. `tests/browser/workspace.mjs` chart
+assertions were updated to the stacked segments and syntax-checked with
+`node --check`; the Chromium acceptance scenario was **not executed** here,
+consistent with its documented status.
+
 ## Image-heavy conversation no longer drops the connector — 2026-12-17
 
 A real Windows conversation could not be opened through the bridge. Its newest

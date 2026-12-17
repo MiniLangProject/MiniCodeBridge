@@ -402,7 +402,8 @@ try {
   check(await adminPage.locator("#statistics-messages").textContent() === statistics.period.observed_messages.toLocaleString("en-GB") && await adminPage.locator("#statistics-exports").textContent() === "1", "statistic cards display the server's measured totals");
   check((await adminPage.locator("#statistics-downloads, #statistics-uploads").allTextContents()).every(value => /^\d[\d,. ]* (?:B|KiB|MiB|GiB)$/.test(value) && !value.startsWith("0 ")), "transfer cards render measured volume with explicit byte units");
   check(await adminPage.locator("#statistics-online").textContent() === "3" && await adminPage.locator("#statistics-prompts").textContent() === "1", "statistics display connected computers and accepted prompts");
-  check(await adminPage.locator('#statistics-chart svg[role="img"]').count() === 1 && await adminPage.locator("#statistics-chart .download-bar").count() === 30 && await adminPage.locator("#statistics-chart .upload-bar").count() === 30, "daily transfer chart renders an accessible pair of series");
+  const portalSegments = statistics.daily.filter(day => day.http_sent_bytes > 0).length + statistics.daily.filter(day => day.http_received_bytes > 0).length;
+  check(await adminPage.locator('#statistics-chart svg[role="img"]').count() === 1 && portalSegments >= 2 && await adminPage.locator("#statistics-chart rect.portal-segment").count() === portalSegments, "daily transfer chart renders accessible function-stacked transfer bars");
   check(await adminPage.locator("#statistics-channels tr").count() === 2 && await adminPage.locator("#statistics-daily tr").count() === 30, "exact channel and daily tables accompany the chart");
   await adminPage.selectOption("[data-theme-select]", "dark");
   await adminPage.locator("#statistics-title").scrollIntoViewIfNeeded();
@@ -412,7 +413,8 @@ try {
     await adminPage.selectOption("#statistics-days", String(days));
     const changedPeriod = await (await changedPeriodResponse).json();
     await adminPage.waitForFunction(days => document.querySelectorAll("#statistics-daily tr").length === days, days);
-    check(changedPeriod.days === days && changedPeriod.daily.length === days && await adminPage.locator("#statistics-chart .download-bar").count() === days, "statistics filter loads and renders the selected " + days + "-day period");
+    const portalSegments = changedPeriod.daily.filter(day => day.http_sent_bytes > 0).length + changedPeriod.daily.filter(day => day.http_received_bytes > 0).length;
+    check(changedPeriod.days === days && changedPeriod.daily.length === days && await adminPage.locator("#statistics-chart rect.portal-segment").count() === portalSegments, "statistics filter loads and renders the selected " + days + "-day period");
   }
   const refreshedStatistics = adminPage.waitForResponse(response => response.url().endsWith("/api/admin/statistics?days=90"));
   await adminPage.click("#statistics-refresh");

@@ -2,9 +2,12 @@
 
 HTTP bytes mean request payload bytes actually read by the application and
 response payload bytes handed to WSGI. WebSocket bytes mean complete message
-payloads received/sent. Neither measurement includes headers, framing, TLS or
-compression, nor proves receipt by a remote client. Original transcript IDs
-are hashed only for deduplication; text and credentials are never stored here.
+payloads received/sent, additionally split by wire message function (chat
+relay, monitoring, connection); types without an attribution remain in the
+WebSocket totals and in the chart's unclassified remainder. Neither
+measurement includes headers, framing, TLS or compression, nor proves receipt
+by a remote client. Original transcript IDs are hashed only for
+deduplication; text and credentials are never stored here.
 """
 
 from __future__ import annotations
@@ -25,6 +28,9 @@ from . import db
 COUNTERS = (
     "http_requests", "http_errors", "http_received_bytes", "http_sent_bytes",
     "ws_received_messages", "ws_sent_messages", "ws_received_bytes", "ws_sent_bytes",
+    "relay_sent_bytes", "relay_received_bytes",
+    "monitor_sent_bytes", "monitor_received_bytes",
+    "link_sent_bytes", "link_received_bytes",
     "relay_requests", "relay_succeeded", "relay_failed", "prompts_accepted",
     "observed_sessions", "observed_messages", "observed_user_messages",
     "observed_assistant_messages", "observed_other_messages", "exports",
@@ -334,6 +340,7 @@ class StatisticsStore:
                 "traffic": "application-payload",
                 "http": "all-request-bodies-read-and-response-bodies-emitted-including-static-health-and-SSE",
                 "websocket": "complete-application-message-payloads-excluding-upgrade-and-control-frames",
+                "websocket_functions": "connector-payloads-split-by-wire-message-type;-unparseable-or-unknown-types-remain-unclassified",
                 "excluded": "HTTP-headers-TLS-framing-compression-unread-request-bodies-and-confirmed-client-receipt",
                 "exports": "client-reported-download-initiated",
                 "histories": "unique-original-IDs-per-device-first-observed-since-tracking",
@@ -343,6 +350,26 @@ class StatisticsStore:
 
 def payload_size(value):
     return len(value.encode("utf-8")) if isinstance(value, str) else len(value)
+
+
+# Wire message types and the statistics function they belong to
+# (docs/PROTOCOL.md). Unknown or unparseable types still count in the
+# WebSocket totals but stay unattributed, including traffic recorded before
+# this split existed.
+WS_FUNCTIONS = {
+    "request": "relay", "response": "relay", "event": "relay", "codex": "relay",
+    "monitor": "monitor", "telemetry": "monitor",
+    "hello": "link", "welcome": "link", "heartbeat": "link", "ping": "link",
+}
+
+
+def _ws_function(value):
+    try:
+        message = json.loads(value)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    kind = message.get("type") if isinstance(message, dict) else None
+    return WS_FUNCTIONS.get(kind) if isinstance(kind, str) else None
 
 
 class CountingInput:
@@ -435,13 +462,23 @@ class MeteredSocket:
 
     def send(self, value, *args, **kwargs):
         result = self.source.send(value, *args, **kwargs)
-        self.statistics.record(ws_sent_messages=1, ws_sent_bytes=payload_size(value))
+        size = payload_size(value)
+        values = {"ws_sent_messages": 1, "ws_sent_bytes": size}
+        function = _ws_function(value)
+        if function is not None:
+            values[function + "_sent_bytes"] = size
+        self.statistics.record(**values)
         return result
 
     def receive(self, *args, **kwargs):
         value = self.source.receive(*args, **kwargs)
         if value is not None:
-            self.statistics.record(ws_received_messages=1, ws_received_bytes=payload_size(value))
+            size = payload_size(value)
+            values = {"ws_received_messages": 1, "ws_received_bytes": size}
+            function = _ws_function(value)
+            if function is not None:
+                values[function + "_received_bytes"] = size
+            self.statistics.record(**values)
         return value
 
     def __getattr__(self, name):

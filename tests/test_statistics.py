@@ -162,6 +162,8 @@ def test_websocket_messages_have_separate_directions_and_failed_handshakes_are_h
     assert current["ws_received_bytes"] - before["ws_received_bytes"] == len(json.dumps(hello).encode())
     assert current["ws_sent_messages"] - before["ws_sent_messages"] == 1
     assert current["ws_sent_bytes"] - before["ws_sent_bytes"] == len(json.dumps({"type": "welcome", "protocol": 1}).encode())
+    assert current["link_sent_bytes"] - before["link_sent_bytes"] == len(json.dumps({"type": "welcome", "protocol": 1}).encode())
+    assert current["link_received_bytes"] - before["link_received_bytes"] == len(json.dumps(hello).encode())
     assert current["http_requests"] == before["http_requests"]
 
     response = app.test_client().get("/api/agent/connect", buffered=True)
@@ -184,6 +186,57 @@ def test_websocket_messages_have_separate_directions_and_failed_handshakes_are_h
     assert metered.receive() == "🌍"
     assert totals(app)["ws_sent_bytes"] == before["ws_sent_bytes"]
     assert totals(app)["ws_received_bytes"] - before["ws_received_bytes"] == 4
+
+
+def test_websocket_payloads_are_split_by_wire_function(app):
+    sent_messages = [
+        json.dumps({"type": "welcome", "protocol": 1}),
+        json.dumps({"type": "request", "id": "1", "method": "GET", "path": "/api/session"}),
+        json.dumps({"type": "codex", "method": "thread/list", "params": "{}"}),
+        json.dumps({"type": "monitor", "id": "m-1", "schema": 1}),
+        json.dumps({"type": "someday"}),
+        "unparseable",
+    ]
+    received_messages = [
+        json.dumps({"type": "hello", "protocol": 1}),
+        json.dumps({"type": "response", "id": "1", "status": 200, "body": "[]"}),
+        json.dumps({"type": "event", "payload": "{}"}),
+        json.dumps({"type": "telemetry", "sample": {}}),
+        json.dumps({"type": "heartbeat"}),
+        json.dumps({"type": "someday"}),
+        "unparseable",
+    ]
+    incoming = list(received_messages)
+    outgoing = []
+
+    class Socket:
+        def send(self, value, *args, **kwargs):
+            outgoing.append(value)
+
+        def receive(self, *args, **kwargs):
+            return incoming.pop(0) if incoming else None
+
+    metered = MeteredSocket(Socket(), app.extensions["statistics"])
+    before = totals(app)
+    for value in sent_messages:
+        metered.send(value)
+    for _ in received_messages:
+        metered.receive()
+    current = totals(app)
+
+    def size(value):
+        return len(value.encode("utf-8"))
+
+    assert current["ws_sent_messages"] - before["ws_sent_messages"] == len(sent_messages)
+    assert current["ws_sent_bytes"] - before["ws_sent_bytes"] == sum(map(size, sent_messages))
+    assert current["link_sent_bytes"] - before["link_sent_bytes"] == size(sent_messages[0])
+    assert current["relay_sent_bytes"] - before["relay_sent_bytes"] == size(sent_messages[1]) + size(sent_messages[2])
+    assert current["monitor_sent_bytes"] - before["monitor_sent_bytes"] == size(sent_messages[3])
+    assert current["ws_received_messages"] - before["ws_received_messages"] == len(received_messages)
+    assert current["ws_received_bytes"] - before["ws_received_bytes"] == sum(map(size, received_messages))
+    assert current["link_received_bytes"] - before["link_received_bytes"] == size(received_messages[0]) + size(received_messages[4])
+    assert current["relay_received_bytes"] - before["relay_received_bytes"] == size(received_messages[1]) + size(received_messages[2])
+    assert current["monitor_received_bytes"] - before["monitor_received_bytes"] == size(received_messages[3])
 
 
 def test_history_reads_deduplicate_original_ids_across_pages_polling_and_api_versions(app):

@@ -10,6 +10,16 @@ export function formatBytes(value) {
 }
 const downloaded = values => values.http_sent_bytes + values.ws_sent_bytes;
 const uploaded = values => values.http_received_bytes + values.ws_received_bytes;
+/** Stacked chart segments; the unclassified remainder is derived, not stored. */
+const TRANSFER_SEGMENTS = [
+  { key: "Web portal", className: "portal-segment", sent: "http_sent_bytes", received: "http_received_bytes" },
+  { key: "Chat relay", className: "relay-segment", sent: "relay_sent_bytes", received: "relay_received_bytes" },
+  { key: "Monitoring", className: "monitor-segment", sent: "monitor_sent_bytes", received: "monitor_received_bytes" },
+  { key: "Connection", className: "link-segment", sent: "link_sent_bytes", received: "link_received_bytes" },
+];
+const unclassifiedBytes = (values, direction) => Math.max(0,
+  (direction === "sent" ? values.ws_sent_bytes : values.ws_received_bytes)
+  - TRANSFER_SEGMENTS.slice(1).reduce((sum, segment) => sum + values[segment[direction]], 0));
 const dateTime = seconds => {
   const date = Number.isFinite(seconds) && seconds >= 0 ? new Date(seconds * 1000) : null;
   return date && Number.isFinite(date.getTime()) ? date.toLocaleString(getLocale(), { timeZoneName: "short" }) : t("Unavailable");
@@ -113,18 +123,24 @@ function renderTransfers(container, days) {
   };
   const plotWidth = Math.max(260, Math.min(900, container.clientWidth || 900));
   const plot = svg("svg", { viewBox: `0 0 ${plotWidth} 215`, role: "img", "aria-labelledby": "statistics-chart-title statistics-chart-description" });
-  plot.append(svg("title", { id: "statistics-chart-title" }, t("Daily transfers")), svg("desc", { id: "statistics-chart-description" }, t("Download and upload by UTC day. Exact values are in Daily numbers.")));
+  plot.append(svg("title", { id: "statistics-chart-title" }, t("Daily transfers")), svg("desc", { id: "statistics-chart-description" }, t("Left bars are downloads, right bars are uploads, each stacked by function. Exact values are in Daily numbers.")));
   const peak = Math.max(1, ...days.flatMap(day => [downloaded(day), uploaded(day)]));
   const left = 68, width = plotWidth - 86, baseline = 175, height = 140;
   plot.append(svg("line", { x1: left, x2: left + width, y1: baseline, y2: baseline, class: "statistics-gridline" }), svg("line", { x1: left, x2: left + width, y1: baseline - height, y2: baseline - height, class: "statistics-gridline" }));
   plot.append(svg("text", { x: left - 12, y: baseline + 4, "text-anchor": "end" }, "0 B"), svg("text", { x: left - 12, y: baseline - height + 4, "text-anchor": "end" }, formatBytes(peak)));
   const step = width / Math.max(1, days.length);
   days.forEach((day, index) => {
-    for (const [offset, value, className, key] of [[0, downloaded(day), "download-bar", "Download"], [0.42, uploaded(day), "upload-bar", "Upload"]]) {
-      const barHeight = value / peak * height;
-      const rect = svg("rect", { x: left + (index + 0.1 + offset) * step, y: baseline - barHeight, width: step * 0.36, height: barHeight, class: className });
-      rect.append(svg("title", {}, `${day.date} UTC · ${t(key)}: ${formatBytes(value)} (${formatCount(value)} B)`));
-      plot.append(rect);
+    for (const [offset, direction, directionKey] of [[0, "sent", "Download"], [0.42, "received", "Upload"]]) {
+      let filled = 0;
+      for (const segment of [...TRANSFER_SEGMENTS, { key: "Unclassified", className: "other-segment" }]) {
+        const value = segment.key === "Unclassified" ? unclassifiedBytes(day, direction) : day[segment[direction]];
+        if (!validCount(value) || value <= 0) continue;
+        const barHeight = value / peak * height;
+        const rect = svg("rect", { x: left + (index + 0.1 + offset) * step, y: baseline - filled - barHeight, width: step * 0.36, height: barHeight, class: segment.className });
+        rect.append(svg("title", {}, `${day.date} UTC · ${t(directionKey)} · ${t(segment.key)}: ${formatBytes(value)} (${formatCount(value)} B)`));
+        plot.append(rect);
+        filled += barHeight;
+      }
     }
   });
   for (const index of new Set([0, Math.floor((days.length - 1) / 2), days.length - 1])) {

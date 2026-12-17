@@ -14,8 +14,9 @@
       <div id="statistics-cards" class="statistics-cards"></div>
       <div id="statistics-activity" class="statistics-activity"></div>
       <section class="panel statistics-traffic" aria-labelledby="statistics-traffic-title">
-        <div class="statistics-section-heading"><h2 id="statistics-traffic-title" data-i18n="Daily transfers">{{ _("Daily transfers") }}</h2><p class="statistics-legend"><span class="download-key" data-i18n="Download">{{ _("Download") }}</span><span class="upload-key" data-i18n="Upload">{{ _("Upload") }}</span></p></div>
+        <div class="statistics-section-heading"><h2 id="statistics-traffic-title" data-i18n="Daily transfers">{{ _("Daily transfers") }}</h2><p class="statistics-legend"><span class="portal-key" data-i18n="Web portal">{{ _("Web portal") }}</span><span class="relay-key" data-i18n="Chat relay">{{ _("Chat relay") }}</span><span class="monitor-key" data-i18n="Monitoring">{{ _("Monitoring") }}</span><span class="link-key" data-i18n="Connection">{{ _("Connection") }}</span><span class="other-key" data-i18n="Unclassified">{{ _("Unclassified") }}</span></p></div>
         <div id="statistics-chart" class="statistics-chart"></div>
+        <p class="statistics-chart-hint" data-i18n="Left bars are downloads from the server, right bars are uploads to it. Colors show the function.">{{ _("Left bars are downloads from the server, right bars are uploads to it. Colors show the function.") }}</p>
         <div class="statistics-table-wrap" tabindex="0" aria-label="{{ _("Transfer totals by channel") }}" data-i18n-aria-label="Transfer totals by channel"><table class="statistics-table"><thead><tr><th scope="col" data-i18n="Channel">{{ _("Channel") }}</th><th scope="col" data-i18n="Download from server">{{ _("Download from server") }}</th><th scope="col" data-i18n="Upload to server">{{ _("Upload to server") }}</th></tr></thead><tbody id="statistics-channels"></tbody></table></div>
       </section>
       <section class="panel statistics-inventory" aria-labelledby="statistics-inventory-title"><h2 id="statistics-inventory-title" data-i18n="Accounts and computers now">{{ _("Accounts and computers now") }}</h2><div id="statistics-inventory" class="statistics-inventory-grid"></div></section>
@@ -25,6 +26,7 @@
         <p data-i18n="Messages are counted on their first read through the bridge. Unopened history and activity before tracking are excluded.">{{ _("Messages are counted on their first read through the bridge. Unopened history and activity before tracking are excluded.") }}</p>
         <p data-i18n="JSON export counts record started downloads, not confirmed file saves. Their sizes are separate from server transfers.">{{ _("JSON export counts record started downloads, not confirmed file saves. Their sizes are separate from server transfers.") }}</p>
         <p data-i18n="Transfers measure payload bytes. Headers, TLS and compression overhead are excluded.">{{ _("Transfers measure payload bytes. Headers, TLS and compression overhead are excluded.") }}</p>
+        <p data-i18n="Connector traffic is split into chat relay, monitoring, connection and unclassified traffic. The split starts with this server version; earlier WebSocket traffic remains unclassified.">{{ _("Connector traffic is split into chat relay, monitoring, connection and unclassified traffic. The split starts with this server version; earlier WebSocket traffic remains unclassified.") }}</p>
       </details>
     </div>
   </div>
