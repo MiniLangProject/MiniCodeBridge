@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="{{ ui_language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script src="{{ url_for('static', filename='theme-init.js') }}"></script>
+  <meta name="referrer" content="same-origin">
+  <title data-i18n="Sign-in security · MiniCodeBridge">{{ _("Sign-in security · MiniCodeBridge") }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
+  <script type="module" src="{{ url_for('static', filename='preferences.mjs') }}"></script>
+</head>
+<body class="security-page">
+  <main class="security-shell">
+    <section class="login-card security-card" aria-labelledby="security-title">
+      <a class="brand" href="/" aria-label="{{ _("MiniCodeBridge home") }}" data-i18n-aria-label="MiniCodeBridge home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>MiniCode<span class="brand-light">Bridge</span></span></a>
+      <h1 id="security-title" data-i18n="Sign-in security">{{ _("Sign-in security") }}</h1>
+      <p class="muted">{{ _("Signed in as {username}.", username=user.username) }}</p>
+
+      {% if not status.enrolled %}
+      <div class="notice notice-warning" role="status" data-i18n="A password alone no longer opens the portal. Set up an authenticator to continue.">{{ _("A password alone no longer opens the portal. Set up an authenticator to continue.") }}</div>
+      {% endif %}
+      {% for message in get_flashed_messages(category_filter=["error"]) %}<div class="notice notice-error" role="alert" data-i18n="{{ message }}">{{ _(message) }}</div>{% endfor %}
+      {% for message in get_flashed_messages(category_filter=["warning"]) %}<div class="notice notice-warning" role="status" data-i18n="{{ message }}">{{ _(message) }}</div>{% endfor %}
+      {% for message in get_flashed_messages(category_filter=["success"]) %}<div class="notice" role="status" data-i18n="{{ message }}">{{ _(message) }}</div>{% endfor %}
+
+      {% if codes %}
+      <section class="security-section" aria-labelledby="backup-title">
+        <h2 id="backup-title" data-i18n="Backup codes">{{ _("Backup codes") }}</h2>
+        <p class="notice notice-warning" data-i18n="Store these codes now. They are shown once and each one works once.">{{ _("Store these codes now. They are shown once and each one works once.") }}</p>
+        <ul class="backup-codes">{% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+      </section>
+      {% endif %}
+
+      <section class="security-section" aria-labelledby="status-title">
+        <h2 id="status-title" data-i18n="Current protection">{{ _("Current protection") }}</h2>
+        <dl class="security-status">
+          <dt data-i18n="Authenticator app">{{ _("Authenticator app") }}</dt>
+          <dd>{% if status.totp %}<span class="security-on" data-i18n="Active">{{ _("Active") }}</span>{% elif status.totp_setup %}<span data-i18n="Waiting for confirmation">{{ _("Waiting for confirmation") }}</span>{% else %}<span data-i18n="Not set up">{{ _("Not set up") }}</span>{% endif %}</dd>
+          <dt data-i18n="Backup codes left">{{ _("Backup codes left") }}</dt>
+          <dd>{{ status.backup_codes }}</dd>
+        </dl>
+      </section>
+
+      {% if status.totp_setup and secret %}
+      <section class="security-section" aria-labelledby="enroll-title">
+        <h2 id="enroll-title" data-i18n="Set up your authenticator">{{ _("Set up your authenticator") }}</h2>
+        <p data-i18n="Add this secret to your authenticator app, then enter the six-digit code it shows.">{{ _("Add this secret to your authenticator app, then enter the six-digit code it shows.") }}</p>
+        <p class="security-secret"><code>{{ secret }}</code></p>
+        <details class="security-uri">
+          <summary data-i18n="Setup link">{{ _("Setup link") }}</summary>
+          <p class="muted small"><code>{{ provisioning_uri }}</code></p>
+        </details>
+        <form method="post" action="/account/security/totp/confirm" class="stack-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label for="confirm-code" data-i18n="Code from the app">{{ _("Code from the app") }}</label>
+          <input id="confirm-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required>
+          <button class="button primary" type="submit" data-i18n="Confirm and activate">{{ _("Confirm and activate") }}</button>
+        </form>
+      </section>
+      {% elif not status.totp %}
+      <section class="security-section" aria-labelledby="start-title">
+        <h2 id="start-title" data-i18n="Set up your authenticator">{{ _("Set up your authenticator") }}</h2>
+        <p data-i18n="You need an authenticator app such as Aegis, 1Password, Bitwarden or Google Authenticator.">{{ _("You need an authenticator app such as Aegis, 1Password, Bitwarden or Google Authenticator.") }}</p>
+        <form method="post" action="/account/security/totp/start">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="button primary" type="submit" data-i18n="Start setup">{{ _("Start setup") }}</button>
+        </form>
+      </section>
+      {% endif %}
+
+      {% if status.totp %}
+      <section class="security-section" aria-labelledby="manage-title">
+        <h2 id="manage-title" data-i18n="Manage the authenticator">{{ _("Manage the authenticator") }}</h2>
+
+        <form method="post" action="/account/security/backup-codes" class="stack-form security-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <h3 data-i18n="Generate new backup codes">{{ _("Generate new backup codes") }}</h3>
+          <p class="muted small" data-i18n="This replaces every unused backup code.">{{ _("This replaces every unused backup code.") }}</p>
+          <label for="backup-password" data-i18n="Password">{{ _("Password") }}</label>
+          <input id="backup-password" name="password" type="password" autocomplete="current-password" required>
+          <label for="backup-code" data-i18n="Authenticator or backup code">{{ _("Authenticator or backup code") }}</label>
+          <input id="backup-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required>
+          <button class="button secondary" type="submit" data-i18n="Generate new codes">{{ _("Generate new codes") }}</button>
+        </form>
+
+        <form method="post" action="/account/security/totp/replace" class="stack-form security-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <h3 data-i18n="Move to a new device">{{ _("Move to a new device") }}</h3>
+          <p class="muted small" data-i18n="Confirm with your current authenticator, then enroll the new device.">{{ _("Confirm with your current authenticator, then enroll the new device.") }}</p>
+          <label for="replace-password" data-i18n="Password">{{ _("Password") }}</label>
+          <input id="replace-password" name="password" type="password" autocomplete="current-password" required>
+          <label for="replace-code" data-i18n="Authenticator or backup code">{{ _("Authenticator or backup code") }}</label>
+          <input id="replace-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required>
+          <button class="button secondary" type="submit" data-i18n="Replace authenticator">{{ _("Replace authenticator") }}</button>
+        </form>
+
+        {% if status.passkeys > 0 %}
+        <form method="post" action="/account/security/totp/disable" class="stack-form security-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <h3 data-i18n="Remove the authenticator">{{ _("Remove the authenticator") }}</h3>
+          <p class="muted small" data-i18n="A passkey remains as the second factor.">{{ _("A passkey remains as the second factor.") }}</p>
+          <label for="disable-password" data-i18n="Password">{{ _("Password") }}</label>
+          <input id="disable-password" name="password" type="password" autocomplete="current-password" required>
+          <label for="disable-code" data-i18n="Authenticator or backup code">{{ _("Authenticator or backup code") }}</label>
+          <input id="disable-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required>
+          <button class="button secondary" type="submit" data-i18n="Remove authenticator">{{ _("Remove authenticator") }}</button>
+        </form>
+        {% endif %}
+      </section>
+      {% endif %}
+
+      <p class="security-footer"><a class="button secondary" href="/" data-i18n="Back to the portal">{{ _("Back to the portal") }}</a></p>
+      <p class="muted small" data-i18n="Lost your authenticator and backup codes? An administrator can reset the second factor with the reset-mfa command on the server.">{{ _("Lost your authenticator and backup codes? An administrator can reset the second factor with the reset-mfa command on the server.") }}</p>
+    </section>
+  </main>
+</body>
+</html>

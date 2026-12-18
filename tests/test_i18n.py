@@ -3,6 +3,7 @@
 import pytest
 
 from minicodebridge import create_app, db
+from test_server import enroll
 
 
 @pytest.fixture
@@ -14,6 +15,7 @@ def localized_app(tmp_path):
     })
     with app.app_context():
         db.create_user("Copy", " ")
+    enroll(app, "Copy")
     return app
 
 

@@ -1,6 +1,6 @@
 # Linux systemd user service
 
-Connector **0.1.8** includes an installer for a **systemd user service**. The
+Connector **0.1.9** includes an installer for a **systemd user service**. The
 service runs the native MiniLang executable's existing `connect --config FILE`
 command as your ordinary Linux account. It uses your existing pairing identity
 and the same explicit local OpenCode endpoint you paired with. It neither
@@ -24,8 +24,8 @@ compiler or Python runtime is needed to install it. Extract it, enter its
 top-level directory, and use the same commands as the repository layout:
 
 ```sh
-tar -xzf MiniCodeBridge-native0.1.8-linux-x64.tar.gz
-cd MiniCodeBridge-native0.1.8-linux-x64
+tar -xzf MiniCodeBridge-native0.1.9-linux-x64.tar.gz
+cd MiniCodeBridge-native0.1.9-linux-x64
 ./installers/linux/install.sh --binary "$PWD/client/build/minicodebridge-agent"
 ```
 

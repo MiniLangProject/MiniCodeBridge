@@ -99,6 +99,33 @@ function formSessionId(value)
   return identifier(value) and strings.startsWith(value, "ses")
 end function
 
+function messageDetailPath(path)
+  // Ask for one original message so the browser can show its own attachments.
+  // Only that single-message response skips the connector's data-URI stripping.
+  parts = strings.split(path, "/")
+  return len(parts) == 5 and parts[1] == "session" and identifier(parts[2]) and parts[3] == "message" and len(parts[4]) > 4 and strings.startsWith(parts[4], "msg_") and identifier(parts[4])
+end function
+
+function messageDetail(method, target)
+  // This decision must match the route exactly: only the single-message read
+  // keeps its payload, and only with the same narrow query scope.
+  if method != "GET" or typeof(target) != "string" then return false end if
+  at = strings.indexOf(target, "?", 0)
+  path = target
+  query = ""
+  if at >= 0 then
+    path = strings.substr(target, 0, at)
+    query = strings.substr(target, at + 1, len(target) - at - 1)
+  end if
+  if strings.startsWith(path, "/api/") then
+    if len(query) != 0 then return false end if
+    path = strings.substr(path, 4, len(path) - 4)
+  else
+    if not allowedQuery(query, "directory") then return false end if
+  end if
+  return messageDetailPath(path)
+end function
+
 function allowed(method, target)
   if method != "GET" and method != "POST" and method != "PATCH" and method != "DELETE" then return false end if
   if typeof(target) != "string" or len(target) < 1 or len(target) > 8192 then return false end if
@@ -139,6 +166,14 @@ function allowed(method, target)
     scope = "none"
     if method == "GET" and path == "/api/form" then scope = "form" end if
   end if
+  // The single-message read keeps only what the connector would forward:
+  // no query for the current API, the original directory for the legacy API.
+  detailPath = path
+  if strings.startsWith(detailPath, "/api/") then detailPath = strings.substr(detailPath, 4, len(detailPath) - 4) end if
+  if method == "GET" and messageDetailPath(detailPath) then
+    scope = "directory"
+    if strings.startsWith(path, "/api/") then scope = "none" end if
+  end if
   if not allowedQuery(query, scope) then return false end if
   if question then
     if path == "/question" then return method == "GET" end if
@@ -177,6 +212,7 @@ function allowed(method, target)
   if method == "GET" then
     if len(parts) == 3 then return true end if
     if len(parts) == 4 and (parts[3] == "message" or parts[3] == "children" or parts[3] == "todo" or parts[3] == "diff") then return true end if
+    if len(parts) == 5 and parts[3] == "message" then return messageDetailPath(path) end if
     return false
   end if
   if len(parts) != 4 then return false end if

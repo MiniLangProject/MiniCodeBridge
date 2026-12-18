@@ -26,7 +26,7 @@ from flask_sock import Sock
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import db, i18n, relay_audit
+from . import db, i18n, relay_audit, totp
 from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, strict_json, validate_request
 from .capacity import CapacityPool
 from .codex import public_services, validate_codex_request, validate_services
@@ -35,7 +35,12 @@ from .proxy import TrustedProxyFix
 from .statistics import CountingInput, CountingIterable, MeteredSocket, StatisticsStore, validate_export_report
 
 
-__version__ = "0.1.0.dev19"
+__version__ = "0.1.0.dev20"
+
+# A password alone no longer reaches the portal.  These paths stay reachable
+# until the signed-in account has confirmed a passkey or an authenticator.
+MFA_SETUP_PATHS = {"/account/security", "/api/me", "/api/me/password", "/logout"}
+MFA_LOGIN_TTL = 120
 
 
 class RateLimiter:
@@ -196,9 +201,43 @@ def create_app(config: dict | None = None) -> Flask:
             (device_id, g.user["id"]),
         ).fetchone()
 
+    def issue_session(user, *, password_hash: str | None = None, action: str = "session.login") -> bool:
+        """Issue a durable browser session after all required factors passed."""
+        sid = secrets.token_urlsafe(32)
+        csrf = secrets.token_urlsafe(32)
+        connection = db.get_db()
+        issued = False
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            # Password verification runs without a writer lock.  Recheck the
+            # observed credential state before issuing the session so a
+            # concurrent password change still invalidates this sign-in.
+            statement = "SELECT id FROM users WHERE id=? AND active=1"
+            parameters: list[str] = [user["id"]]
+            if password_hash is not None:
+                statement += " AND password_hash=?"
+                parameters.append(password_hash)
+            current = connection.execute(statement, tuple(parameters)).fetchone()
+            if current is not None:
+                timestamp = db.now()
+                connection.execute("DELETE FROM auth_sessions WHERE expires_at<=?", (timestamp,))
+                connection.execute(
+                    "INSERT INTO auth_sessions(token_hash,user_id,csrf_token,expires_at) VALUES(?,?,?,?)",
+                    (db.token_hash(sid), user["id"], csrf, timestamp + app.config["SESSION_LIFETIME"]),
+                )
+                db.audit(action, user["id"])
+                issued = True
+        if issued:
+            session.clear()
+            session["sid"] = sid
+        return issued
+
     def good_csrf(expected: str | None) -> bool:
         supplied = request.headers.get("X-CSRF-Token")
-        if not supplied and request.path in {"/login", "/logout"}:
+        if not supplied and (
+            request.path.startswith("/login") or request.path == "/logout"
+            or request.path.startswith("/account/")
+        ):
             supplied = form_data().get("csrf_token")
         return isinstance(supplied, str) and isinstance(expected, str) and hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
 
@@ -254,7 +293,24 @@ def create_app(config: dict | None = None) -> Flask:
             # Two slots per device allow a replacement while its predecessor
             # closes, but not unlimited authenticated half-open handshakes.
             g.agent_lease = streams.acquire(g.agent["user_id"], ("agent", g.agent["id"]), 2)
-        if request.path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        if (
+            g.user is not None
+            and g.user["mfa_enrolled_at"] is None
+            and request.path != "/api/agent/connect"
+            and not request.path.startswith("/static/")
+            and request.path not in MFA_SETUP_PATHS
+            and not request.path.startswith("/account/")
+        ):
+            # A password alone must not reach devices, conversations or the
+            # relay.  The security page stays reachable so the account can
+            # satisfy the requirement immediately after signing in.
+            if request.path.startswith("/api/"):
+                return error("Set up a passkey or an authenticator before using the portal.", 403)
+            return redirect("/account/security")
+        if (
+            request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and (request.path.startswith("/api/") or request.path.startswith("/account/"))
+        ):
             if request.path == "/api/agent/register":
                 return None
             if g.user is None:
@@ -341,32 +397,199 @@ def create_app(config: dict | None = None) -> Flask:
                 except UnicodeEncodeError:
                     matches = False
                 if user and user["active"] and matches:
-                    sid = secrets.token_urlsafe(32)
-                    csrf = secrets.token_urlsafe(32)
-                    connection = db.get_db()
-                    with connection:
-                        connection.execute("BEGIN IMMEDIATE")
-                        # Password verification is expensive and runs without a
-                        # writer lock. Recheck its snapshot before issuing a
-                        # session: a password change may have completed meanwhile.
-                        current = connection.execute(
-                            "SELECT id FROM users WHERE id=? AND active=1 AND password_hash=?",
-                            (user["id"], user["password_hash"]),
-                        ).fetchone()
-                        if current is not None:
-                            timestamp = db.now()
-                            connection.execute("DELETE FROM auth_sessions WHERE expires_at<=?", (timestamp,))
-                            connection.execute(
-                                "INSERT INTO auth_sessions(token_hash,user_id,csrf_token,expires_at) VALUES(?,?,?,?)",
-                                (db.token_hash(sid), user["id"], csrf, timestamp + app.config["SESSION_LIFETIME"]),
-                            )
-                            db.audit("session.login", user["id"])
-                    if current is not None:
+                    if db.mfa_status(user["id"])["totp"]:
+                        # The password is correct but only the first factor.
+                        # Hold the browser in a short-lived signed state and
+                        # collect the code before any session exists.
                         session.clear()
-                        session["sid"] = sid
+                        session["login_csrf"] = secrets.token_urlsafe(32)
+                        session["mfa_login"] = {
+                            "user": user["id"],
+                            "hash": db.token_hash(user["password_hash"]),
+                            "at": db.now(),
+                        }
+                        db.audit("session.login.password", user["id"])
+                        return redirect("/login/mfa")
+                    if issue_session(user, password_hash=user["password_hash"]):
                         return redirect("/")
                 message, status = "Invalid username or password.", 401
         return render_template("login.html", csrf_token=session["login_csrf"], error=message), status
+
+    @app.route("/login/mfa", methods=["GET", "POST"])
+    def login_mfa():
+        """Collect the authenticator code after a correct password."""
+        if g.user is not None:
+            return redirect("/")
+        state = session.get("mfa_login")
+        if not isinstance(state, dict):
+            return redirect("/login")
+        user_id, observed, started = state.get("user"), state.get("hash"), state.get("at")
+        if (
+            not isinstance(user_id, str) or not isinstance(observed, str) or not isinstance(started, int)
+            or db.now() - started > MFA_LOGIN_TTL
+        ):
+            session.clear()
+            return redirect("/login")
+        user = db.get_db().execute("SELECT * FROM users WHERE id=? AND active=1", (user_id,)).fetchone()
+        if user is None or not hmac.compare_digest(db.token_hash(user["password_hash"]), observed):
+            session.clear()
+            return redirect("/login")
+        if not db.mfa_status(user_id)["totp"]:
+            session.clear()
+            return redirect("/login")
+        if "login_csrf" not in session:
+            session["login_csrf"] = secrets.token_urlsafe(32)
+        message = None
+        status = 200
+        if request.method == "POST":
+            if not good_csrf(session.get("login_csrf")):
+                message, status = "Your sign-in form expired. Please try again.", 403
+            elif not limiter.allow(("mfa-user", user_id), 5, 300) or not limiter.allow(
+                ("mfa-address", request.remote_addr or "invalid"), 10, 300,
+            ):
+                message, status = "Too many codes. Please try again later.", 429
+            else:
+                outcome = db.verify_second_factor(user_id, form_data().get("code", ""))
+                if outcome is None:
+                    message, status = "That code is not valid. Try the next one.", 401
+                else:
+                    if not issue_session(user, password_hash=user["password_hash"]):
+                        session.clear()
+                        return redirect("/login")
+                    if outcome == "backup":
+                        flash("A backup code was used. Generate new codes soon.", "warning")
+                    return redirect("/")
+        return render_template("login-mfa.html", csrf_token=session["login_csrf"], error=message), status
+
+    def security_context(**extra):
+        status = db.mfa_status(g.user["id"])
+        secret = db.totp_pending_secret(g.user["id"]) if status["totp_setup"] else None
+        context = {
+            "user": db.public_user(g.user),
+            "csrf_token": g.user["csrf_token"],
+            "status": status,
+            "secret": secret,
+            "provisioning_uri": totp.provisioning_uri(secret, g.user["username"]) if secret else None,
+            "codes": None,
+        }
+        context.update(extra)
+        return context
+
+    def security_change_allowed() -> bool:
+        return limiter.allow(("mfa-manage", g.user["id"]), 10, 600)
+
+    def password_and_code_problem(password: str, code: str) -> str | None:
+        """Reauthenticate before changing or removing a factor."""
+        try:
+            matches = bool(password) and check_password_hash(g.user["password_hash"], password)
+        except UnicodeEncodeError:
+            matches = False
+        if not matches:
+            return "Your password is not correct."
+        if db.verify_second_factor(g.user["id"], code) is None:
+            return "The authenticator or backup code is not valid."
+        return None
+
+    @app.get("/account/security")
+    def account_security():
+        if g.user is None:
+            return redirect("/login")
+        return render_template("security.html", **security_context())
+
+    @app.post("/account/security/totp/start")
+    def account_totp_start():
+        if g.user is None:
+            return redirect("/login")
+        if not security_change_allowed():
+            flash("Too many security changes. Please try again later.", "error")
+            return redirect("/account/security")
+        if db.mfa_status(g.user["id"])["totp"]:
+            flash("An authenticator is already active. Use replace to move it to a new device.", "error")
+            return redirect("/account/security")
+        db.totp_begin(g.user["id"])
+        db.audit("mfa.totp_started", g.user["id"])
+        return redirect("/account/security")
+
+    @app.post("/account/security/totp/confirm")
+    def account_totp_confirm():
+        if g.user is None:
+            return redirect("/login")
+        if not security_change_allowed():
+            flash("Too many security changes. Please try again later.", "error")
+            return redirect("/account/security")
+        secret = db.totp_pending_secret(g.user["id"])
+        if secret is None:
+            flash("Start the authenticator setup first.", "error")
+            return redirect("/account/security")
+        step = totp.matching_step(secret, form_data().get("code", ""))
+        if step is None:
+            flash("That code is not valid yet. Check your device clock and try the next code.", "error")
+            return redirect("/account/security")
+        db.totp_confirm(g.user["id"], step)
+        codes = totp.new_backup_codes()
+        db.backup_codes_replace(g.user["id"], [totp.backup_code_hash(code) for code in codes])
+        db.audit("mfa.totp_enabled", g.user["id"])
+        # The plaintext codes are shown exactly once and never stored.
+        return render_template("security.html", **security_context(codes=codes))
+
+    @app.post("/account/security/totp/replace")
+    def account_totp_replace():
+        if g.user is None:
+            return redirect("/login")
+        if not security_change_allowed():
+            flash("Too many security changes. Please try again later.", "error")
+            return redirect("/account/security")
+        problem = password_and_code_problem(
+            form_data().get("password", ""), form_data().get("code", ""),
+        )
+        if problem is not None:
+            flash(problem, "error")
+            return redirect("/account/security")
+        db.totp_disable(g.user["id"])
+        db.totp_begin(g.user["id"])
+        db.audit("mfa.totp_replaced", g.user["id"])
+        flash("Scan the new secret and confirm it with a fresh code.", "success")
+        return redirect("/account/security")
+
+    @app.post("/account/security/totp/disable")
+    def account_totp_disable():
+        if g.user is None:
+            return redirect("/login")
+        if not security_change_allowed():
+            flash("Too many security changes. Please try again later.", "error")
+            return redirect("/account/security")
+        if db.mfa_status(g.user["id"])["passkeys"] == 0:
+            # Never fall back to password-only access.
+            flash("Add a passkey before removing the authenticator.", "error")
+            return redirect("/account/security")
+        problem = password_and_code_problem(
+            form_data().get("password", ""), form_data().get("code", ""),
+        )
+        if problem is not None:
+            flash(problem, "error")
+            return redirect("/account/security")
+        db.totp_disable(g.user["id"])
+        db.audit("mfa.totp_disabled", g.user["id"])
+        flash("The authenticator was removed.", "success")
+        return redirect("/account/security")
+
+    @app.post("/account/security/backup-codes")
+    def account_backup_codes():
+        if g.user is None:
+            return redirect("/login")
+        if not security_change_allowed():
+            flash("Too many security changes. Please try again later.", "error")
+            return redirect("/account/security")
+        problem = password_and_code_problem(
+            form_data().get("password", ""), form_data().get("code", ""),
+        )
+        if problem is not None:
+            flash(problem, "error")
+            return redirect("/account/security")
+        codes = totp.new_backup_codes()
+        db.backup_codes_replace(g.user["id"], [totp.backup_code_hash(code) for code in codes])
+        db.audit("mfa.backup_codes", g.user["id"])
+        return render_template("security.html", **security_context(codes=codes))
 
     @app.post("/logout")
     def logout():
@@ -391,6 +614,39 @@ def create_app(config: dict | None = None) -> Flask:
             id=g.user["id"], username=g.user["username"], is_admin=bool(g.user["is_admin"]),
             csrf_token=g.user["csrf_token"],
         )
+
+    @app.get("/api/me/recent")
+    @require_user
+    def me_recent():
+        return jsonify(limit=db.recent_limit(g.user["id"]), items=db.recent_conversations(g.user["id"]))
+
+    @app.post("/api/me/recent")
+    @require_user
+    def record_recent():
+        value = json_object()
+        fields = {"device_id", "service", "project_id", "session_id", "title"}
+        if set(value) != fields:
+            return error("Provide device_id, service, project_id, session_id and title.")
+        if not all(isinstance(value[field], str) for field in fields):
+            return error("Recent-conversation fields must be strings.")
+        device = owned_device(value["device_id"])
+        if device is None or device["revoked_at"] is not None:
+            return error("Device not found.", 404)
+        if value["service"] not in public_services(device["services"]):
+            return error("This service is not enabled for the selected computer.")
+        db.record_recent(
+            g.user["id"], device_id=device["id"], service=value["service"],
+            project_id=value["project_id"], session_id=value["session_id"], title=value["title"],
+        )
+        return jsonify(recorded=True)
+
+    @app.post("/api/me/preferences")
+    @require_user
+    def update_preferences():
+        value = json_object()
+        if set(value) != {"recent_limit"}:
+            return error("Provide recent_limit.")
+        return jsonify(recent_limit=db.set_recent_limit(g.user["id"], value["recent_limit"]))
 
     @app.post("/api/me/password")
     @require_user
@@ -563,6 +819,7 @@ def create_app(config: dict | None = None) -> Flask:
             )
             if updated.rowcount:
                 db.audit("device.revoked", current["id"], device_id)
+                db.forget_recent_device(current["id"], device_id)
         bridge.disconnect(device_id)
         return jsonify(revoked=True)
 
@@ -826,6 +1083,33 @@ def create_app(config: dict | None = None) -> Flask:
             raise click.ClickException("Username already exists." if isinstance(exc, db.INTEGRITY_ERRORS) else str(exc)) from exc
         db.audit("user.bootstrap_admin", user["id"], user["id"])
         click.echo(f"Created administrator {user['username']}.")
+
+    @app.cli.command("reset-mfa")
+    @click.argument("username")
+    @click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
+    def reset_mfa(username, yes):
+        """Remove all second factors so an account can enroll again.
+
+        This is the only recovery path when both the authenticator and the
+        backup codes are lost.  It requires local access to the server.
+        """
+        user = db.get_db().execute("SELECT id,username FROM users WHERE username=?", (username,)).fetchone()
+        if user is None:
+            raise click.ClickException("Unknown account.")
+        if not yes and not click.confirm(
+            f"Remove passkeys and the authenticator for {user['username']}?", default=False,
+        ):
+            raise click.Abort()
+        connection = db.get_db()
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("DELETE FROM user_totp WHERE user_id=?", (user["id"],))
+            connection.execute("DELETE FROM totp_backup_codes WHERE user_id=?", (user["id"],))
+            connection.execute("DELETE FROM webauthn_credentials WHERE user_id=?", (user["id"],))
+            connection.execute("UPDATE users SET mfa_enrolled_at=NULL WHERE id=?", (user["id"],))
+            connection.execute("DELETE FROM auth_sessions WHERE user_id=?", (user["id"],))
+            db.audit("mfa.reset", user["id"], user["id"])
+        click.echo(f"Second factors cleared for {user['username']}. The next sign-in must enroll again.")
 
     @app.cli.command("init-db")
     def init_db():

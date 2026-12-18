@@ -39,8 +39,8 @@ class FixtureSocket:
 
 
 scenario = os.environ.get("MCB_BROWSER_SCENARIO", "workspace")
-if scenario not in {"workspace", "questions"}:
-    raise SystemExit("MCB_BROWSER_SCENARIO must be workspace or questions")
+if scenario not in {"workspace", "questions", "selection", "media"}:
+    raise SystemExit("MCB_BROWSER_SCENARIO must be workspace, questions, selection or media")
 
 
 with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
@@ -143,6 +143,13 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
     with app.app_context():
         db.create_user("reviewer", "browser-fixture-password")
         db.create_user("administrator", "browser-fixture-admin-password", is_admin=True)
+        # Password-only access is no longer allowed.  The fixture marks both
+        # accounts as having a confirmed second factor so the browser flow keeps
+        # testing the workspace rather than enrollment.  The dedicated MFA tests
+        # exercise the real enrollment and code checks.
+        connection = db.get_db()
+        with connection:
+            connection.execute("UPDATE users SET mfa_enrolled_at=? WHERE mfa_enrolled_at IS NULL", (db.now(),))
     client = app.test_client()
     client.get("/login")
     with client.session_transaction() as state:
@@ -150,6 +157,39 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
     client.post("/login", data={"username": "reviewer", "password": "browser-fixture-password", "csrf_token": csrf})
     headers = {"X-CSRF-Token": client.get("/api/me").json["csrf_token"]}
     directory = "K:\\Projects\\MiniCodeBridge"
+    # An invented attachment fixture. Paged history carries the connector's
+    # stripped marker; the connector keeps the payload only for the single
+    # original message, which this fixture therefore serves separately.
+    media_stripped = "data:image/png;base64,"
+    media_original = media_stripped + (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+    )
+
+    def restore_media(value):
+        if isinstance(value, str):
+            return media_original if value == media_stripped else value
+        if isinstance(value, list):
+            return [restore_media(item) for item in value]
+        if isinstance(value, dict):
+            return {key: restore_media(item) for key, item in value.items()}
+        return value
+
+    def media_messages():
+        created = 1796633600000
+        return [
+            {"id": "msg_media_user", "sessionID": "ses_media", "type": "user",
+             "text": "Show the invented fixture image.", "time": {"created": created}},
+            {"id": "msg_media_answer", "sessionID": "ses_media", "type": "assistant", "parentID": "msg_media_user",
+             "model": {"id": "chat-fast", "providerID": "local-provider"}, "time": {"created": created + 1000},
+             "content": [
+                 {"id": "part_media_text", "type": "text", "text": "The fixture image is attached."},
+                 {"id": "part_media_file", "type": "tool", "tool": "generate", "state": {
+                     "status": "completed", "input": {"prompt": "invented fixture village"},
+                     "content": [{"type": "file", "uri": media_stripped, "mime": "image/png", "name": "village.png"}],
+                 }},
+             ]},
+        ]
+
     sample_markdown = """## Aktueller Stand
 
 **Die Verbindung läuft.** Deine Projekte und Chats bleiben auf dem lokalen Rechner.
@@ -220,6 +260,8 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
             "ses_child": {"id": "ses_child", "parentID": "ses_primary", "title": "Unteraufgabe", "location": {"directory": directory + "-worktree"}, "directory": directory + "-worktree"},
             "ses_other": {"id": "ses_other", "title": "Zweite Unterhaltung", "location": {"directory": directory + "-worktree"}, "directory": directory + "-worktree"},
         }
+        if scenario == "media":
+            sessions["ses_media"] = {"id": "ses_media", "title": "Image fixture", "location": {"directory": directory}, "directory": directory, "model": {"id": "chat-fast", "providerID": "local-provider"}, "time": {"created": 1796633600000}}
         stamp = int(time.time() * 1000)
         automation = {"id": "aut_fixture", "name": "Evening project check", "projectID": "project-demo", "directory": directory,
                       "trigger": {"type": "cron", "cron": "0 19 * * 1-5"}, "tz": "Europe/Berlin",
@@ -228,6 +270,8 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                       "nextDueAt": stamp + 3600000, "lastRunAt": stamp - 86400000, "lastOutcome": "fired"}
         entry = {"id": device_id, "version": api_version, "agent": agent_version, "sessions": sessions, "fail": None, "revision": 0,
                  "activity": {}, "automations": {automation["id"]: automation}, "forms": {}, "questions": {}}
+        if scenario == "media":
+            entry["histories"] = {"ses_media": media_messages()}
         devices[label] = entry
         history_gate = threading.Event()
         history_gate.set()
@@ -250,6 +294,7 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
             records.append({"device": entry["id"], "method": method, "path": message["path"], "body": body})
             status, payload = 200, {}
             prefix = "/api" if entry["version"] == 2 else ""
+            segments = [part for part in path.split("/") if part]
             if entry["fail"] == method and method != "GET":
                 entry["fail"] = None
                 status, payload = 503, {"error": "fixture unavailable"}
@@ -407,6 +452,22 @@ with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:
                             history_gate.wait(timeout=6)
                         if offset and entry.get("failHistoryPage"):
                             status, payload = 503, {"error": "History page unavailable"}
+                elif len(segments) in (4, 5) and segments[-2] == "message":
+                    # One original message keeps its own attachments, exactly
+                    # like the connector's single-message exception.
+                    message_id = segments[-1]
+                    original = next((item for item in entry.get("histories", {}).get(sid, [])
+                                     if item.get("id") == message_id), None)
+                    if original is None:
+                        status, payload = 404, {"error": "Message not found"}
+                    else:
+                        restored = restore_media(deepcopy(original))
+                        if entry["version"] == 1:
+                            info = {key: value for key, value in restored.items() if key not in {"content", "text"}}
+                            payload = {"info": {**info, "modelID": "chat-fast", "providerID": "local-provider"},
+                                       "parts": restored.get("content", [])}
+                        else:
+                            payload = {"data": restored}
                 elif method == "PATCH":
                     session["title"] = body["title"]
                     status, payload = 204, None

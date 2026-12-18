@@ -34,6 +34,8 @@ const state = {
   creating: false, olderLoaded: false, source: null, eventTimer: null, lastRender: "",
   pairingExpiry: 0, pairingTimer: null, pairingBusy: false, retryCandidate: null,
   passwordBusy: false, exportBusy: null, lastExportCount: null,
+  recent: { limit: 5, items: [] }, preferencesBusy: false,
+  media: new Map(), mediaRevision: 0,
   models: [], modelsFor: "", modelsBusy: null, modelsRevision: 0, modelError: "", modelBusy: null,
   modelChoices: new Map(), detailBusy: null, sessionAction: null, renameTarget: null,
   uncertainModels: new Set(),
@@ -239,6 +241,51 @@ function draftKey(deviceID = state.device?.id, sessionID = state.session?.id) {
   return deviceID && sessionID ? deviceID + (state.service === "codex" ? ":codex" : "") + ":" + sessionID : null;
 }
 
+// The selected computer, service, project and conversation are a browser
+// preference for the signed-in account, not source data.  Persist only their
+// original identifiers: no titles, prompts or message content.
+const SELECTION_STORAGE = "mcb.workspace.selection";
+
+function selectionStorageKey() {
+  return state.me?.username ? SELECTION_STORAGE + "." + state.me.username : "";
+}
+
+function savedSelection() {
+  const key = selectionStorageKey();
+  if (!key) return null;
+  try {
+    const value = JSON.parse(globalThis.localStorage?.getItem(key) || "null");
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const identifier = (item) => typeof item === "string" && item.length > 0 && item.length <= 128 ? item : "";
+    return {
+      deviceID: identifier(value.deviceID),
+      service: value.service === "codex" ? "codex" : "opencode",
+      projectID: identifier(value.projectID),
+      sessionID: identifier(value.sessionID),
+      archived: value.archived === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function rememberSelection() {
+  const key = selectionStorageKey();
+  if (!key) return;
+  try {
+    if (!state.device) {
+      globalThis.localStorage?.removeItem(key);
+      return;
+    }
+    globalThis.localStorage?.setItem(key, JSON.stringify({
+      deviceID: state.device.id, service: state.service,
+      projectID: state.project?.id || "", sessionID: state.session?.id || "", archived: state.archived,
+    }));
+  } catch {
+    /* Optional browser storage: the current page keeps its selection anyway. */
+  }
+}
+
 function sessionActivityScope() {
   return state.device?.online && !state.device.revoked && state.project && state.version
     ? JSON.stringify([state.device.id, state.version, state.project.id, projectDirectory(state.project)]) : "";
@@ -418,6 +465,8 @@ function nextScope() {
 
 function resetConversation() {
   state.session = null;
+  state.media.clear();
+  state.mediaRevision += 1;
   questionsView?.setContext(null);
   state.messages.clear();
   state.messageCursor = null;
@@ -447,6 +496,132 @@ function empty(title, description = "", canPair = false) {
   if (state.device) rawText($("conversation-context"), state.device.name);
   else rawText($("conversation-context"), "");
   $("conversation-context").hidden = !state.device;
+  renderRecentConversations();
+}
+
+function recentItem(item) {
+  return item && typeof item === "object"
+    && ["device_id", "service", "project_id", "session_id", "title"].every(field => typeof item[field] === "string")
+    && (item.service === "opencode" || item.service === "codex");
+}
+
+function renderRecentConversations() {
+  const section = $("recent-conversations");
+  const list = $("recent-list");
+  const devices = availableDevices();
+  const items = state.recent.items
+    .filter(recentItem)
+    .filter(item => devices.some(device => device.id === item.device_id));
+  // A start page without computers keeps the pairing hint; with computers it
+  // lists the account's newest conversations instead of another pairing hint.
+  const visible = !state.session && devices.length > 0 && items.length > 0
+    && !$("workspace-empty").hidden;
+  section.hidden = !visible;
+  list.replaceChildren();
+  if (!visible) return;
+  for (const item of items) {
+    const device = devices.find(entry => entry.id === item.device_id);
+    const row = node("li", "recent-item");
+    const button = node("button", "recent-button");
+    button.type = "button";
+    button.dataset.deviceId = item.device_id;
+    button.dataset.sessionId = item.session_id;
+    const title = node("span", "recent-title", item.title);
+    const meta = node("span", "recent-meta");
+    meta.append(node("span", "", device.name), dateNode(item.visited_at));
+    if (!device.online) meta.append(uiNode("span", "recent-offline", "Offline"));
+    button.append(title, meta);
+    button.addEventListener("click", () => openRecentConversation(item));
+    row.append(button);
+    list.append(row);
+  }
+}
+
+async function loadRecentConversations() {
+  try {
+    const payload = await api("/api/me/recent");
+    state.recent = {
+      limit: Number.isInteger(payload?.limit) && payload.limit >= 1 ? payload.limit : 5,
+      items: Array.isArray(payload?.items) ? payload.items.filter(recentItem) : [],
+    };
+    $("recent-limit").value = String(state.recent.limit);
+    renderRecentConversations();
+  } catch {
+    // The start page is a convenience list. A failed read must not block the
+    // workspace, devices or conversations that are already available.
+  }
+}
+
+async function recordRecentVisit(session) {
+  if (!state.device || !state.project || !session?.id) return;
+  const entry = {
+    device_id: state.device.id, service: state.service,
+    project_id: state.project.id, session_id: session.id,
+    title: String(session.title || "").slice(0, 300),
+  };
+  try {
+    await api("/api/me/recent", { method: "POST", data: entry });
+  } catch {
+    // Recording a visit is best effort; the selected conversation stays open.
+    return;
+  }
+  state.recent.items = [{ ...entry, visited_at: Math.floor(Date.now() / 1000) }, ...state.recent.items
+    .filter(item => !(item.device_id === entry.device_id && item.session_id === entry.session_id))]
+    .slice(0, state.recent.limit);
+  renderRecentConversations();
+}
+
+async function openRecentConversation(item) {
+  const device = availableDevices().find(entry => entry.id === item.device_id);
+  if (!device) {
+    notice("workspace-notice", "This computer is no longer available.");
+    return;
+  }
+  showView("workspace");
+  try {
+    if (state.device?.id !== device.id || state.service !== item.service) await selectDevice(device.id, item.service);
+    if (state.device?.id !== device.id) return;
+    if (!state.device.online) {
+      notice("workspace-notice", "This computer is offline. Start its MiniCodeBridge connector to open the conversation.");
+      return;
+    }
+    if (state.project?.id !== item.project_id) {
+      if (!state.projects.some(project => project.id === item.project_id)) {
+        notice("workspace-notice", "This project is no longer available on the computer.");
+        return;
+      }
+      await selectProject(item.project_id);
+    }
+    if (state.device?.id !== device.id || state.project?.id !== item.project_id) return;
+    const session = state.sessions.find(entry => entry.id === item.session_id && isMainSession(entry));
+    if (!session) {
+      notice("workspace-notice", "This conversation is not in the loaded list. Load more conversations in the sidebar.");
+      return;
+    }
+    await selectSession(session);
+  } catch (error) {
+    handleError(error, "workspace-notice");
+  }
+}
+
+async function saveHomePreferences(event) {
+  event.preventDefault();
+  if (state.preferencesBusy) return;
+  const limit = Number($("recent-limit").value);
+  state.preferencesBusy = true;
+  $("preferences-submit").disabled = true;
+  try {
+    const payload = await api("/api/me/preferences", { method: "POST", data: { recent_limit: limit } });
+    state.recent.limit = payload.recent_limit;
+    state.recent.items = state.recent.items.slice(0, payload.recent_limit);
+    renderRecentConversations();
+    notice("preferences-notice", "Saved.");
+  } catch (error) {
+    notice("preferences-notice", error.message || "The setting could not be saved.", "error");
+  } finally {
+    state.preferencesBusy = false;
+    $("preferences-submit").disabled = false;
+  }
 }
 
 function updateManagementActivity() {
@@ -616,8 +791,10 @@ async function refreshDevices() {
       $("session-list").replaceChildren(uiNode("p", "sidebar-hint", "The computer must be online to load its conversations."));
     } else if (old && state.device?.online && !state.device.revoked && !old.online) {
       await selectDevice(state.device.id);
+      await applySavedConversation(savedSelection());
     } else if (old && state.device?.online && JSON.stringify(deviceServices(old)) !== JSON.stringify(deviceServices(state.device))) {
       await selectDevice(state.device.id);
+      await applySavedConversation(savedSelection());
     } else if (old && state.device?.online && old.version !== state.device.version) {
       resetSessionActivity();
       void refreshSessionActivity(true);
@@ -689,8 +866,7 @@ async function selectDevice(id, chosenService = null) {
   if (state.device) state.serviceChoices.set(id, state.service);
   state.archived = false;
   state.project = null;
-  state.projects = [];
-  state.sessions = [];
+  state.projects = [];  state.sessions = [];
   state.questionSessions = [];
   state.version = 0;
   state.models = [];
@@ -702,6 +878,7 @@ async function selectDevice(id, chosenService = null) {
   state.sessionPages = 1;
   resetSessionActivity();
   resetConversation();
+  rememberSelection();
   renderDevices();
   $("project-select").replaceChildren(uiOption("Select a project", ""));
   $("project-select").disabled = true;
@@ -761,6 +938,7 @@ async function selectDevice(id, chosenService = null) {
   } else {
     empty(state.projects.length ? "Select a project" : "No projects found.", state.projects.length ? "" : "Open a project in OpenCode, then refresh.");
   }
+  rememberSelection();
 }
 
 async function refreshProjects() {
@@ -813,6 +991,7 @@ async function selectProject(id) {
   $("session-search").value = "";
   $("new-chat-button").disabled = !state.project || !state.device?.online;
   renderSessions();
+  rememberSelection();
   if (!state.project) { empty("Select a project"); return; }
   empty("Loading conversations…");
   await loadSessions();
@@ -925,6 +1104,7 @@ function clearChildSelection() {
   // Never retarget an unsent child-session prompt to another conversation.
   nextScope();
   resetConversation();
+  rememberSelection();
   renderSessions();
   empty("Choose a conversation.", "Subconversations are hidden.");
   void refreshSessionActivity();
@@ -962,6 +1142,8 @@ async function selectSession(session) {
   workspaceLayout?.onSessionChange();
   updateComposer();
   renderSessions();
+  rememberSelection();
+  void recordRecentVisit(state.session);
   await loadMessages();
   if (scope !== state.scope) return;
   await loadSessionDetails();
@@ -977,13 +1159,59 @@ function syncQuestionsContext() {
   } : null);
 }
 
+const MAX_ORIGINAL_IMAGES = 12;
+const MAX_ORIGINAL_IMAGE_CHARS = 8 * 1024 * 1024;
+
+function collectImages(value, result = [], depth = 0) {
+  // Only an original message's own file attachments qualify. The scan is
+  // bounded: at most a dozen images, a shallow tree and a size per data URI.
+  if (result.length >= MAX_ORIGINAL_IMAGES || depth > 16 || !value || typeof value !== "object") return result;
+  if (!Array.isArray(value) && value.type === "file" && typeof value.uri === "string"
+      && /^data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/i.test(value.uri)
+      && value.uri.length <= MAX_ORIGINAL_IMAGE_CHARS) {
+    const image = {
+      mime: typeof value.mime === "string" ? value.mime : "",
+      name: typeof value.name === "string" ? value.name.slice(0, 300) : "",
+      uri: value.uri,
+    };
+    if (!result.some(entry => entry.uri === image.uri)) result.push(image);
+    return result;
+  }
+  for (const item of Array.isArray(value) ? value : Object.values(value)) collectImages(item, result, depth + 1);
+  return result;
+}
+
+async function loadMessageImages(messageID) {
+  // Fetch exactly one original message after an explicit click. The connector
+  // keeps its allowlist and only skips payload removal for this route.
+  if (!state.device?.online || !state.session) throw new Error(t("Open a conversation first."));
+  if (state.version === 3) throw new Error(t("Codex responses do not include original images."));
+  const scope = state.scope;
+  const sessionID = state.session.id;
+  const directory = state.session.directory || (state.project ? projectDirectory(state.project) : "");
+  let response;
+  try {
+    response = await relay(operation(state.version, "message", { sessionID, messageID, directory }));
+  } catch (error) {
+    if (error?.status === 403) throw new Error(t("Update this computer's MiniCodeBridge connector to show images."));
+    throw error;
+  }
+  if (scope !== state.scope || state.session?.id !== sessionID) throw new Error(t("The selected conversation changed."));
+  const images = collectImages(unwrap(response));
+  if (!images.length) throw new Error(t("This message contains no readable image."));
+  state.media.set(messageID, images);
+  state.mediaRevision += 1;
+  renderMessages();
+  return images;
+}
+
 function renderMessages(older = false) {
   // V2 pages were requested newest first. Reverse the preserved server order,
   // rather than inventing an order for messages that share a timestamp.
   const records = state.version !== 1
     ? [...state.messages.values()].reverse()
     : [...state.messages.values()].sort((a, b) => a.time - b.time);
-  const serialized = JSON.stringify([getLanguage(), records]);
+  const serialized = JSON.stringify([getLanguage(), records, state.mediaRevision]);
   $("older-messages").hidden = !state.messageCursor;
   if (serialized === state.lastRender) return;
   state.lastRender = serialized;
@@ -994,7 +1222,7 @@ function renderMessages(older = false) {
   const target = $("message-list");
   if (!records.length) {
     target.replaceChildren(uiNode("p", "sidebar-hint", "No messages."));
-  } else renderConversation(target, records);
+  } else renderConversation(target, records, { media: state.media, loadMedia: loadMessageImages });
   if (older) scroll.scrollTop = beforeTop + (scroll.scrollHeight - beforeHeight);
   else if (nearBottom || beforeHeight <= scroll.clientHeight + 20) scroll.scrollTop = scroll.scrollHeight;
   else scroll.scrollTop = beforeTop;
@@ -1797,6 +2025,34 @@ async function changePassword(event) {
   }
 }
 
+async function applySavedConversation(saved) {
+  // Restore only identities that the refreshed computer still reports.  A
+  // stored identifier is a hint, never an authorization: every read below uses
+  // the ordinary selection path and the connector's own allowlists.
+  if (!saved || !state.device || state.device.id !== saved.deviceID || !state.device.online) return;
+  if (saved.service !== state.service) return;
+  const scope = state.scope;
+  if (state.service === "codex" && saved.archived) {
+    state.archived = true;
+    $("archived-sessions").checked = true;
+  }
+  if (saved.projectID && state.projects.some(project => project.id === saved.projectID) && state.project?.id !== saved.projectID) {
+    await selectProject(saved.projectID);
+    if (scope !== state.scope || state.device?.id !== saved.deviceID) return;
+  }
+  if (!state.project) return;
+  const session = state.sessions.find(item => item.id === saved.sessionID && isMainSession(item));
+  if (session) await selectSession(session);
+}
+
+async function restoreSelection() {
+  const saved = savedSelection();
+  if (!saved?.deviceID || state.device || !state.me) return;
+  if (!availableDevices().some(device => device.id === saved.deviceID)) return;
+  await selectDevice(saved.deviceID, saved.service);
+  await applySavedConversation(saved);
+}
+
 function bindEvents() {
   document.addEventListener("mcb:languagechange", () => {
     // Translate presentation in place: do not reset selection, drafts, controls
@@ -1873,6 +2129,7 @@ function bindEvents() {
     }
   });
   $("create-user-form").addEventListener("submit", createUser);
+  $("home-preferences-form").addEventListener("submit", saveHomePreferences);
   $("account-button").addEventListener("click", openPasswordDialog);
   $("password-form").addEventListener("submit", changePassword);
   for (const id of ["password-cancel", "close-password"]) $(id).addEventListener("click", () => {
@@ -1937,6 +2194,8 @@ async function start() {
     $("server-statistics").hidden = !state.me.is_admin;
     $("account-button").disabled = false;
     await refreshDevices();
+    await restoreSelection();
+    await loadRecentConversations();
   } catch (error) { handleError(error); }
   setInterval(() => { if (!document.hidden && !state.passwordBusy) refreshDevices().catch(handleError); }, 10000);
   // Expire badges even while a serialized status request is waiting; requests

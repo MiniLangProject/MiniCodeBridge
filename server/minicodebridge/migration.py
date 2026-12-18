@@ -25,7 +25,10 @@ from .storage import DatabaseConfig
 MARKER = "sqlite_import_v1"
 REQUIRED_TABLES = {"users", "auth_sessions", "pairing_codes", "devices", "audit_events"}
 SEED_TABLES = {"statistics_metadata", "monitoring_metadata"}
-MISSING_DEFAULTS = {("devices", "services"): '["opencode"]'}
+MISSING_DEFAULTS = {
+    ("devices", "services"): '["opencode"]', ("users", "mfa_enrolled_at"): None,
+    ("users", "recent_limit"): 5,
+}
 
 
 class MigrationError(ValueError):

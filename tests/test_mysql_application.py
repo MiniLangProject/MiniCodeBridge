@@ -20,7 +20,7 @@ from werkzeug.serving import make_server
 
 from minicodebridge import __version__, create_app, db
 from test_mysql_storage import mysql_target
-from test_server import PASSWORD
+from test_server import PASSWORD, enroll
 
 
 @pytest.fixture
@@ -38,6 +38,8 @@ def mysql_http(mysql_target, tmp_path):
                             (generate_password_hash(PASSWORD),))
         db.create_user("admin", PASSWORD, True)
         db.create_user("bob", PASSWORD)
+
+    enroll(application, "Alice", "admin", "bob")
 
     server = make_server("127.0.0.1", 0, application, threaded=True)
     # Join request threads at teardown so their final statistics writes finish

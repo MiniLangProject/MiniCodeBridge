@@ -4,13 +4,13 @@ This component is written in MiniLang and targets **Windows x64** and **Linux x6
 
 ## Current functionality
 
-Current native connector version: **`0.1.8`**, wire protocol **1**.
+Current native connector version: **`0.1.9`**, wire protocol **1**.
 
 - Register with a short-lived portal pairing code over HTTPS.
 - Advertise OpenCode, Codex or both on one paired computer; keep existing identity when service settings change.
 - Attach to the configured existing Codex daemon through a native no-shell proxy and independently restricted JSON-RPC adapter, including original-history reads and one-time callback replies.
 - Keep an authenticated, outbound WSS connection to the portal.
-- Relay a small allowlist of project/session/chat HTTP operations to a fixed local OpenCode endpoint, preserving its original IDs and ordinary response bodies. Embedded base64 `data:` attachment payloads are removed from relayed JSON so image-heavy pages stay within the body limits; the attachment name, MIME type and JSON structure remain.
+- Relay a small allowlist of project/session/chat HTTP operations to a fixed local OpenCode endpoint, preserving its original IDs and ordinary response bodies. Embedded base64 `data:` attachment payloads are removed from relayed JSON so image-heavy pages stay within the body limits; the attachment name, MIME type and JSON structure remain. Reading one original message (`/session/{id}/message/{messageID}`) is the documented exception, so the browser can show that message's own image.
 - Read available model names and IDs, select an OpenCode 2 session model, rename a session, and delete a session and its child conversations. OpenCode 1 model choices are carried with prompts.
 - Project model catalogs to display fields on the computer before sending them to the portal; provider credentials, headers and request options stay local.
 - Validate server certificates and hostnames, mask client WebSocket frames, handle fragmented text frames and Ping/Pong, bound input sizes, and reconnect with backoff.
@@ -53,7 +53,7 @@ Linux TLS/crypto uses `libssl.so.3` and `libcrypto.so.3`, along with the system 
 
 ## Windows tray application
 
-Connector 0.1.8 groups settings into **Verbindung**, **OpenCode**, and **Codex**
+Connector 0.1.9 groups settings into **Verbindung**, **OpenCode**, and **Codex**
 tabs. The connection status and Start/Stop controls stay visible above the
 selected page; Save/Close remain below it. Optional password-environment and
 Codex-socket fields are under **Erweitert**. Switching pages retains unsaved

@@ -4,7 +4,141 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
-## Statistics daily transfers are split by function — 2026-12-17
+## Workspace continuity, recent chats and original images – 2026-12-18
+
+**Remembered workspace selection.** Opening the menu or switching views already
+kept the selected computer, service, project and conversation; a page reload
+did not. The browser now stores only the original identifiers
+(`deviceID`, `service`, `projectID`, `sessionID`, archived flag) in
+`localStorage` under a per-account key (`mcb.workspace.selection.<username>`).
+No title, prompt or message content is stored. Restoring a reload uses the
+ordinary `selectDevice`/`selectProject`/`selectSession` paths and ignores any
+identifier the refreshed computer or project inventory no longer reports, so a
+revoked computer or deleted conversation cannot be revived.
+
+**Recently visited conversations.** A per-account table
+`recent_conversations` stores original identifiers plus the conversation title
+(no prompts or message content), recorded best-effort when a conversation is
+opened and removed when its computer is revoked. `users.recent_limit` is a
+per-account start-page count between 1 and 20 (default 5), editable in the
+account dialog through `POST /api/me/preferences`; `GET /api/me/recent` reads the
+list and `POST /api/me/recent` records one visited conversation for an owned
+device. Retention keeps the newest 50 rows per account and
+never evicts the conversation just visited. The start page lists the newest
+entries first only when computers exist and no conversation is selected; the
+"connect a computer" hint appears only while no computer is paired. SQLite and
+MySQL schemas and the SQLite importer create or upgrade the new column and
+table.
+
+**Showing an original image.** Relayed message pages still lose embedded base64
+payloads, so the browser can neither display nor export them. Server and
+connector now independently allow exactly one additional read,
+`GET /session/{sessionID}/message/{messageID}` (with the original `directory`
+for OpenCode 1) and `GET /api/session/{sessionID}/message/{messageID}` for
+OpenCode 2, with `msg_[A-Za-z0-9_-]{1,124}`. Connector **0.1.9** skips its
+payload removal only for that exact route and query scope. A record that carries
+the stripped marker shows an **Image attachment** hint and a **Show images**
+button in its expanded details; only that click reads the single original
+message. The browser renders `data:` images from that message, keeps the
+recorded file name for saving, and forgets them when another conversation opens.
+The existing CSP remains `img-src 'self' data:`; remote URLs, HTML and other
+attachment types are not rendered. Connectors older than 0.1.9 answer 403, and
+the view then asks to update that computer's connector.
+
+Executed on Windows (Python 3.11 virtual environment, Node 24.14.1, MiniLang
+1.3.30 Python compiler):
+
+- `python -m pytest -q tests/test_recent.py tests/test_mfa.py tests/test_server.py tests/test_i18n.py` – **118 passed**, including the new recent-list
+  tests (default and per-account limit, ordering, retention, device revocation,
+  CSRF, identifier-only storage) and the new single-message route acceptance and
+  rejection cases (collections, subpaths, encoded segments, extra queries,
+  mutations).
+- `python -m pytest -q` – **724 passed, 58 skipped, 1 failed**. The only failure is
+  the pre-existing Windows-only `tests/test_migration.py` private-backup test,
+  which calls `os.open` with `O_DIRECTORY`/`O_NOFOLLOW` on a Windows path
+  (`PermissionError`); it fails identically at unmodified `HEAD`. MySQL-backed
+  tests remain skipped here because no MySQL server is reachable from this
+  workstation.
+- `node --test tests/test_opencode.mjs` – **19 passed**, including the new
+  `message` operation for both API versions and every rejected identifier.
+- `node --test --test-name-pattern "image|data URI" tests/test_chat_view.mjs` –
+  **3 passed**: the three new image tests (explicit fetch instead of an automatic
+  download, rendering of the original data URI with its recorded name, a failed
+  fetch staying retryable and explained, and ordinary prose that merely mentions
+  a data URI offering nothing). The rest of that file is locale-dependent on this
+  German-locale workstation and fails identically at `HEAD`; that is a
+  pre-existing test-environment condition, not a result of this change.
+- `client/tests/policy.ml` compiled and passed natively with MiniLang 1.3.30
+  (accepted v1/v2 detail routes, rejected mutations, subpaths, encoded and
+  oversized identities, and `messageDetail` returning true only for the accepted
+  route and query scope).
+- `python client/build.py --target all --test --output-dir <temporary>` –
+  **all native checks passed** (protocol, desktop protocol, monitoring, Codex
+  policy, media, policy, desktop text); Windows and Linux artifacts were
+  cross-compiled. The running tray instance holds
+  `client/build/minicodebridge.exe` open, so that one file is still the previous
+  build; the connector binaries and `build-info.json` in `client/build` were
+  refreshed, and the new tray binary was placed beside the locked one as
+  `client/build/minicodebridge.exe.0.1.9-new` for replacement after the tray is
+  closed.
+- Chromium acceptance with Playwright 1.62.1, focused scenarios:
+  `tests/browser/selection.mjs` – **10 checks passed** (menu, view switch,
+  reload restore, start page, per-account count, reopen);
+  `tests/browser/media.mjs` – **16 checks passed** (no automatic download, the
+  badge, the activity summary naming the image, one exact read per click for
+  both API versions, the decoded original image, the recorded name, and open
+  details retained).
+  The `workspace.mjs` and `questions.mjs` scenarios were not green here and fail
+  at the same assertions at unmodified `HEAD` (a quoted-multiline assertion and
+  a disabled refresh control in the fixture), so they are not claimed.
+
+Not executed: a real conversation containing an image from an actual OpenCode
+store (none was available locally; the fixture serves the stripped marker and
+the original payload separately), upgrading the connector on the user's own
+computer, executing the Linux artifact, and any production deployment. The
+server version remains `0.1.0.dev20`; the connector is now **0.1.9**.
+
+## Password-only sign-in removed; authenticator enrollment required – 2026-12-17
+
+The portal accepted a password as the only factor. Sign-in is now two-step for
+every account. After a correct password without a confirmed second factor, the
+account is held on `/account/security`; devices, conversations, exports and the
+relay answer 403 (API) or redirect (HTML) until enrollment completes. Only the
+security page, `/api/me`, the password-change endpoint and sign-out stay open.
+
+Accounts enroll an RFC 6238 authenticator (HMAC-SHA1, six digits, thirty-second
+steps, one step of tolerated drift in each direction) and confirm it with a
+generated code. Confirmation returns ten one-time backup codes, shown once in
+the POST response and stored only as SHA-256 hashes; each code is consumed in
+the same transaction that accepts it. A correct password now leads to a
+120-second signed challenge instead of a session. Wrong codes are throttled at
+five attempts per five minutes per account and ten per address. Enrollment
+secrets are sealed with AES-256-GCM under a key derived from `MCB_SECRET_KEY`.
+`users.mfa_enrolled_at` plus three tables (`user_totp`, `totp_backup_codes`,
+`webauthn_credentials`) are created or upgraded automatically in SQLite and
+MySQL; the SQLite importer treats the new column as optional.
+
+Removing or replacing the authenticator reauthenticates with the password and a
+live code. Removal is refused while no other factor exists, so the portal cannot
+fall back to passwords. The local `reset-mfa` CLI command clears every factor
+and the account's browser sessions as the recovery path. WebAuthn passkeys are
+the planned second enrollment option; the credential table and the security
+page are prepared, but this entry does not claim passkey support.
+
+Executed on Windows (Python 3.11 virtual environment, Node 24.14.1):
+`python -m pytest -q tests/test_mfa.py` – **13 passed** (RFC 6238 reference
+vectors, drift and replay window, sealed secrets, backup-code normalization,
+password-only gate, two-step login, one-time backup codes, CSRF, rate limit,
+authenticator replacement and `reset-mfa`). The full non-MySQL suite reported
+**708 passed, 17 skipped, 1 failed**; the failure is the pre-existing
+Windows-only `test_migration.py` backup-directory permission check, unrelated to
+this change. Node `tests/test_i18n.mjs` – **6 passed**, with `login-mfa.html`
+and `security.html` added to the static translation check; workspace layout and
+Markdown security tests – **17 passed**.
+Real WebAuthn ceremonies, a real authenticator application and an in-place
+MySQL upgrade were not executed; those remain fixture-only or pending.
+
+## Statistics daily transfers are split by function – 2026-12-17
 
 The administrator statistics chart drew one download and one upload bar per
 day without attributing the traffic. The daily transfers chart now stacks

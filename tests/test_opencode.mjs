@@ -24,8 +24,7 @@ test("v2 uses text prompts and the actual project location", () => {
   assert.equal(operation(2, "abort", { sessionID: "ses_1" }).path, "/api/session/ses_1/interrupt?resume=false");
 });
 
-test("v2 cursor pages preserve opaque cursor and avoid mixing initial filters", () => {
-  const page = collectionPage({ data: [{ id: "ses_a" }], cursor: { next: "a+/= &b", previous: null } });
+test("v2 cursor pages preserve opaque cursor and avoid mixing initial filters", () => {  const page = collectionPage({ data: [{ id: "ses_a" }], cursor: { next: "a+/= &b", previous: null } });
   assert.equal(page.next, "a+/= &b");
   const path = operation(2, "sessions", { projectID: "project_a", cursor: page.next }).path;
   const params = new URL("http://local" + path).searchParams;
@@ -247,4 +246,16 @@ test("a failed request is never replayed and does not poison the next queue slot
   assert.equal(await next, "read state");
   await assertion;
   assert.equal(attempts, 1);
+});
+
+test("one original message keeps its own attachment payloads behind a strict route", () => {
+  const modern = operation(2, "message", { sessionID: "ses_1", messageID: "msg_abc123" });
+  assert.deepEqual(modern, { method: "GET", path: "/api/session/ses_1/message/msg_abc123", body: null });
+  const legacy = operation(1, "message", { sessionID: "ses_1", messageID: "msg_abc123", directory: "C:\\Projects\\Work" });
+  assert.equal(new URL("http://local" + legacy.path).pathname, "/session/ses_1/message/msg_abc123");
+  assert.equal(new URL("http://local" + legacy.path).searchParams.get("directory"), "C:\\Projects\\Work");
+  for (const messageID of ["", "msg_", "message1", "msg_a/b", "../msg_a", "msg_" + "a".repeat(125)]) {
+    assert.throws(() => operation(2, "message", { sessionID: "ses_1", messageID }), /original message/);
+  }
+  assert.throws(() => operation(2, "message", { sessionID: "ses_1" }), /original message/);
 });

@@ -272,3 +272,76 @@ test("unknown and unfinished usage is explicit, and language changes preserve so
   assert.match(container.querySelector(".chat-metrics").textContent, /Tokenverbrauch noch ausstehend/);
   assert.doesNotMatch(container.querySelector(".chat-metrics").textContent, /0 Ausgabetokens|0 Tokens\/s/);
 });
+
+test("a stripped image payload offers an explicit fetch and renders the original attachment", async t => {
+  const { container } = setup(t);
+  setLanguage("en", { persist: false });
+  const part = {
+    id: "part_image", type: "tool", name: "generate", state: {
+      status: "completed",
+      content: [
+        { type: "text", text: "Saved the image." },
+        { type: "file", uri: "data:image/png;base64,", mime: "image/png", name: "village.png" },
+      ],
+    },
+  };
+  const records = [record("msg_image", "assistant", [part])];
+  const requested = [];
+  renderConversation(container, records, { media: new Map(), loadMedia: async id => { requested.push(id); } });
+  const loader = container.querySelector('[data-view-key$=":load-images"]');
+  assert.ok(loader, "the reader gets a button instead of an automatic download");
+  assert.equal(loader.textContent, "Show images");
+  assert.match(container.querySelector(".chat-activity-summary").textContent, /1 tool call · 1 image/, "the collapsed activity announces the attachment");
+  loader.click();
+  await new Promise(resolve => globalThis.setTimeout(resolve, 0));
+  assert.deepEqual(requested, ["msg_image"]);
+  assert.equal(loader.disabled, true);
+  assert.equal(container.querySelectorAll("img").length, 0);
+
+  renderConversation(container, records, {
+    media: new Map([["msg_image", [{ mime: "image/png", name: "village.png", uri: "data:image/png;base64,iVBORw0KGgo=" }]]]),
+    loadMedia: async () => { throw new Error("not used"); },
+  });
+  const image = container.querySelector(".chat-image-content");
+  assert.equal(image.tagName, "IMG");
+  assert.equal(image.getAttribute("src"), "data:image/png;base64,iVBORw0KGgo=");
+  assert.equal(image.getAttribute("alt"), "village.png");
+  assert.equal(container.querySelector(".chat-image-caption").textContent.includes("village.png"), true);
+  assert.equal(container.querySelector('[data-view-key$=":load-images"]'), null, "a loaded image needs no second fetch");
+  setLanguage("de", { persist: false });
+  renderConversation(container, records, { media: new Map(), loadMedia: async () => {} });
+  assert.equal(container.querySelector('[data-view-key$=":load-images"]').textContent, "Bilder anzeigen");
+  setLanguage("en", { persist: false });
+});
+
+test("a failed image fetch keeps the control usable and explains why", async t => {
+  const { container } = setup(t);
+  setLanguage("en", { persist: false });
+  const part = {
+    id: "part_image", type: "tool", name: "read", state: {
+      status: "completed", content: [{ type: "file", uri: "data:image/jpeg;base64,", mime: "image/jpeg", name: "photo.jpg" }],
+    },
+  };
+  renderConversation(container, [record("msg_image", "assistant", [part])], {
+    media: new Map(),
+    loadMedia: async () => { throw new Error("Update this computer's MiniCodeBridge connector to show images."); },
+  });
+  const loader = container.querySelector('[data-view-key$=":load-images"]');
+  loader.click();
+  await new Promise(resolve => globalThis.setTimeout(resolve, 0));
+  assert.equal(loader.disabled, false);
+  assert.equal(loader.textContent, "Show images");
+  assert.match(container.querySelector(".chat-image-error").textContent, /Update this computer/);
+  assert.equal(container.querySelectorAll("img").length, 0);
+});
+
+test("ordinary tool text that only mentions a data URI never offers a download", t => {
+  const { container } = setup(t);
+  const part = {
+    id: "part_docs", type: "tool", name: "grep", state: {
+      status: "completed", content: [{ type: "text", text: 'The field looks like "data:image/png;base64,<payload>" in JSON.' }],
+    },
+  };
+  renderConversation(container, [record("msg_docs", "assistant", [part])], { media: new Map(), loadMedia: async () => {} });
+  assert.equal(container.querySelector('[data-view-key$=":load-images"]'), null);
+});

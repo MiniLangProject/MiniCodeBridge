@@ -52,6 +52,12 @@
 .chat-detail-code code { font: inherit; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .chat-activity-error { color: #ecaaa3; font-size: .75rem; line-height: 1.55; margin: 6px 2px 0; }
 .chat-attachment { margin: 9px 0; color: #aec4d3; border: 1px solid #314653; background: #142530; border-radius: 8px; padding: 8px 11px; font-size: .77rem; }
+.chat-images { display: flex; flex-direction: column; gap: 12px; margin: 10px 0 12px; }
+.chat-image { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.chat-image-content { display: block; max-width: 100%; max-height: 70vh; width: auto; height: auto; border: 1px solid #314653; border-radius: 8px; background: #0c1620; }
+.chat-image-caption { color: #70899b; font-size: .68rem; overflow-wrap: anywhere; }
+.chat-image-save { color: #8fc7e8; margin-left: 6px; }
+.chat-image-error { color: #ecaaa3; }
 
 /* Markdown. Raw HTML is not executed and remote images are explicit links. */
 .markdown-body { overflow-wrap: anywhere; }

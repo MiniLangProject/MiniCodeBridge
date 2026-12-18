@@ -87,6 +87,10 @@
         <div id="conversation-scroll" class="conversation-scroll">
           <div id="workspace-empty" class="empty-state">
             <h2 id="empty-title" data-i18n="Select a computer">{{ _("Select a computer") }}</h2><p id="empty-description" hidden></p><button id="empty-add-button" class="button primary"><span data-i18n="Connect a computer">{{ _("Connect a computer") }}</span> <span aria-hidden="true">+</span></button>
+            <section id="recent-conversations" class="recent-conversations" aria-labelledby="recent-title" hidden>
+              <h3 id="recent-title" data-i18n="Recently visited">{{ _("Recently visited") }}</h3>
+              <ul id="recent-list" class="recent-list"></ul>
+            </section>
           </div>
           <button id="older-messages" class="button ghost load-more older-messages" hidden data-i18n="Load earlier messages">{{ _("Load earlier messages") }}</button>
           <div id="message-list" class="message-list" aria-label="{{ _("Conversation messages") }}" data-i18n-aria-label="Conversation messages"></div>
@@ -186,6 +190,15 @@
       <div id="password-notice" class="notice" role="status" aria-live="polite" tabindex="-1" hidden></div>
       <div class="password-actions"><button type="button" class="button ghost" id="password-cancel" data-i18n="Cancel">{{ _("Cancel") }}</button><button type="submit" class="button primary" id="password-submit" data-i18n="Change password">{{ _("Change password") }}</button></div>
     </form>
+    <form id="home-preferences-form" class="stack-form account-preferences" method="post" action="/api/me/preferences" novalidate>
+      <h3 class="account-preferences-title" data-i18n="Start page">{{ _("Start page") }}</h3>
+      <label for="recent-limit" data-i18n="Recently visited conversations">{{ _("Recently visited conversations") }}</label>
+      <select id="recent-limit" name="recent_limit" aria-describedby="recent-limit-hint"><option value="3">3</option><option value="5">5</option><option value="10">10</option><option value="20">20</option></select>
+      <p id="recent-limit-hint" class="field-hint" data-i18n="How many conversations your start page lists.">{{ _("How many conversations your start page lists.") }}</p>
+      <div id="preferences-notice" class="notice" role="status" aria-live="polite" tabindex="-1" hidden></div>
+      <div class="password-actions"><button type="submit" class="button secondary" id="preferences-submit" data-i18n="Save">{{ _("Save") }}</button></div>
+    </form>
+    <p class="muted small"><a href="/account/security" data-i18n="Sign-in security">{{ _("Sign-in security") }}</a> — <span data-i18n="Manage your authenticator and backup codes.">{{ _("Manage your authenticator and backup codes.") }}</span></p>
   </dialog>
   <dialog id="pairing-dialog" class="modal" aria-labelledby="pairing-title">
     <div class="modal-heading"><div><h2 id="pairing-title" data-i18n="Connect a computer">{{ _("Connect a computer") }}</h2></div><button class="icon-button" id="close-pairing" aria-label="{{ _("Close pairing dialog") }}" data-i18n-aria-label="Close pairing dialog">×</button></div>

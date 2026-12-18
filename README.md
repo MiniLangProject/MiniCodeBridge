@@ -12,14 +12,20 @@ by the OpenCode team or OpenAI.
 
 ## Development status
 
-The current server development version is `0.1.0.dev19`, with native connector
-`0.1.8`. It includes account management, self-service password changes, device
+The current server development version is `0.1.0.dev20`, with native connector
+`0.1.9`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
-continuing existing local OpenCode sessions. The browser formats Markdown,
-groups conversation activity, displays and selects models, and can rename or
-delete local sessions. It also provides light/dark appearance, English/German
-controls, complete selected-conversation JSON downloads, and reported token
-counts with measured response rates when OpenCode supplies sufficient data.
+continuing existing local OpenCode sessions. Sign-in is two-step: every account
+must confirm an authenticator app (RFC 6238 TOTP with one-time backup codes),
+and a password alone no longer reaches devices or conversations. The browser
+formats Markdown, groups conversation activity, displays and selects models, and
+can rename or delete local sessions. It also shows an image that a conversation already
+contains after one explicit click, keeps the selected computer, project and
+conversation across reloads, and lists recently visited conversations on the
+start page with a per-account count. It also provides light/dark appearance,
+English/German controls, complete selected-conversation JSON downloads, and
+reported token counts with measured response rates when OpenCode supplies
+sufficient data.
 Administrators can view persistent server usage and transfer statistics.
 Computer cards show compact host CPU, available RAM and active-agent figures.
 Removed computers disappear from the inventory. Every account can view its

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="{{ ui_language }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script src="{{ url_for('static', filename='theme-init.js') }}"></script>
+  <meta name="referrer" content="same-origin">
+  <title data-i18n="Two-step verification · MiniCodeBridge">{{ _("Two-step verification · MiniCodeBridge") }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
+  <script type="module" src="{{ url_for('static', filename='preferences.mjs') }}"></script>
+</head>
+<body class="login-page">
+  <main class="login-shell">
+    <section class="login-card" aria-labelledby="mfa-title">
+      <a class="brand" href="/" aria-label="{{ _("MiniCodeBridge home") }}" data-i18n-aria-label="MiniCodeBridge home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>MiniCode<span class="brand-light">Bridge</span></span></a>
+      <h1 id="mfa-title" data-i18n="Two-step verification">{{ _("Two-step verification") }}</h1>
+      <p class="muted" data-i18n="Enter the six-digit code from your authenticator app. A backup code works too.">{{ _("Enter the six-digit code from your authenticator app. A backup code works too.") }}</p>
+      {% if error %}<div class="notice notice-error" role="alert" data-i18n="{{ error }}">{{ _(error) }}</div>{% endif %}
+      <form method="post" action="/login/mfa" class="stack-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="mfa-code" data-i18n="Authenticator or backup code">{{ _("Authenticator or backup code") }}</label>
+        <input id="mfa-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required autofocus>
+        <button class="button primary wide" type="submit" data-i18n="Continue">{{ _("Continue") }}</button>
+      </form>
+      <p class="muted small"><a href="/login" data-i18n="Back to sign in">{{ _("Back to sign in") }}</a></p>
+    </section>
+  </main>
+</body>
+</html>

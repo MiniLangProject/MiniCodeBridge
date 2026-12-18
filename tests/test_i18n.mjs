@@ -80,7 +80,7 @@ test("catalog placeholders match and every statically annotated template label h
   const catalog = JSON.parse(await readFile(new URL("../server/minicodebridge/static/locales/de.json", import.meta.url), "utf8"));
   const placeholders = value => [...new Set(value.match(/\{[A-Za-z][A-Za-z0-9_]*\}/g) || [])].sort();
   for (const [source, translated] of Object.entries(catalog)) assert.deepEqual(placeholders(translated), placeholders(source), source);
-  for (const name of ["index.html", "login.html", "statistics.html"]) {
+  for (const name of ["index.html", "login.html", "login-mfa.html", "security.html", "statistics.html"]) {
     const source = await readFile(new URL("../server/minicodebridge/templates/" + name, import.meta.url), "utf8");
     for (const match of source.matchAll(/data-i18n(?:-(?:title|aria-label|placeholder))?="([^"{}]+)"/g)) {
       const key = match[1].replaceAll("&#x27;", "'").replaceAll("&quot;", '"').replaceAll("&amp;", "&");

@@ -147,7 +147,7 @@ class NativeCodex(unittest.TestCase):
                             hello = take(peer)
                             self.assertEqual(hello["type"], "hello")
                             self.assertEqual(hello["services"], list(services))
-                            self.assertEqual(hello["version"], "0.1.8")
+                            self.assertEqual(hello["version"], "0.1.9")
                             send(peer, {"type": "welcome", "protocol": 1})
                             scenario(peer)
                     except BaseException as exc:

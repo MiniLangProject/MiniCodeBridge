@@ -18,7 +18,7 @@ import std.fs as fs
 import std.time as clock
 import std.bytes as buffers
 
-const VERSION = "0.1.8"
+const VERSION = "0.1.9"
 
 struct Arguments
   command
@@ -258,7 +258,7 @@ function handleRequest(connection, config, message, monitor = void)
       result.body = "{\"error\":\"model_catalog_unavailable\",\"message\":\"OpenCode could not provide the model catalog for this project.\"}"
     end if
   end if
-  if typeof(result.body) == "string" then
+  if typeof(result.body) == "string" and not policy.messageDetail(method, path) then
     stripped = try(media.stripDataUris(result.body))
     if typeof(stripped) == "string" then result.body = stripped end if
   end if

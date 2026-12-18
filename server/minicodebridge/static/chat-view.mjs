@@ -54,6 +54,42 @@ function key(kind, record, part, index) {
   return JSON.stringify([kind, record.id, part?.id ?? index]);
 }
 
+// The connector removes only the base64 payload from a message's own data
+// URIs; the empty URI and its MIME type stay in the record. That marker lets
+// the reader ask for one original message instead of downloading every page's
+// images unasked.
+const STRIPPED_IMAGE = /data:image\/[a-z0-9.+-]+;base64,(?=")/i;
+const ORIGINAL_IMAGE = /^data:(image\/[a-z0-9.+-]+);base64,[A-Za-z0-9+/=]+$/i;
+
+function strippedImage(value) {
+  if (!value || typeof value !== "object") return false;
+  try { return STRIPPED_IMAGE.test(JSON.stringify(value)); } catch { return false; }
+}
+
+function renderImages(entries, viewKey) {
+  const wrap = node("div", "chat-images");
+  wrap.dataset.viewKey = viewKey;
+  for (const [index, entry] of entries.entries()) {
+    if (typeof entry?.uri !== "string" || !ORIGINAL_IMAGE.test(entry.uri)) continue;
+    const figure = node("figure", "chat-image");
+    const image = node("img", "chat-image-content");
+    image.src = entry.uri;
+    image.alt = entry.name || entry.mime || t("Image attachment");
+    image.loading = "lazy";
+    image.decoding = "async";
+    const caption = node("figcaption", "chat-image-caption", entry.name || entry.mime || t("Image attachment"));
+    if (typeof entry.name === "string" && entry.name) {
+      const save = node("a", "chat-image-save", t("Save image"));
+      save.href = entry.uri;
+      save.download = entry.name;
+      caption.append(" ", save);
+    }
+    figure.append(image, caption);
+    wrap.append(figure);
+  }
+  return wrap.childElementCount ? wrap : null;
+}
+
 function jsonText(value) {
   if (typeof value === "string") return value;
   return value == null ? "" : JSON.stringify(value, null, 2);
@@ -216,6 +252,29 @@ function renderActivityItem(segment, context) {
   detail.dataset.messageId = record.id;
   const summary = node("summary", "chat-detail-summary");
   const content = node("div", "chat-detail-content");
+  const media = context.media?.get(record.id);
+  const hasMedia = Array.isArray(media) && media.length > 0;
+  const needsMedia = !hasMedia && typeof context.loadMedia === "function" && strippedImage(part);
+  if (hasMedia) {
+    const images = renderImages(media, detail.dataset.viewKey + ":images");
+    if (images) content.append(images);
+  } else if (needsMedia) {
+    const loader = node("button", "button ghost small-button", t("Show images"));
+    loader.type = "button";
+    loader.dataset.viewKey = detail.dataset.viewKey + ":load-images";
+    loader.addEventListener("click", async () => {
+      loader.disabled = true;
+      loader.textContent = t("Loading images…");
+      try {
+        await context.loadMedia(record.id);
+      } catch (error) {
+        loader.disabled = false;
+        loader.textContent = t("Show images");
+        loader.after(node("p", "tool-notice chat-image-error", error?.message || t("The original images could not be loaded.")));
+      }
+    });
+    content.append(loader);
+  }
   if (kind === "tool") {
     const tool = segment.tool;
     summary.append(node("span", "chat-detail-name", tool.name), node("span", "chat-detail-status", toolStatus(tool)));
@@ -262,6 +321,7 @@ function renderActivityItem(segment, context) {
     summary.append(node("span", "chat-detail-name", titleCase(label)));
     rawBlock(content, "Recorded data", part || record.source || record);
   }
+  if (needsMedia) summary.append(node("span", "chat-detail-status chat-image-badge", t("Image attachment")));
   const time = timeBadge(record); if (time) summary.append(time);
   detail.append(summary, content);
   return detail;
@@ -277,7 +337,13 @@ function renderActivity(segments, context) {
   const labels = [];
   const tools = count("tool"), reasoning = count("reasoning"), events = count("event");
   const errors = count("error"), retries = count("retry"), contexts = count("context");
+  const imageCount = segments.filter(segment => {
+    const loaded = context.media?.get(segment.record.id);
+    return (Array.isArray(loaded) && loaded.length > 0)
+      || (typeof context.loadMedia === "function" && strippedImage(segment.part));
+  }).length;
   if (tools) labels.push(t(tools === 1 ? "{count} tool call" : "{count} tool calls", {count: formatNumber(tools)}));
+  if (imageCount) labels.push(t(imageCount === 1 ? "{count} image" : "{count} images", {count: formatNumber(imageCount)}));
   if (reasoning) labels.push(t(reasoning === 1 ? "{count} reasoning note" : "{count} reasoning notes", {count: formatNumber(reasoning)}));
   if (errors) labels.push(t(errors === 1 ? "{count} response error" : "{count} response errors", {count: formatNumber(errors)}));
   if (retries) labels.push(t(retries === 1 ? "{count} scheduled retry" : "{count} scheduled retries", {count: formatNumber(retries)}));
@@ -597,7 +663,7 @@ function locationOf(element) {
 }
 
 /** Rebuild the view while retaining the reader's expanded details and focus. */
-export function renderConversation(container, records) {
+export function renderConversation(container, records, options = {}) {
   const open = new Map([...container.querySelectorAll("details[data-view-key]")].map(detail => [detail.dataset.viewKey, detail.open]));
   const active = container.contains(document.activeElement) ? document.activeElement : null;
   const focus = locationOf(active);
@@ -605,7 +671,7 @@ export function renderConversation(container, records) {
     .filter(element => element.scrollTop || element.scrollLeft)
     .map(element => ({ location: locationOf(element), top: element.scrollTop, left: element.scrollLeft }));
   const codeStates = [...container.querySelectorAll("[data-code-block]")].map(block => ({ location: locationOf(block), state: getCodeBlockState(block) }));
-  const context = { container, index: buildActivityIndex(records) };
+  const context = { container, index: buildActivityIndex(records), media: options.media, loadMedia: options.loadMedia };
   const fragment = document.createDocumentFragment();
   if (!records.length) fragment.append(node("p", "chat-empty", t("This conversation is empty. Send a message to begin.")));
   else for (const group of groupConversation(records)) fragment.append(renderGroup(group, context));

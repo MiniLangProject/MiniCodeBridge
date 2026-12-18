@@ -1,7 +1,7 @@
 # Bridge protocol v1
 
 This document defines the connector wire contract used by server
-`0.1.0.dev19` and native connector `0.1.8`. All internet-facing
+`0.1.0.dev20` and native connector `0.1.9`. All internet-facing
 requests use HTTPS and WSS with certificate and hostname verification. Explicit
 loopback HTTP is allowed only for development.
 
@@ -134,7 +134,13 @@ content and short data URIs remain unchanged. This keeps image-heavy message
 pages below the **4 MiB** response body and **8 MiB** complete-message bounds
 (documented in [Failure semantics](#failure-semantics)) that would otherwise
 close the device connection. The OpenCode record on the computer is not
-modified, and the browser receives no encoded attachment bytes.
+modified, and the browser receives no encoded attachment bytes while reading
+history.
+
+The **single original message** route is the only exception: after an explicit
+click on a record that carries such a stripped marker, the browser requests that
+one message and receives its original payload. See
+[One original message and its attachments](#one-original-message-and-its-attachments).
 
 ## Codex service
 
@@ -327,6 +333,26 @@ V1 POST queries permit only `directory`. V2 POST queries are empty except that
 interrupt optionally permits `resume=false`. `resume=true` is not a stop
 operation and is not exposed. The existing model-change and rename schemas
 below remain unchanged.
+
+### One original message and its attachments
+
+Message pages relayed for reading remove embedded base64 payloads (see above).
+To show an image a conversation already contains, the browser reads exactly one
+original message after an explicit click; this is the only route whose response
+keeps those payloads.
+
+| API | Route | Allowed query | Body |
+| --- | --- | --- | --- |
+| OpenCode 1 | `GET /session/{sessionID}/message/{messageID}` | Optional `directory` | null |
+| OpenCode 2 | `GET /api/session/{sessionID}/message/{messageID}` | None | null |
+
+`messageID` matches `msg_[A-Za-z0-9_-]{1,124}`. Collections, subpaths, encoded
+segments, mutations and additional query parameters are rejected independently
+by the server and the connector. The response is the original message
+(`{info, parts}` for OpenCode 1, `{data: ...}` for OpenCode 2) and remains within
+the existing 4 MiB response-body bound. The browser shows only `data:` images
+from that record; remote image URLs, arbitrary HTML and every other attachment
+type stay unrendered. Rendering history never issues this request.
 
 ### Model catalogs
 

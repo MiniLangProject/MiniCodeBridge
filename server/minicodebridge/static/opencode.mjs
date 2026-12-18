@@ -240,6 +240,15 @@ export function operation(version, action, options = {}) {
     case "delete":
       if (!id) throw new Error("No conversation selected.");
       return { method: "DELETE", path: scoped(base + "/" + id), body: null };
+    case "message": {
+      // One original message, so its own attachment data can be shown on
+      // request. The identifier syntax matches the connector's allowlist.
+      if (!id) throw new Error("No conversation selected.");
+      if (typeof options.messageID !== "string" || !/^msg_[A-Za-z0-9_-]{1,124}$/.test(options.messageID)) {
+        throw new Error("No original message selected.");
+      }
+      return { method: "GET", path: scoped(base + "/" + id + "/message/" + options.messageID), body: null };
+    }
     case "model": {
       if (!id) throw new Error("No conversation selected.");
       if (!modern) throw new Error("OpenCode v1 selects the model with the next message.");

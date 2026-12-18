@@ -178,6 +178,9 @@ def _bridge_server(tmp_path):
     })
     with app.app_context():
         db.create_user("owner", "fixture-owner-password", True)
+    from test_server import enroll
+
+    enroll(app, "owner")
     server = make_server("127.0.0.1", 0, app, threaded=True, ssl_context=(str(cert_path), str(key_path)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

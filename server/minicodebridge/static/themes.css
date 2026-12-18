@@ -132,6 +132,10 @@
 :root[data-theme="light"] .chat-activity-error { color: #a0423b; }
 :root[data-theme="light"] .chat-attachment,
 :root[data-theme="light"] .attachment { color: #3e6176; border-color: #c3d6e1; background: #eef5f8; }
+:root[data-theme="light"] .chat-image-content { border-color: #c3d6e1; background: #eef5f8; }
+:root[data-theme="light"] .chat-image-caption { color: #5d7b8d; }
+:root[data-theme="light"] .chat-image-save { color: #1f6f9f; }
+:root[data-theme="light"] .chat-image-error { color: #a0423b; }
 
 /* Markdown includes every foreground/background that the dark view defines. */
 :root[data-theme="light"] .markdown-body :is(h1, h2, h3, h4, h5, h6),

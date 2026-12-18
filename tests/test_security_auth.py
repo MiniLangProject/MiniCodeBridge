@@ -10,7 +10,7 @@ from flask import Flask, request
 
 import minicodebridge
 from minicodebridge import db
-from test_server import PASSWORD, agent_hello, app, pair, sign_in
+from test_server import PASSWORD, agent_hello, app, enroll, pair, sign_in
 
 
 def assert_all_password_slots_available(app):
@@ -93,6 +93,7 @@ def test_two_administrators_cannot_deactivate_each_other_from_stale_requests(app
 
     with app.app_context():
         db.create_user("second-admin", PASSWORD, True)
+    enroll(app, "second-admin")
     first, first_headers, first_user = sign_in(app, "admin")
     second, second_headers, second_user = sign_in(app, "second-admin")
     with ThreadPoolExecutor(max_workers=1) as pool:

@@ -149,6 +149,16 @@ h3 { font-size: 1rem; font-weight: 620; }
 .empty-state h2 { font-size: 1.2rem; margin: 0; font-weight: 600; }
 .empty-state > p { color: var(--muted); max-width: 440px; margin-top: 10px; font-size: .85rem; line-height: 1.6; }
 .empty-state > .button { margin-top: 20px; }
+.recent-conversations { width: 100%; max-width: 520px; margin-top: 26px; text-align: start; }
+.recent-conversations h3 { margin: 0 0 8px; color: var(--faint); font-size: .72rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.recent-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.recent-button { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 8px; background: #111e2a; color: inherit; text-align: start; cursor: pointer; }
+.recent-button:hover, .recent-button:focus-visible { border-color: var(--accent); }
+.recent-title { overflow: hidden; font-size: .9rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.recent-meta { display: flex; flex-wrap: wrap; gap: 4px 9px; align-items: center; color: var(--faint); font-size: .7rem; }
+.recent-offline { color: var(--danger); }
+.account-preferences { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
+.account-preferences-title { margin: 0; font-size: .95rem; }
 .message-list { max-width: 970px; padding: 25px 34px 35px; margin: auto; }
 .message { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 14px; padding: 16px 0 22px; }
 .message-avatar { width: 29px; height: 29px; border-radius: 8px; display: grid; place-items: center; background: #20313e; color: #a5b6c8; font-size: .7rem; font-weight: 700; }
@@ -309,4 +319,30 @@ h3 { font-size: 1rem; font-weight: 620; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
   .session-activity[data-activity="busy"]::before { animation: none; }
+}
+
+/* Sign-in security: enrollment flows stay usable on small screens. */
+.security-page { min-height: 100vh; min-height: 100svh; display: grid; place-items: start center; padding: 24px; background: var(--bg); }
+.security-shell { width: 100%; max-width: 720px; }
+.security-card { display: grid; gap: 6px; }
+.security-card h1 { margin: 22px 0 8px; }
+.security-section { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--line); }
+.security-section h2 { margin-bottom: 12px; font-size: 1.05rem; }
+.security-section h3 { margin-bottom: 6px; font-size: .92rem; }
+.security-section .notice { margin-bottom: 14px; }
+.security-status { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 18px; margin: 0; }
+.security-status dt { color: var(--muted); font-size: .85rem; }
+.security-status dd { margin: 0; text-align: right; font-size: .85rem; }
+.security-on { color: var(--accent); font-weight: 600; }
+.security-secret code { display: block; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-raised); font-size: .95rem; letter-spacing: .08em; overflow-wrap: anywhere; user-select: all; }
+.security-uri { margin-top: 10px; }
+.security-uri summary { cursor: pointer; font-size: .82rem; color: var(--muted); }
+.backup-codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.backup-codes code { display: block; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-raised); text-align: center; letter-spacing: .06em; user-select: all; }
+.security-form { margin-top: 22px; }
+.security-form:first-of-type { margin-top: 0; }
+.security-footer { margin-top: 26px; }
+@media (max-width: 760px) {
+  .security-page { padding: 14px; }
+  .security-card { padding: 22px; }
 }

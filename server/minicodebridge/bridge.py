@@ -234,6 +234,9 @@ def validate_request(value: object) -> dict:
     form_base = rf"/api/session/{form_session_id}/form"
     form_detail = rf"{form_base}/{form_id}"
     form = parsed.path == "/api/form" or bool(re.fullmatch(rf"{form_base}(?:/{form_id}(?:/reply)?)?", parsed.path))
+    message_detail = method == "GET" and bool(re.fullmatch(
+        rf"/(?:api/)?session/{session_id}/message/msg_[A-Za-z0-9_-]{{1,124}}", parsed.path,
+    ))
     allowed = False
     if method == "GET":
         allowed = parsed.path in {
@@ -243,7 +246,9 @@ def validate_request(value: object) -> dict:
         } or bool(re.fullmatch(
             rf"/(?:api/)?session/{session_id}(?:/(?:message|children|todo|diff))?",
             parsed.path,
-        )) or bool(re.fullmatch(rf"{automation_base}/{automation_id}", parsed.path)) or bool(re.fullmatch(
+        )) or message_detail or bool(re.fullmatch(
+            rf"{automation_base}/{automation_id}", parsed.path,
+        )) or bool(re.fullmatch(
             rf"{form_base}(?:/{form_id})?", parsed.path,
         ))
     elif method == "POST":
@@ -280,6 +285,8 @@ def validate_request(value: object) -> dict:
         allowed_query = {"location[directory]"}
     elif parsed.path == "/provider":
         allowed_query = {"directory"}
+    elif message_detail:
+        allowed_query = set() if parsed.path.startswith("/api/") else {"directory"}
     elif method in {"PATCH", "DELETE"}:
         allowed_query = set() if parsed.path.startswith("/api/") else {"directory"}
     elif method == "POST":

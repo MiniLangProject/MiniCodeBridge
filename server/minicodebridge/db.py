@@ -18,6 +18,7 @@ from flask import current_app, g
 from werkzeug.security import generate_password_hash
 
 from .storage import Connection, ERRORS, INTEGRITY_ERRORS, connect, database_config, environment_config
+from . import totp
 
 
 SCHEMA = """
@@ -27,8 +28,35 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     is_admin INTEGER NOT NULL DEFAULT 0,
     active INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    mfa_enrolled_at INTEGER,
+    recent_limit INTEGER NOT NULL DEFAULT 5
+);
+CREATE TABLE IF NOT EXISTS user_totp (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL,
+    confirmed_at INTEGER,
+    last_step INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS totp_backup_codes (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at INTEGER,
+    PRIMARY KEY(user_id, code_hash)
+);
+CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    credential_id TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    transports TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS webauthn_credentials_user ON webauthn_credentials(user_id);
 CREATE TABLE IF NOT EXISTS auth_sessions (
     token_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -61,6 +89,17 @@ CREATE TABLE IF NOT EXISTS devices (
     services TEXT NOT NULL DEFAULT '["opencode"]'
 );
 CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id);
+CREATE TABLE IF NOT EXISTS recent_conversations (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    service TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    visited_at INTEGER NOT NULL,
+    PRIMARY KEY(user_id, device_id, session_id)
+);
+CREATE INDEX IF NOT EXISTS recent_conversations_user ON recent_conversations(user_id, visited_at);
 CREATE TABLE IF NOT EXISTS audit_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     actor_id TEXT,
@@ -175,6 +214,10 @@ def initialize() -> None:
     connection.executescript(SCHEMA)
     if "services" not in {row["name"] for row in connection.execute("PRAGMA table_info(devices)")}:
         connection.execute("ALTER TABLE devices ADD COLUMN services TEXT NOT NULL DEFAULT '[\"opencode\"]'")
+    if "mfa_enrolled_at" not in {row["name"] for row in connection.execute("PRAGMA table_info(users)")}:
+        connection.execute("ALTER TABLE users ADD COLUMN mfa_enrolled_at INTEGER")
+    if "recent_limit" not in {row["name"] for row in connection.execute("PRAGMA table_info(users)")}:
+        connection.execute("ALTER TABLE users ADD COLUMN recent_limit INTEGER NOT NULL DEFAULT 5")
     connection.insert_ignore(
         "INSERT INTO statistics_metadata(id,tracking_started_at) VALUES(1,?)",
         (now(),),
@@ -253,14 +296,275 @@ def create_user(
     }
 
 
+RECENT_DEFAULT_LIMIT = 5
+RECENT_MAX_LIMIT = 20
+RECENT_RETENTION = 50
+RECENT_IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+
+
+def recent_identifier(value) -> bool:
+    """Recent-list identifiers are opaque OpenCode/device IDs, never paths."""
+    return isinstance(value, str) and RECENT_IDENTIFIER.fullmatch(value) is not None
+
+
+def recent_limit(user_id: str) -> int:
+    row = get_db().execute("SELECT recent_limit FROM users WHERE id=?", (user_id,)).fetchone()
+    value = int(row["recent_limit"]) if row is not None and row["recent_limit"] is not None else RECENT_DEFAULT_LIMIT
+    return value if 1 <= value <= RECENT_MAX_LIMIT else RECENT_DEFAULT_LIMIT
+
+
+def set_recent_limit(user_id: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= RECENT_MAX_LIMIT:
+        raise ValueError(f"The recent-conversation count must be between 1 and {RECENT_MAX_LIMIT}.")
+    connection = get_db()
+    with connection:
+        changed = connection.execute("UPDATE users SET recent_limit=? WHERE id=?", (value, user_id))
+        if getattr(changed, "rowcount", 1) == 0:
+            raise ValueError("Account not found.")
+    return value
+
+
+def recent_conversations(user_id: str, limit: int | None = None) -> list[dict]:
+    """Return the newest visited conversations first, bounded by the setting.
+
+    Only original identifiers and a display title are kept.  Prompts, messages
+    and file contents never enter this table.
+    """
+    count = recent_limit(user_id) if limit is None else max(1, min(int(limit), RECENT_MAX_LIMIT))
+    rows = get_db().execute(
+        """SELECT device_id,service,project_id,session_id,title,visited_at
+           FROM recent_conversations WHERE user_id=?
+           ORDER BY visited_at DESC, session_id DESC LIMIT ?""",
+        (user_id, count),
+    ).fetchall()
+    return [{
+        "device_id": row["device_id"], "service": row["service"],
+        "project_id": row["project_id"], "session_id": row["session_id"],
+        "title": row["title"], "visited_at": row["visited_at"],
+    } for row in rows]
+
+
+def record_recent(user_id: str, *, device_id: str, service: str, project_id: str,
+                  session_id: str, title: str) -> None:
+    if not all(recent_identifier(value) for value in (device_id, project_id, session_id)):
+        raise ValueError("Invalid conversation identity.")
+    if service not in {"opencode", "codex"}:
+        raise ValueError("Invalid service.")
+    if not isinstance(title, str) or not title.strip() or len(title) > 300:
+        raise ValueError("A conversation title of at most 300 characters is required.")
+    if any(ord(character) < 32 or ord(character) == 127 for character in title):
+        raise ValueError("Conversation titles must not contain control characters.")
+    timestamp = int(time.time() * 1000)
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        owned = connection.execute(
+            "SELECT 1 FROM devices WHERE id=? AND user_id=? AND revoked_at IS NULL",
+            (device_id, user_id),
+        ).fetchone()
+        if owned is None:
+            raise ValueError("Device not found.")
+        if connection.dialect == "mysql":
+            statement = """INSERT INTO recent_conversations(user_id,device_id,service,project_id,session_id,title,visited_at)
+                           VALUES(?,?,?,?,?,?,?) AS incoming ON DUPLICATE KEY UPDATE
+                           service=incoming.service,project_id=incoming.project_id,
+                           title=incoming.title,visited_at=incoming.visited_at"""
+        else:
+            statement = """INSERT INTO recent_conversations(user_id,device_id,service,project_id,session_id,title,visited_at)
+                           VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id,device_id,session_id) DO UPDATE SET
+                           service=excluded.service,project_id=excluded.project_id,
+                           title=excluded.title,visited_at=excluded.visited_at"""
+        connection.execute(statement, (user_id, device_id, service, project_id, session_id, title, timestamp))
+        # Retention never evicts the conversation that was just visited, and the
+        # same-second order stays deterministic without a database sequence.
+        others = connection.execute(
+            """SELECT device_id, session_id FROM recent_conversations
+               WHERE user_id=? AND NOT (device_id=? AND session_id=?)
+               ORDER BY visited_at DESC, session_id DESC""",
+            (user_id, device_id, session_id),
+        ).fetchall()
+        for row in others[RECENT_RETENTION - 1:]:
+            connection.execute(
+                "DELETE FROM recent_conversations WHERE user_id=? AND device_id=? AND session_id=?",
+                (user_id, row["device_id"], row["session_id"]),
+            )
+
+
+def forget_recent_device(user_id: str, device_id: str) -> None:
+    """Remove an unpaired computer's labels; its source sessions stay untouched."""
+    connection = get_db()
+    with connection:
+        connection.execute(
+            "DELETE FROM recent_conversations WHERE user_id=? AND device_id=?",
+            (user_id, device_id),
+        )
+
+
 def public_user(row) -> dict:
     return {
         "id": row["id"],
-        "username": row["username"],
-        "is_admin": bool(row["is_admin"]),
+        "username": row["username"],        "is_admin": bool(row["is_admin"]),
         "active": bool(row["active"]),
         "created_at": row["created_at"],
     }
+
+
+def mfa_status(user_id: str) -> dict:
+    """Describe the second factors currently protecting one account."""
+    connection = get_db()
+    totp_row = connection.execute(
+        "SELECT confirmed_at FROM user_totp WHERE user_id=?", (user_id,),
+    ).fetchone()
+    passkeys = connection.execute(
+        "SELECT COUNT(*) AS total FROM webauthn_credentials WHERE user_id=?", (user_id,),
+    ).fetchone()["total"]
+    backup = connection.execute(
+        "SELECT COUNT(*) AS total FROM totp_backup_codes WHERE user_id=? AND used_at IS NULL",
+        (user_id,),
+    ).fetchone()["total"]
+    user = connection.execute("SELECT mfa_enrolled_at FROM users WHERE id=?", (user_id,)).fetchone()
+    return {
+        "totp": bool(totp_row is not None and totp_row["confirmed_at"] is not None),
+        "totp_setup": bool(totp_row is not None and totp_row["confirmed_at"] is None),
+        "passkeys": int(passkeys),
+        "backup_codes": int(backup),
+        "enrolled": bool(user is not None and user["mfa_enrolled_at"] is not None),
+    }
+
+
+def totp_begin(user_id: str) -> None:
+    """Replace any pending enrollment with a fresh, unconfirmed secret.
+
+    An already confirmed authenticator is never overwritten here; replacing it
+    requires a valid current code, which the HTTP layer checks first.
+    """
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        existing = connection.execute(
+            "SELECT confirmed_at FROM user_totp WHERE user_id=?", (user_id,),
+        ).fetchone()
+        if existing is not None and existing["confirmed_at"] is not None:
+            raise ValueError("An authenticator is already active.")
+        connection.execute("DELETE FROM user_totp WHERE user_id=?", (user_id,))
+        connection.execute(
+            "INSERT INTO user_totp(user_id,secret,confirmed_at,last_step,created_at) VALUES(?,?,NULL,0,?)",
+            (user_id, totp.seal(totp.new_secret(), current_app.config["SECRET_KEY"]), now()),
+        )
+
+
+def totp_pending_secret(user_id: str) -> str | None:
+    """Return the plaintext secret of a pending enrollment, if one exists."""
+    row = get_db().execute(
+        "SELECT secret,confirmed_at FROM user_totp WHERE user_id=?", (user_id,),
+    ).fetchone()
+    if row is None or row["confirmed_at"] is not None:
+        return None
+    return totp.open_sealed(row["secret"], current_app.config["SECRET_KEY"])
+
+
+def totp_confirm(user_id: str, step: int) -> None:
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT confirmed_at FROM user_totp WHERE user_id=?", (user_id,),
+        ).fetchone()
+        if row is None or row["confirmed_at"] is not None:
+            raise ValueError("There is no pending authenticator enrollment.")
+        timestamp = now()
+        connection.execute(
+            "UPDATE user_totp SET confirmed_at=?,last_step=? WHERE user_id=?",
+            (timestamp, step, user_id),
+        )
+        connection.execute(
+            "UPDATE users SET mfa_enrolled_at=? WHERE id=? AND mfa_enrolled_at IS NULL",
+            (timestamp, user_id),
+        )
+
+
+def totp_disable(user_id: str) -> None:
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("DELETE FROM user_totp WHERE user_id=?", (user_id,))
+        connection.execute("DELETE FROM totp_backup_codes WHERE user_id=?", (user_id,))
+        passkey = connection.execute(
+            "SELECT 1 FROM webauthn_credentials WHERE user_id=? LIMIT 1", (user_id,),
+        ).fetchone()
+        if passkey is None:
+            connection.execute("UPDATE users SET mfa_enrolled_at=NULL WHERE id=?", (user_id,))
+
+
+def backup_codes_replace(user_id: str, hashes: list[str]) -> None:
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("DELETE FROM totp_backup_codes WHERE user_id=?", (user_id,))
+        connection.executemany(
+            "INSERT INTO totp_backup_codes(user_id,code_hash,used_at) VALUES(?,?,NULL)",
+            [(user_id, digest) for digest in hashes],
+        )
+
+
+def verify_second_factor(user_id: str, code: str, at: int | None = None) -> str | None:
+    """Consume one authenticator code or backup code.
+
+    Returns ``"totp"``, ``"backup"`` or ``None``.  Consumption is atomic so a
+    code cannot be replayed by parallel requests.
+    """
+    timestamp = now() if at is None else at
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT secret,last_step FROM user_totp WHERE user_id=? AND confirmed_at IS NOT NULL",
+            (user_id,),
+        ).fetchone()
+        if row is not None:
+            try:
+                secret = totp.open_sealed(row["secret"], current_app.config["SECRET_KEY"])
+            except ValueError:
+                secret = ""
+            step = totp.matching_step(secret, code, at=timestamp, last_step=row["last_step"])
+            if step is not None:
+                connection.execute(
+                    "UPDATE user_totp SET last_step=? WHERE user_id=?", (step, user_id),
+                )
+                return "totp"
+        digest = totp.backup_code_hash(code) if totp.normalize_backup_code(code) else None
+        if digest:
+            used = connection.execute(
+                "SELECT used_at FROM totp_backup_codes WHERE user_id=? AND code_hash=?",
+                (user_id, digest),
+            ).fetchone()
+            if used is not None and used["used_at"] is None:
+                connection.execute(
+                    "UPDATE totp_backup_codes SET used_at=? WHERE user_id=? AND code_hash=?",
+                    (timestamp, user_id, digest),
+                )
+                return "backup"
+    return None
+
+
+def refresh_mfa_enrollment(user_id: str) -> None:
+    """Keep the users flag in sync with at least one confirmed second factor."""
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        confirmed = connection.execute(
+            "SELECT 1 FROM user_totp WHERE user_id=? AND confirmed_at IS NOT NULL", (user_id,),
+        ).fetchone()
+        passkey = connection.execute(
+            "SELECT 1 FROM webauthn_credentials WHERE user_id=? LIMIT 1", (user_id,),
+        ).fetchone()
+        if confirmed is not None or passkey is not None:
+            connection.execute(
+                "UPDATE users SET mfa_enrolled_at=? WHERE id=? AND mfa_enrolled_at IS NULL",
+                (now(), user_id),
+            )
+        else:
+            connection.execute("UPDATE users SET mfa_enrolled_at=NULL WHERE id=?", (user_id,))
 
 
 def session_user(sid: str | None):

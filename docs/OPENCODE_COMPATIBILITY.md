@@ -35,6 +35,7 @@ silently select a different API version.
 | Session state | `GET /session/{id}?directory=…` | `GET /api/session/{id}` |
 | Live activity | `GET /session/status?directory=…` | `GET /api/session/active` |
 | History | `GET /session/{id}/message?directory=…` | `GET /api/session/{id}/message` |
+| One original message | `GET /session/{id}/message/{messageID}?directory=…` | `GET /api/session/{id}/message/{messageID}` |
 | Models | `GET /provider?directory=…` | `GET /api/model?location[directory]=…` |
 | Create session | `POST /session?directory=…` | `POST /api/session`, body includes `location.directory` |
 | Send prompt | `POST /session/{id}/prompt_async?directory=…`, text in `parts` | `POST /api/session/{id}/prompt`, body includes `text` |
@@ -347,8 +348,22 @@ limits and previously closed the device connection instead of loading the chat. 
 stripping, the same page is about **279 KB**. Short data URIs (fewer than 1024
 base64 characters) and ordinary text remain unchanged, and the OpenCode record
 on the computer is not modified. The browser therefore neither displays nor
-exports the removed image bytes; attachments remain identified by name and MIME
-type only.
+exports the removed image bytes while reading history; attachments remain
+identified by name and MIME type only.
+
+### Showing an original image
+
+A record that carries such a stripped marker shows the **Image attachment** hint
+and a **Show images** button in its expanded details. Only that explicit click
+reads the single original message
+(`GET /session/{id}/message/{messageID}` or
+`GET /api/session/{id}/message/{messageID}`), which the connector forwards
+without removing its payload. The browser renders only `data:` images from that
+message, keeps the recorded file name for saving, and forgets them when another
+conversation is opened. Nothing is fetched while the history renders, and no
+other attachment type is rendered or offered for download. Connectors older
+than `0.1.9` reject the route, and the view then asks to update the connector on
+that computer.
 
 ## Appearance and language
 

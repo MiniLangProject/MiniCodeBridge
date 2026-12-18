@@ -14,6 +14,22 @@ from minicodebridge.bridge import AgentConnection, Bridge, BridgeError, validate
 PASSWORD = "a-long-test-password-2026"
 
 
+def enroll(app, *usernames):
+    """Mark fixture accounts as having a confirmed second factor.
+
+    Password-only access is no longer allowed.  The dedicated MFA tests
+    exercise the real enrollment flow; every other test only needs the
+    resulting state so it keeps testing its actual subject.
+    """
+    with app.app_context():
+        connection = db.get_db()
+        with connection:
+            for username in usernames:
+                connection.execute(
+                    "UPDATE users SET mfa_enrolled_at=? WHERE username=?", (db.now(), username),
+                )
+
+
 @pytest.fixture
 def app(tmp_path):
     app = create_app({
@@ -28,6 +44,7 @@ def app(tmp_path):
         db.create_user("admin", PASSWORD, True)
         db.create_user("alice", PASSWORD)
         db.create_user("bob", PASSWORD)
+    enroll(app, "admin", "alice", "bob")
     return app
 
 
@@ -355,6 +372,13 @@ def test_second_inflight_request_waits_without_sending():
     {"method": "POST", "path": "/api/session/x/model", "body": '{"model":{"id":"m","providerID":"p"},"permissions":[]}'},
     {"method": "POST", "path": "/api/session/x/model", "body": '{"model":{"id":"","providerID":"p"}}'},
     {"method": "POST", "path": "/api/session/x/model", "body": '{"model":{"id":"m","providerID":"p","variant":""}}'},
+    {"method": "GET", "path": "/api/session/x/message/msg_"},
+    {"method": "GET", "path": "/api/session/x/message/notamessage"},
+    {"method": "GET", "path": "/api/session/x/message/msg_abc/extra"},
+    {"method": "GET", "path": "/api/session/x/message/msg_abc?limit=50"},
+    {"method": "GET", "path": "/api/session/x/message/msg_abc%20"},
+    {"method": "POST", "path": "/api/session/x/message/msg_abc", "body": "{}"},
+    {"method": "GET", "path": "/api/session/x/message/msg_abc/../../message/msg_abc"},
 ])
 def test_relay_rejects_unexposed_or_ambiguous_routes(request_value):
     with pytest.raises(ValueError):
@@ -366,6 +390,8 @@ def test_relay_rejects_unexposed_or_ambiguous_routes(request_value):
     {"method": "GET", "path": "/api/session?cursor=eyJpZCI6MX0%3D&limit=50"},
     {"method": "GET", "path": "/session?directory=C%3A%5CProjects%5CWusel"},
     {"method": "GET", "path": "/api/session/x/message?order=desc&limit=50"},
+    {"method": "GET", "path": "/api/session/x/message/msg_abc123"},
+    {"method": "GET", "path": "/session/x/message/msg_abc123?directory=C%3A%5CProjects%5CWusel"},
     {"method": "POST", "path": "/api/session/x/interrupt?resume=false", "body": None},
     {"method": "POST", "path": "/api/session", "body": '{"location":{"directory":"/work"}}'},
     {"method": "POST", "path": "/session/x/prompt_async?directory=%2Fwork", "body": '{"parts":[{"type":"text","text":"hi"}]}'},

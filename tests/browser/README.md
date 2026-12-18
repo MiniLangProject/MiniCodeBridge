@@ -77,6 +77,36 @@ wrapper to the missing `/opt/codex/browsers/chromium` runtime. The normal
 Playwright browser download then returned HTTP 403. No rendered-layout or
 end-to-end browser result is claimed from those attempts.
 
+## Focused workspace selection and start-page scenario
+
+```sh
+MCB_BROWSER_SCENARIO=selection \
+MCB_BROWSER_SCREENSHOT_DIR=/tmp/minicodebridge-selection \
+npm run test:browser
+```
+
+This scenario checks that opening and closing the menu and switching views keep
+the selected computer, service, project and conversation, that a reload restores
+the same original identifiers, that a start-page entry reopens its conversation,
+and that the per-account count is stored on the server. It asserts that the
+add-a-computer hint stays hidden while computers exist. It reports its own
+completed assertion count.
+
+## Focused original-image scenario
+
+```sh
+MCB_BROWSER_SCENARIO=media \
+MCB_BROWSER_SCREENSHOT_DIR=/tmp/minicodebridge-media \
+npm run test:browser
+```
+
+The fixture serves the connector's stripped marker in the paged history and the
+original payload only for the single-message route. The scenario asserts that
+reading the history requests no attachment, that the **Image attachment** hint
+appears, that one explicit click reads exactly one original message for both API
+versions, and that the decoded image and its recorded name are shown.
+External image URLs and other attachment types are not offered.
+
 ## Complete workspace scenario
 
 The scripted flow includes assertions for:
