@@ -904,5 +904,11 @@
   "Open a conversation first.": "Öffne zuerst eine Unterhaltung.",
   "The selected conversation changed.": "Die ausgewählte Unterhaltung hat sich geändert.",
   "{count} image": "{count} Bild",
-  "{count} images": "{count} Bilder"
+  "{count} images": "{count} Bilder",
+  "Chat colors": "Chatfarben",
+  "Standard": "Standard",
+  "Blue": "Blau",
+  "Violet": "Violett",
+  "Amber": "Bernstein",
+  "High contrast": "Hoher Kontrast"
 }

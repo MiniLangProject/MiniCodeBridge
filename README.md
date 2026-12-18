@@ -12,7 +12,7 @@ by the OpenCode team or OpenAI.
 
 ## Development status
 
-The current server development version is `0.1.0.dev20`, with native connector
+The current server development version is `0.1.0.dev21`, with native connector
 `0.1.9`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
 continuing existing local OpenCode sessions. Sign-in is two-step: every account
@@ -22,7 +22,9 @@ formats Markdown, groups conversation activity, displays and selects models, and
 can rename or delete local sessions. It also shows an image that a conversation already
 contains after one explicit click, keeps the selected computer, project and
 conversation across reloads, and lists recently visited conversations on the
-start page with a per-account count. It also provides light/dark appearance,
+start page with a per-account count. Each browser tab names the conversation it
+shows, and your own turns use a selectable colour palette that sets them apart
+from the assistant's answers. The interface also provides light/dark appearance,
 English/German controls, complete selected-conversation JSON downloads, and
 reported token counts with measured response rates when OpenCode supplies
 sufficient data.

@@ -12,6 +12,17 @@ import { t, getLocale, getLanguage, bindText, message } from "./i18n.mjs";
 
 const $ = (id) => document.getElementById(id);
 const requestQueue = new DeviceRequestQueue();
+const BASE_TITLE = "MiniCodeBridge";
+// Each tab names the conversation it shows, so several open chats stay
+// distinguishable in the browser's tab strip.
+function setDocumentTitle(title) {
+  const clean = typeof title === "string" ? title.replace(/\s+/g, " ").trim() : "";
+  if (!clean) {
+    document.title = BASE_TITLE;
+    return;
+  }
+  document.title = (clean.length > 80 ? clean.slice(0, 79) + "…" : clean) + " · " + BASE_TITLE;
+}
 const workspaceReadFailures = new WeakMap();
 let workspaceReadNotice = null;
 let workspaceNoticeRevision = 0;
@@ -465,6 +476,7 @@ function nextScope() {
 
 function resetConversation() {
   state.session = null;
+  setDocumentTitle("");
   state.media.clear();
   state.mediaRevision += 1;
   questionsView?.setContext(null);
@@ -491,6 +503,7 @@ function empty(title, description = "", canPair = false) {
   $("empty-description").hidden = !description;
   $("empty-add-button").hidden = !canPair;
   $("message-list").hidden = true;
+  setDocumentTitle("");
   if (state.project) rawText($("conversation-title"), displayProjectName(state.project));
   else bindText($("conversation-title"), "Workspace");
   if (state.device) rawText($("conversation-context"), state.device.name);
@@ -1082,7 +1095,7 @@ async function loadSessions(more = false) {
     }
     if (state.session) {
       const updated = state.sessions.find((session) => session.id === state.session.id);
-      if (updated) { state.session = { ...state.session, ...updated }; rawText($("conversation-title"), updated.title); }
+      if (updated) { state.session = { ...state.session, ...updated }; rawText($("conversation-title"), updated.title); setDocumentTitle(updated.title); }
     }
     renderSessions();
     updateComposer();
@@ -1134,6 +1147,7 @@ async function selectSession(session) {
   $("message-list").hidden = false;
   $("composer-form").hidden = false;
   rawText($("conversation-title"), session.title);
+  setDocumentTitle(session.title);
   rawText($("conversation-context"), displayProjectName(state.project) + " / " + state.device.name + (state.service === "codex" ? " / Codex" : "") + (codexEnvironmentLabel(state.session) ? " / " + codexEnvironmentLabel(state.session) : ""));
   $("conversation-context").hidden = false;
   $("prompt-input").value = state.drafts.get(draftKey()) || "";
@@ -1520,6 +1534,7 @@ async function loadSessionDetails(force = false) {
     if (state.uncertainModels.delete(key)) state.modelError = "";
     state.sessions = state.sessions.map((session) => session.id === id ? current : session);
     rawText($("conversation-title"), current.title);
+    setDocumentTitle(current.title);
     renderSessions();
     updateComposer();
     completedWorkspaceRead(read);
@@ -1643,6 +1658,7 @@ async function renameConversation(event) {
     state.session = { ...state.session, title };
     state.sessions = state.sessions.map((session) => session.id === target.id ? { ...session, title } : session);
     rawText($("conversation-title"), title);
+    setDocumentTitle(title);
     renderSessions();
     $("rename-dialog").close();
     await loadSessionDetails(true);

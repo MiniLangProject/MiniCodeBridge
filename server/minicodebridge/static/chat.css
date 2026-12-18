@@ -2,10 +2,10 @@
 .message-list { max-width: 1030px; padding: 18px 34px 28px; }
 .chat-turn { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; padding: 14px 0 20px; }
 .chat-turn + .chat-turn { margin-top: 6px; }
-.chat-avatar { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; background: #20333f; color: #b6c8d6; font-size: .64rem; font-weight: 700; }
+.chat-avatar { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; background: var(--chat-ai-avatar-bg); color: var(--chat-ai-avatar-text); font-size: .64rem; font-weight: 700; }
 .chat-turn-content, .chat-turn-body { min-width: 0; }
 .chat-turn-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 28px; margin-bottom: 8px; }
-.chat-turn-role { color: #e3edf6; font-size: .79rem; font-weight: 650; }
+.chat-turn-role { color: var(--chat-ai-label); font-size: .79rem; font-weight: 650; }
 .chat-turn-time { color: #8193a6; font-size: .67rem; font-variant-numeric: tabular-nums; }
 .chat-model { color: #8fb7af; font-size: .66rem; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-copy { margin-left: auto; padding: 3px 7px; color: #94a8ba; font-size: .66rem; border: 1px solid transparent; border-radius: 5px; background: transparent; opacity: .7; }
@@ -15,11 +15,16 @@
 .chat-turn-body { color: #d3deea; font-size: .91rem; line-height: 1.75; overflow-wrap: anywhere; }
 .chat-turn-body > .markdown-body + .markdown-body { margin-top: 16px; }
 .chat-turn-user { max-width: 89%; margin-left: auto; grid-template-columns: minmax(0, 1fr) 30px; padding-top: 20px; padding-bottom: 20px; }
-.chat-turn-user .chat-avatar { grid-column: 2; grid-row: 1; color: #a4e7d4; background: #1d3d37; }
+.chat-turn-user .chat-avatar { grid-column: 2; grid-row: 1; color: var(--chat-user-avatar-text); background: var(--chat-user-avatar-bg); }
 .chat-turn-user .chat-turn-content { grid-column: 1; grid-row: 1; }
 .chat-turn-user .chat-turn-meta { justify-content: flex-end; }
-.chat-turn-user .chat-turn-body { padding: 12px 17px; border: 1px solid #2e4a4b; border-radius: 14px 3px 14px 14px; background: #14282e; }
+.chat-turn-user .chat-turn-role { color: var(--chat-user-avatar-text); }
+.chat-turn-user .chat-turn-body { padding: 12px 17px; border: 1px solid var(--chat-user-line); border-left: 3px solid var(--chat-user-rule); border-radius: 12px 3px 14px 14px; background: var(--chat-user-bg); color: var(--chat-user-text); }
 .chat-turn-user .chat-copy { margin-left: 0; }
+/* Answers carry a quiet scheme-coloured rule on their content column, so a
+   reply never depends on alignment alone to be recognised next to your own
+   bubble. */
+.chat-turn-assistant > .chat-turn-content { border-left: 3px solid var(--chat-ai-rule); padding-left: 12px; }
 .chat-turn-event { display: block; padding: 2px 0 8px 42px; }
 .chat-empty { color: var(--muted); font-size: .86rem; padding: 24px 0; }
 
@@ -114,6 +119,7 @@
   .chat-avatar { width: 24px; height: 24px; border-radius: 7px; font-size: .57rem; }
   .chat-turn-user { max-width: 95%; grid-template-columns: minmax(0, 1fr) 24px; }
   .chat-turn-user .chat-turn-body { padding: 11px 13px; }
+  .chat-turn-assistant > .chat-turn-content { padding-left: 9px; }
   .chat-turn-event { padding-left: 33px; }
   .chat-turn-body { font-size: .86rem; }
   .chat-turn-meta { gap: 4px 8px; }

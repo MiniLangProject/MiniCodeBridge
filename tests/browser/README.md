@@ -107,6 +107,22 @@ appears, that one explicit click reads exactly one original message for both API
 versions, and that the decoded image and its recorded name are shown.
 External image URLs and other attachment types are not offered.
 
+## Focused header and chat-appearance scenario
+
+```sh
+MCB_BROWSER_SCENARIO=layout \
+MCB_BROWSER_SCREENSHOT_DIR=/tmp/minicodebridge-layout \
+npm run test:browser
+```
+
+This scenario measures the header at 1280 and 1100 pixels so language,
+appearance and chat palette stay inside the window, and checks that the compact
+menu at 1024 and 390 pixels still carries all three preferences. It then opens a
+conversation and asserts that the chosen palette colours your own turn and gives
+the answer column its own quieter rule in both appearances, writing
+`chat-standard-1280.png`, `chat-1280.png` and `chat-light-1280.png` beside the
+screenshots. It reports its own completed assertion count.
+
 ## Complete workspace scenario
 
 The scripted flow includes assertions for:

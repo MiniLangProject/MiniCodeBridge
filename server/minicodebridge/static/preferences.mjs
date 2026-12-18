@@ -19,6 +19,14 @@ export function initializePreferences(document = globalThis.document) {
   updateTheme();
   for (const select of document.querySelectorAll("[data-theme-select]")) select.addEventListener("change", () => theme?.setPreference(select.value));
   document.addEventListener("mcb:themechange", updateTheme);
+  // The chat palette only affects chat turns; it is offered where chats exist.
+  const chatColors = document.defaultView?.MCBChatColors;
+  const updateChatColors = () => {
+    for (const select of document.querySelectorAll("[data-chat-select]")) select.value = chatColors?.getPreference() || "standard";
+  };
+  updateChatColors();
+  for (const select of document.querySelectorAll("[data-chat-select]")) select.addEventListener("change", () => chatColors?.setPreference(select.value));
+  document.addEventListener("mcb:chatcolorchange", updateChatColors);
 }
 
 if (globalThis.document) initializePreferences();

@@ -1,10 +1,12 @@
 # MiniCodeBridge server
 
-Server version `0.1.0.dev20` provides accounts, device pairing, an authenticated
+Server version `0.1.0.dev21` provides accounts, device pairing, an authenticated
 connector channel, an allowlisted
 OpenCode RPC relay, and browser event subscriptions. Its browser interface
 formats chat Markdown, groups tool/reasoning activity, shows and selects models,
-and renames or deletes conversations. Appearance and language preferences,
+and renames or deletes conversations. Each browser tab names the conversation it
+shows, and a browser-side chat palette keeps your own turns apart from the
+answers in light and dark. Appearance and language preferences,
 complete selected-session JSON exports, and reported usage/rate displays are
 implemented in the same interface. Statistics includes owned-computer resource
 and agent history for every account; its administrator-only section reports

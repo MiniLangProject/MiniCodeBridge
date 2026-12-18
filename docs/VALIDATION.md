@@ -4,6 +4,81 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Selectable chat palette and conversation names in the tab – 2026-12-18
+
+**Chat palette.** Your own turns and the assistant's answers were told apart only
+by alignment and one fixed dark bubble, so they were hard to recognise at a
+glance. The browser now offers five chat palettes - Standard, Blue, Violet,
+Amber and High contrast - in the existing preferences row next to language and
+appearance. The choice is a per-browser reading preference stored only in
+`localStorage` under `mcb.chat-colors`. `theme-init.js` sets
+`data-chat-colors` on the document element before the first paint, exposes a
+frozen `window.MCBChatColors` (`getPreference`, `getSchemes`, `setPreference`)
+and dispatches `mcb:chatcolorchange`; the key is validated against the known
+schemes, an unknown saved value falls back to Standard, and another tab's
+change is applied through the `storage` event. No prompt, title or message
+content is stored, and neither the server nor the connector sees the choice.
+
+**Stronger role distinction.** `themes.css` now defines the palette as CSS
+variables (`--chat-user-bg`, `--chat-user-line`, `--chat-user-text`,
+`--chat-user-rule`, `--chat-user-avatar-bg`, `--chat-user-avatar-text`,
+`--chat-ai-avatar-bg`, `--chat-ai-avatar-text`, `--chat-ai-rule`,
+`--chat-ai-label`) for the dark and light appearances plus each scheme, so the
+palette is independent of light/dark. `chat.css` uses them for your avatar, the
+accent edge and background of its bubble, and the role label. In addition, the
+answer's content column carries its own quieter scheme-coloured left rule, and
+the hard-coded light-mode chat colours were replaced by the same variables with
+a body-text override that keeps your turn readable. This is a styling change
+only; message rendering and stored records are untouched.
+
+**Conversation name in the tab.** The browser tab now reads
+`<title> · MiniCodeBridge` while a conversation is open, shortened to 80
+characters with an ellipsis, and returns to `MiniCodeBridge` on the start page,
+when the conversation is cleared and when no conversation is open. The title is
+updated when a conversation is selected, when its details load, when it is
+renamed, and when the session list reports a changed title.
+
+The server version is now `0.1.0.dev21`; the connector remains **0.1.9** and
+needs no change for either feature.
+
+Executed on Windows (Python 3.11 virtual environment, Node 24.14.1):
+
+- `node --test tests/test_theme.mjs` - **8 passed**: the pre-existing
+  appearance cases plus an independent palette choice surviving an
+  appearance change, stored and announced via `mcb:chatcolorchange`, rejected
+  unknown values, a frozen controller, a fallback for unknown saved palettes,
+  and cross-tab synchronisation that keeps the palette when only the appearance
+  changes (and vice versa when storage is cleared).
+- `python -m pytest -q tests/test_i18n.py tests/test_statistics.py` - **23
+  passed**, with the new `data-i18n` keys for the palette present in the German
+  catalogue. `node --test tests/test_theme.mjs tests/test_i18n.mjs
+  tests/test_opencode.mjs` - **33 passed** in one run, including the static
+  translation check of the template; `node --test --test-name-pattern
+  "image|data URI" tests/test_chat_view.mjs` - **3 passed** unchanged.
+- `python -m pytest -q` - **724 passed, 58 skipped, 1 failed**. The only failure
+  is the pre-existing Windows-only `tests/test_migration.py` private-backup test
+  (`os.open` with `O_DIRECTORY`/`O_NOFOLLOW` on Windows); it fails identically at
+  unmodified `HEAD`. MySQL-backed tests remain skipped here because no MySQL
+  server is reachable from this workstation.
+- Chromium acceptance with Playwright 1.62.1 against the local fixture server:
+  `MCB_BROWSER_SCENARIO=layout` - **17 checks passed** in the new
+  `tests/browser/layout.mjs` scenario (header fits 1280 and 1100 pixels with all
+  three preferences on screen; the compact menu at 1024 and 390 pixels carries
+  language, appearance and chat palette; an opened conversation takes the amber
+  palette for your own turn, keeps the accent edge and gives the answer column
+  its matching quieter rule; the light appearance then uses the light amber
+  tint). `MCB_BROWSER_SCENARIO=selection` - **16 checks passed**, extended with
+  the tab title naming the open conversation, the palette stored as a browser
+  preference, the blue bubble and answer rule applied, the palette surviving a
+  reload, and the title returning to `MiniCodeBridge` on the start page. The
+  screenshots `chat-standard-1280.png`, `chat-1280.png` and
+  `chat-light-1280.png` were written and inspected.
+
+Not executed: a real OpenCode history, a tablet or phone browser, any production
+deployment, and the connector on a user's computer. The palette is verified in
+Chromium only; other browsers use the same CSS variables and `localStorage`
+path but were not exercised here.
+
 ## Workspace continuity, recent chats and original images – 2026-12-18
 
 **Remembered workspace selection.** Opening the menu or switching views already

@@ -101,22 +101,143 @@
 :root[data-theme="light"] .model-status.model-error { color: #8d521e; }
 :root[data-theme="light"] .conversation-actions .delete-session { color: #a3433d; }
 
-/* Assistant and user turns retain their hierarchy in a bright reading view. */
-:root[data-theme="light"] .chat-avatar,
+/* Chat palette. Your own turns and the assistant's answers keep their roles in
+   both appearances. A scheme is a per-browser reading preference, stored only
+   in localStorage, so it never changes the conversation records. */
+:root {
+  --chat-user-bg: #1a3b32;
+  --chat-user-line: #3f7a63;
+  --chat-user-text: #dcefe9;
+  --chat-user-rule: #55c4a0;
+  --chat-user-avatar-bg: #1d4a3d;
+  --chat-user-avatar-text: #a4e7d4;
+  --chat-ai-avatar-bg: #20333f;
+  --chat-ai-avatar-text: #b6c8d6;
+  --chat-ai-rule: #4a7e96;
+  --chat-ai-label: #e3edf6;
+}
+:root[data-theme="light"] {
+  --chat-user-bg: #d9efe6;
+  --chat-user-line: #9fcbb8;
+  --chat-user-text: #16402f;
+  --chat-user-rule: #2f8a70;
+  --chat-user-avatar-bg: #bfe6d6;
+  --chat-user-avatar-text: #14644b;
+  --chat-ai-avatar-bg: #e0eaf0;
+  --chat-ai-avatar-text: #476779;
+  --chat-ai-rule: #a8c4d4;
+  --chat-ai-label: #223f52;
+}
+:root[data-chat-colors="blue"] {
+  --chat-user-bg: #122a41;
+  --chat-user-line: #2f5273;
+  --chat-user-text: #dbe9f7;
+  --chat-user-rule: #4d8fc9;
+  --chat-user-avatar-bg: #17395b;
+  --chat-user-avatar-text: #a8d2f4;
+  --chat-ai-avatar-bg: #1b3044;
+  --chat-ai-avatar-text: #b9d3e8;
+  --chat-ai-rule: #3c6d92;
+  --chat-ai-label: #e2eefb;
+}
+:root[data-theme="light"][data-chat-colors="blue"] {
+  --chat-user-bg: #e3eefb;
+  --chat-user-line: #a9c8e8;
+  --chat-user-text: #153c60;
+  --chat-user-rule: #2f78bb;
+  --chat-user-avatar-bg: #cfe2f8;
+  --chat-user-avatar-text: #155a9c;
+  --chat-ai-avatar-bg: #dde9f5;
+  --chat-ai-avatar-text: #39678c;
+  --chat-ai-rule: #9dc2e0;
+  --chat-ai-label: #1d4260;
+}
+:root[data-chat-colors="violet"] {
+  --chat-user-bg: #211a33;
+  --chat-user-line: #463566;
+  --chat-user-text: #e7dcf7;
+  --chat-user-rule: #7a5cc0;
+  --chat-user-avatar-bg: #32254c;
+  --chat-user-avatar-text: #d8c5ff;
+  --chat-ai-avatar-bg: #2a2340;
+  --chat-ai-avatar-text: #c8bde6;
+  --chat-ai-rule: #5b478a;
+  --chat-ai-label: #eee6fb;
+}
+:root[data-theme="light"][data-chat-colors="violet"] {
+  --chat-user-bg: #efe8fb;
+  --chat-user-line: #c8b7e8;
+  --chat-user-text: #3b2463;
+  --chat-user-rule: #7c53c9;
+  --chat-user-avatar-bg: #e0d4f7;
+  --chat-user-avatar-text: #5b2fa8;
+  --chat-ai-avatar-bg: #e8e1f6;
+  --chat-ai-avatar-text: #5b4a80;
+  --chat-ai-rule: #bfaee0;
+  --chat-ai-label: #3a2a5e;
+}
+:root[data-chat-colors="amber"] {
+  --chat-user-bg: #2f240f;
+  --chat-user-line: #6a5021;
+  --chat-user-text: #f4e3c4;
+  --chat-user-rule: #b08431;
+  --chat-user-avatar-bg: #453213;
+  --chat-user-avatar-text: #f2cd8b;
+  --chat-ai-avatar-bg: #2c2618;
+  --chat-ai-avatar-text: #d9c8a6;
+  --chat-ai-rule: #6d5a2e;
+  --chat-ai-label: #f6ead4;
+}
+:root[data-theme="light"][data-chat-colors="amber"] {
+  --chat-user-bg: #fdf3de;
+  --chat-user-line: #e2c68d;
+  --chat-user-text: #4a3510;
+  --chat-user-rule: #b9871f;
+  --chat-user-avatar-bg: #f7e3bd;
+  --chat-user-avatar-text: #8a5a10;
+  --chat-ai-avatar-bg: #f6ecd9;
+  --chat-ai-avatar-text: #6b5528;
+  --chat-ai-rule: #dcc59a;
+  --chat-ai-label: #4a3a18;
+}
+:root[data-chat-colors="contrast"] {
+  --chat-user-bg: #0b3a30;
+  --chat-user-line: #2ea88a;
+  --chat-user-text: #eafff8;
+  --chat-user-rule: #26c199;
+  --chat-user-avatar-bg: #0f5b4a;
+  --chat-user-avatar-text: #b7ffe8;
+  --chat-ai-avatar-bg: #12262e;
+  --chat-ai-avatar-text: #d9f4ec;
+  --chat-ai-rule: #2ea88a;
+  --chat-ai-label: #f2fffb;
+}
+:root[data-theme="light"][data-chat-colors="contrast"] {
+  --chat-user-bg: #d9f4ec;
+  --chat-user-line: #2f9b80;
+  --chat-user-text: #0d352b;
+  --chat-user-rule: #157f68;
+  --chat-user-avatar-bg: #b6efdf;
+  --chat-user-avatar-text: #0b5d4a;
+  --chat-ai-avatar-bg: #e8f5f0;
+  --chat-ai-avatar-text: #22544a;
+  --chat-ai-rule: #2f9b80;
+  --chat-ai-label: #10382f;
+}
+
+/* Legacy message list keeps its bright reading view. */
 :root[data-theme="light"] .message-avatar { color: #476779; background: #e0eaf0; }
-:root[data-theme="light"] .chat-turn-role,
 :root[data-theme="light"] .message-role { color: #223f52; }
+:root[data-theme="light"] .message.user .message-avatar { color: #1e6e58; background: #cee9dd; }
 :root[data-theme="light"] .chat-turn-time,
 :root[data-theme="light"] .chat-detail-time,
 :root[data-theme="light"] .chat-detail-status { color: #5a7182; }
 :root[data-theme="light"] .chat-model { color: #276b5c; }
 :root[data-theme="light"] .chat-turn-body,
 :root[data-theme="light"] .message-body { color: #304d61; }
+:root[data-theme="light"] .chat-turn-user .chat-turn-body { color: var(--chat-user-text); }
 :root[data-theme="light"] .chat-copy { color: #4b677a; opacity: 1; }
 :root[data-theme="light"] .chat-copy:hover { color: #195e50; background: #e3f0eb; border-color: #aecfc3; }
-:root[data-theme="light"] .chat-turn-user .chat-avatar,
-:root[data-theme="light"] .message.user .message-avatar { color: #1e6e58; background: #cee9dd; }
-:root[data-theme="light"] .chat-turn-user .chat-turn-body { border-color: #b7d5ca; background: #e7f2ee; }
 :root[data-theme="light"] .chat-activity { border-color: #cbd9e2; background: #f0f5f8; }
 :root[data-theme="light"] .chat-activity-summary { color: #466477; }
 :root[data-theme="light"] .chat-activity-summary::before,

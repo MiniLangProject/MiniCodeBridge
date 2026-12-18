@@ -39,8 +39,8 @@ class FixtureSocket:
 
 
 scenario = os.environ.get("MCB_BROWSER_SCENARIO", "workspace")
-if scenario not in {"workspace", "questions", "selection", "media"}:
-    raise SystemExit("MCB_BROWSER_SCENARIO must be workspace, questions, selection or media")
+if scenario not in {"workspace", "questions", "selection", "media", "layout"}:
+    raise SystemExit("MCB_BROWSER_SCENARIO must be workspace, questions, selection, media or layout")
 
 
 with tempfile.TemporaryDirectory(prefix="mcb-browser-") as temporary:

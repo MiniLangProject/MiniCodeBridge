@@ -55,6 +55,24 @@ try {
   const chosen = await selection();
   console.log("after session", chosen);
   check(chosen.session !== "", "opening a conversation marks it active");
+  check(await page.title() === "MiniCodeBridge · Überblick · MiniCodeBridge", "the browser tab names the open conversation");
+
+  // The chat palette is a browser preference that separates your own turns
+  // from the answers without touching the conversation records.
+  await wait("#message-list .chat-turn-user");
+  await openNavigation();
+  await page.selectOption("[data-chat-select]", "blue");
+  await closeNavigation();
+  const palette = await page.evaluate(() => ({
+    attribute: document.documentElement.dataset.chatColors,
+    stored: localStorage.getItem("mcb.chat-colors"),
+    user: getComputedStyle(document.querySelector(".chat-turn-user .chat-turn-body")).backgroundColor,
+    answer: getComputedStyle(document.querySelector(".chat-turn-assistant > .chat-turn-content")).borderLeftColor,
+  }));
+  console.log("palette", palette);
+  check(palette.attribute === "blue" && palette.stored === "blue", "the chat palette is stored as a browser preference");
+  check(palette.user === "rgb(18, 42, 65)", "your own turn uses the selected palette background");
+  check(palette.answer === "rgb(60, 109, 146)", "the answer column keeps its own scheme-coloured rule");
 
   await openNavigation();
   await closeNavigation();
@@ -77,6 +95,7 @@ try {
   const afterReload = await selection();
   console.log("after reload", afterReload);
   check(afterReload.device === chosen.device && afterReload.project === chosen.project && afterReload.session === chosen.session, "a reload restores the previous selection");
+  check(await page.evaluate(() => document.documentElement.dataset.chatColors) === "blue", "the saved chat palette survives the reload");
 
   // Home page: selecting no computer lists the recently visited conversation
   // instead of repeating the pairing hint.
@@ -95,6 +114,7 @@ try {
   check(home.entries.includes("MiniCodeBridge · Überblick"), "the start page lists the conversation that was just visited");
   check(home.addHidden === true, "computers exist, so the start page hides the add-a-computer hint");
   check(home.device === "" && home.session === "", "clearing the computer leaves the start page selected");
+  check(await page.title() === "MiniCodeBridge", "the tab title returns to the app name when no conversation is open");
 
   // The count is a per-account setting stored on the server.
   await closeDrawer();

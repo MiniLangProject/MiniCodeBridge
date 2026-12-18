@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 
 const source = await readFile(new URL("../server/minicodebridge/static/theme-init.js", import.meta.url), "utf8");
 
-function fixture({ saved, dark = false, blocked = false, legacy = false } = {}) {
+function fixture({ saved, savedChat, dark = false, blocked = false, legacy = false } = {}) {
   const dom = new JSDOM('<html><head><meta name="color-scheme" content="dark"></head><body></body></html>', {
     url: "https://bridge.example.test", runScripts: "outside-only",
   });
@@ -15,12 +15,15 @@ function fixture({ saved, dark = false, blocked = false, legacy = false } = {}) 
   media[legacy ? "addListener" : "addEventListener"] = (...args) => { listener = args.at(-1); };
   window.matchMedia = () => media;
   if (saved !== undefined) window.localStorage.setItem("mcb.theme", saved);
+  if (savedChat !== undefined) window.localStorage.setItem("mcb.chat-colors", savedChat);
   if (blocked) Object.defineProperty(window, "localStorage", { get() { throw new Error("Storage blocked"); } });
   const events = [];
+  const chatEvents = [];
   window.document.addEventListener("mcb:themechange", (event) => events.push({ ...event.detail }));
+  window.document.addEventListener("mcb:chatcolorchange", (event) => chatEvents.push({ ...event.detail }));
   window.eval(source);
   return {
-    window, events,
+    window, events, chatEvents,
     changeSystem(dark) { media.matches = dark; listener?.({ matches: dark }); },
     close() { window.close(); },
   };
@@ -97,5 +100,40 @@ test("repeated bootstrap does not overwrite the controller or duplicate events",
   f.window.eval(source);
   assert.equal(f.window.MCBTheme, initial);
   assert.equal(f.events.length, count);
+  f.close();
+});
+
+test("the chat palette is chosen independently of the light/dark appearance", () => {
+  const f = fixture({ saved: "light", savedChat: "blue" });
+  assert.equal(f.window.MCBChatColors.getPreference(), "blue");
+  assert.equal(f.window.document.documentElement.dataset.chatColors, "blue");
+  assert.ok(f.window.MCBChatColors.getSchemes().includes("contrast"));
+  assert.equal(f.window.MCBChatColors.setPreference("rainbow"), false);
+  assert.equal(f.window.MCBChatColors.getPreference(), "blue");
+  f.window.MCBTheme.setPreference("dark");
+  assert.equal(f.window.MCBTheme.getResolvedTheme(), "dark");
+  assert.equal(f.window.document.documentElement.dataset.chatColors, "blue", "changing the appearance keeps the chat palette");
+  assert.equal(f.window.MCBChatColors.setPreference("amber"), true);
+  assert.equal(f.window.localStorage.getItem("mcb.chat-colors"), "amber");
+  assert.equal(f.window.document.documentElement.dataset.chatColors, "amber");
+  assert.deepEqual(f.chatEvents.at(-1), { preference: "amber" });
+  assert.ok(Object.isFrozen(f.window.MCBChatColors));
+  f.close();
+});
+
+test("unknown saved palettes fall back and only the palette key changes the palette across tabs", () => {
+  const f = fixture({ savedChat: "neon" });
+  assert.equal(f.window.MCBChatColors.getPreference(), "standard");
+  const changed = (key, newValue, storageArea = f.window.localStorage) => f.window.dispatchEvent(new f.window.StorageEvent("storage", { key, newValue, storageArea }));
+  changed("mcb.chat-colors", "violet");
+  assert.equal(f.window.document.documentElement.dataset.chatColors, "violet");
+  changed("mcb.theme", "light");
+  assert.equal(f.window.document.documentElement.dataset.chatColors, "violet", "an appearance change from another tab keeps the palette");
+  assert.equal(f.window.MCBTheme.getPreference(), "light");
+  changed("mcb.chat-colors", "not-a-scheme");
+  assert.equal(f.window.document.documentElement.dataset.chatColors, "standard");
+  changed(null, null);
+  assert.equal(f.window.document.documentElement.dataset.chatColors, "standard");
+  assert.equal(f.window.MCBTheme.getPreference(), "system");
   f.close();
 });
