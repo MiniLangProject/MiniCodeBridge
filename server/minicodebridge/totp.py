@@ -137,6 +137,20 @@ def provisioning_uri(secret: str, account: str, issuer: str = "MiniCodeBridge") 
     )
 
 
+def qr_data_uri(value: str) -> str:
+    """Return an inline SVG QR code as a data URI.
+
+    The image is generated locally, so enrollment never contacts a QR service
+    and the content security policy keeps ``img-src 'self' data:`` sufficient.
+    """
+    import segno
+
+    svg = segno.make(value, error="m").svg_inline(
+        scale=4, border=2, dark="#000000", light="#ffffff",
+    )
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")
+
+
 def _quote(value: str) -> str:
     from urllib.parse import quote
 

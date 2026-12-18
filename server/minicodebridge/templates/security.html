@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
   <script type="module" src="{{ url_for('static', filename='preferences.mjs') }}"></script>
+  <script type="module" src="{{ url_for('static', filename='passkeys.mjs') }}"></script>
 </head>
 <body class="security-page">
   <main class="security-shell">
@@ -19,7 +20,7 @@
       <p class="muted">{{ _("Signed in as {username}.", username=user.username) }}</p>
 
       {% if not status.enrolled %}
-      <div class="notice notice-warning" role="status" data-i18n="A password alone no longer opens the portal. Set up an authenticator to continue.">{{ _("A password alone no longer opens the portal. Set up an authenticator to continue.") }}</div>
+      <div class="notice notice-warning" role="status" data-i18n="A password alone no longer opens the portal. Set up a passkey or an authenticator to continue.">{{ _("A password alone no longer opens the portal. Set up a passkey or an authenticator to continue.") }}</div>
       {% endif %}
       {% for message in get_flashed_messages(category_filter=["error"]) %}<div class="notice notice-error" role="alert" data-i18n="{{ message }}">{{ _(message) }}</div>{% endfor %}
       {% for message in get_flashed_messages(category_filter=["warning"]) %}<div class="notice notice-warning" role="status" data-i18n="{{ message }}">{{ _(message) }}</div>{% endfor %}
@@ -38,15 +39,73 @@
         <dl class="security-status">
           <dt data-i18n="Authenticator app">{{ _("Authenticator app") }}</dt>
           <dd>{% if status.totp %}<span class="security-on" data-i18n="Active">{{ _("Active") }}</span>{% elif status.totp_setup %}<span data-i18n="Waiting for confirmation">{{ _("Waiting for confirmation") }}</span>{% else %}<span data-i18n="Not set up">{{ _("Not set up") }}</span>{% endif %}</dd>
+          <dt data-i18n="Passkeys">{{ _("Passkeys") }}</dt>
+          <dd>{% if status.passkeys %}<span class="security-on">{{ status.passkeys }}</span>{% else %}<span data-i18n="Not set up">{{ _("Not set up") }}</span>{% endif %}</dd>
           <dt data-i18n="Backup codes left">{{ _("Backup codes left") }}</dt>
           <dd>{{ status.backup_codes }}</dd>
         </dl>
       </section>
 
+      <section class="security-section" aria-labelledby="passkey-title">
+        <h2 id="passkey-title" data-i18n="Passkeys">{{ _("Passkeys") }}</h2>
+        <p class="muted small" data-i18n="A passkey signs you in with Face ID, Touch ID or Windows Hello and needs no password.">{{ _("A passkey signs you in with Face ID, Touch ID or Windows Hello and needs no password.") }}</p>
+        {% if passkeys %}
+        <ul class="passkey-list">
+          {% for item in passkeys %}
+          <li>
+            <span class="passkey-name">{{ item.name }}</span>
+            <span class="muted small">{% if item.created %}{{ _("Added {date}", date=item.created) }}{% endif %}{% if item.last_used %} &middot; {{ _("Last used {date}", date=item.last_used) }}{% else %} &middot; {{ _("Never used") }}{% endif %}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted small" data-i18n="No passkey is registered yet.">{{ _("No passkey is registered yet.") }}</p>
+        {% endif %}
+
+        <div data-passkey-block hidden>
+          <form class="stack-form security-form" data-passkey-add>
+            <h3 data-i18n="Add a passkey">{{ _("Add a passkey") }}</h3>
+            <label for="passkey-name" data-i18n="Passkey name">{{ _("Passkey name") }}</label>
+            <input id="passkey-name" name="name" type="text" maxlength="80" autocomplete="off" placeholder="{{ _("For example iPhone or laptop") }}" data-i18n-placeholder="For example iPhone or laptop">
+            {% if status.totp %}
+            <label for="passkey-password" data-i18n="Password">{{ _("Password") }}</label>
+            <input id="passkey-password" name="password" type="password" autocomplete="current-password" required>
+            <label for="passkey-code" data-i18n="Authenticator or backup code">{{ _("Authenticator or backup code") }}</label>
+            <input id="passkey-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required>
+            {% endif %}
+            <p class="notice notice-error" data-passkey-status role="alert" aria-live="polite" hidden></p>
+            <button class="button primary" type="submit" data-i18n="Add passkey">{{ _("Add passkey") }}</button>
+          </form>
+        </div>
+
+        {% if passkeys %}
+        <form method="post" action="/account/security/passkey/remove" class="stack-form security-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <h3 data-i18n="Remove a passkey">{{ _("Remove a passkey") }}</h3>
+          {% if status.totp %}
+          <p class="muted small" data-i18n="Confirm with your password and a live code.">{{ _("Confirm with your password and a live code.") }}</p>
+          {% endif %}
+          <label for="remove-passkey" data-i18n="Passkey">{{ _("Passkey") }}</label>
+          <select id="remove-passkey" name="credential">
+            {% for item in passkeys %}<option value="{{ item.credential_id }}">{{ item.name }}</option>{% endfor %}
+          </select>
+          {% if status.totp %}
+          <label for="remove-password" data-i18n="Password">{{ _("Password") }}</label>
+          <input id="remove-password" name="password" type="password" autocomplete="current-password" required>
+          <label for="remove-code" data-i18n="Authenticator or backup code">{{ _("Authenticator or backup code") }}</label>
+          <input id="remove-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required>
+          {% endif %}
+          <button class="button secondary" type="submit" data-i18n="Remove passkey">{{ _("Remove passkey") }}</button>
+        </form>
+        {% endif %}
+      </section>
+
       {% if status.totp_setup and secret %}
       <section class="security-section" aria-labelledby="enroll-title">
         <h2 id="enroll-title" data-i18n="Set up your authenticator">{{ _("Set up your authenticator") }}</h2>
-        <p data-i18n="Add this secret to your authenticator app, then enter the six-digit code it shows.">{{ _("Add this secret to your authenticator app, then enter the six-digit code it shows.") }}</p>
+        <p data-i18n="Scan this QR code with your authenticator app, then enter the six-digit code it shows.">{{ _("Scan this QR code with your authenticator app, then enter the six-digit code it shows.") }}</p>
+        {% if qr %}<p class="security-qr"><img src="{{ qr }}" width="232" height="232" alt="{{ _("QR code with the authenticator setup link") }}" data-i18n-alt="QR code with the authenticator setup link"></p>{% endif %}
+        <p class="muted small" data-i18n="Or type this secret into the app.">{{ _("Or type this secret into the app.") }}</p>
         <p class="security-secret"><code>{{ secret }}</code></p>
         <details class="security-uri">
           <summary data-i18n="Setup link">{{ _("Setup link") }}</summary>

@@ -12,12 +12,14 @@ by the OpenCode team or OpenAI.
 
 ## Development status
 
-The current server development version is `0.1.0.dev21`, with native connector
+The current server development version is `0.1.0.dev22`, with native connector
 `0.1.9`. It includes account management, self-service password changes, device
 pairing and revocation, an authenticated WebSocket relay, and browsing and
-continuing existing local OpenCode sessions. Sign-in is two-step: every account
-must confirm an authenticator app (RFC 6238 TOTP with one-time backup codes),
-and a password alone no longer reaches devices or conversations. The browser
+continuing existing local OpenCode sessions. Sign-in requires either a passkey
+(Face ID, Touch ID or Windows Hello, discoverable and without a user name) or
+the password plus an authenticator code; a password alone no longer reaches
+devices or conversations, and an authenticator enrolls by scanning a locally
+generated QR code. The browser
 formats Markdown, groups conversation activity, displays and selects models, and
 can rename or delete local sessions. It also shows an image that a conversation already
 contains after one explicit click, keeps the selected computer, project and

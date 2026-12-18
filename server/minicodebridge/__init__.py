@@ -26,7 +26,7 @@ from flask_sock import Sock
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import db, i18n, relay_audit, totp
+from . import db, i18n, passkeys, relay_audit, totp
 from .bridge import AgentConnection, Bridge, BridgeError, MAX_EVENT, strict_json, validate_request
 from .capacity import CapacityPool
 from .codex import public_services, validate_codex_request, validate_services
@@ -35,7 +35,7 @@ from .proxy import TrustedProxyFix
 from .statistics import CountingInput, CountingIterable, MeteredSocket, StatisticsStore, validate_export_report
 
 
-__version__ = "0.1.0.dev21"
+__version__ = "0.1.0.dev22"
 
 # A password alone no longer reaches the portal.  These paths stay reachable
 # until the signed-in account has confirmed a passkey or an authenticator.
@@ -98,6 +98,8 @@ def create_app(config: dict | None = None) -> Flask:
         MAX_RPCS_PER_USER=int(os.environ.get("MCB_MAX_RPCS_PER_USER", "4")),
         HASH_CONCURRENCY=4,
         MAX_CONTENT_LENGTH=2 * 1024 * 1024,
+        WEBAUTHN_RP_ID=os.environ.get("MCB_WEBAUTHN_RP_ID", ""),
+        WEBAUTHN_ORIGIN=os.environ.get("MCB_WEBAUTHN_ORIGIN", ""),
         SOCK_SERVER_OPTIONS={"ping_interval": 25, "max_message_size": 8 * 1024 * 1024},
     )
     if config:
@@ -397,7 +399,8 @@ def create_app(config: dict | None = None) -> Flask:
                 except UnicodeEncodeError:
                     matches = False
                 if user and user["active"] and matches:
-                    if db.mfa_status(user["id"])["totp"]:
+                    factors = db.mfa_status(user["id"])
+                    if factors["totp"]:
                         # The password is correct but only the first factor.
                         # Hold the browser in a short-lived signed state and
                         # collect the code before any session exists.
@@ -410,9 +413,16 @@ def create_app(config: dict | None = None) -> Flask:
                         }
                         db.audit("session.login.password", user["id"])
                         return redirect("/login/mfa")
-                    if issue_session(user, password_hash=user["password_hash"]):
+                    if factors["passkeys"]:
+                        # A passkey-only account must not be reachable with the
+                        # password, not even for enrollment.
+                        message, status = "This account signs in with a passkey. Use the passkey button below.", 401
+                    elif issue_session(user, password_hash=user["password_hash"]):
+                        # Unenrolled accounts get a restricted session that can
+                        # only open the security page and enroll a factor.
                         return redirect("/")
-                message, status = "Invalid username or password.", 401
+                if message is None:
+                    message, status = "Invalid username or password.", 401
         return render_template("login.html", csrf_token=session["login_csrf"], error=message), status
 
     @app.route("/login/mfa", methods=["GET", "POST"])
@@ -461,19 +471,225 @@ def create_app(config: dict | None = None) -> Flask:
                     return redirect("/")
         return render_template("login-mfa.html", csrf_token=session["login_csrf"], error=message), status
 
+    def webauthn_target() -> tuple[str, str]:
+        """Return the relying party ID and expected origin for this request.
+
+        Deployments behind a trusted proxy already see the public host in
+        ``request.host``.  The optional pinning variables exist for unusual
+        proxy setups and for automated tests.
+        """
+        return (
+            passkeys.rp_id_for(app.config.get("WEBAUTHN_RP_ID") or None, request.host),
+            passkeys.origin_for(app.config.get("WEBAUTHN_ORIGIN") or None, request.host_url),
+        )
+
+    def remember_ceremony(kind: str, challenge: bytes, user_id: str | None = None) -> None:
+        """Store one pending challenge in the signed session cookie."""
+        state = passkeys.challenge_state(kind, challenge, user_id)
+        state["at"] = db.now()
+        session["passkey_ceremony"] = state
+
+    def take_ceremony(kind: str, user_id: str | None = None) -> bytes | None:
+        """Consume the pending challenge so it cannot be replayed."""
+        state = session.pop("passkey_ceremony", None)
+        if not isinstance(state, dict) or state.get("kind") != kind:
+            return None
+        started = state.get("at")
+        if not isinstance(started, int) or not 0 <= db.now() - started <= passkeys.CHALLENGE_TTL:
+            return None
+        if kind == "register" and state.get("user") != user_id:
+            return None
+        return passkeys.challenge_value(state)
+
+    def passkey_reauth_problem(password: str, code: str) -> str | None:
+        """Confirm a factor change; passkey-only accounts rely on their session."""
+        if not db.mfa_status(g.user["id"])["totp"]:
+            return None
+        return password_and_code_problem(password, code)
+
+    @app.post("/login/passkey/options")
+    def login_passkey_options():
+        """Start a usernameless, discoverable-credential sign-in."""
+        if g.user is not None:
+            return error("You are already signed in.", 400)
+        if "login_csrf" not in session:
+            session["login_csrf"] = secrets.token_urlsafe(32)
+        if not good_csrf(session.get("login_csrf")):
+            return error("Your sign-in form expired. Please try again.", 403)
+        if not limiter.allow(("passkey-options", request.remote_addr or "invalid"), 30, 300):
+            return error("Too many sign-in attempts. Please try again later.", 429)
+        try:
+            rp_id, _origin = webauthn_target()
+        except passkeys.PasskeyError as exc:
+            return error(str(exc), 400)
+        payload, challenge = passkeys.authentication_options(rp_id)
+        remember_ceremony("login", challenge)
+        return Response(payload, mimetype="application/json")
+
+    @app.post("/login/passkey/verify")
+    def login_passkey_verify():
+        """Verify one assertion and issue a session without a password."""
+        if g.user is not None:
+            return error("You are already signed in.", 400)
+        if not good_csrf(session.get("login_csrf")):
+            return error("Your sign-in form expired. Please try again.", 403)
+        try:
+            body = json_object()
+        except ValueError as exc:
+            return error(str(exc), 400)
+        if not limiter.allow(("passkey-verify", request.remote_addr or "invalid"), 20, 300):
+            return error("Too many sign-in attempts. Please try again later.", 429)
+        challenge = take_ceremony("login")
+        if challenge is None:
+            return error("Your passkey request expired. Please try again.", 401)
+        try:
+            rp_id, origin = webauthn_target()
+        except passkeys.PasskeyError as exc:
+            return error(str(exc), 400)
+        try:
+            asserted = passkeys.parse_assertion(body.get("credential"))
+        except passkeys.PasskeyError as exc:
+            return error(str(exc), 401)
+        credential_id = passkeys.credential_id_text(asserted.raw_id)
+        row = db.passkey_credential(credential_id)
+        if row is None:
+            return error("This passkey is not registered.", 401)
+        if not limiter.allow(("passkey-credential", row["id_hash"]), 10, 300):
+            return error("Too many sign-in attempts. Please try again later.", 429)
+        user = db.get_db().execute(
+            "SELECT * FROM users WHERE id=? AND active=1", (row["user_id"],),
+        ).fetchone()
+        if user is None:
+            return error("This passkey cannot sign in.", 401)
+        try:
+            verified = passkeys.verify_authentication(
+                body.get("credential"), challenge, rp_id, origin,
+                row["public_key"], row["sign_count"],
+            )
+        except passkeys.PasskeyError as exc:
+            return error(str(exc), 401)
+        try:
+            db.passkey_used(credential_id, verified.new_sign_count)
+        except ValueError:
+            return error("This passkey cannot sign in.", 401)
+        if not issue_session(user, action="session.login.passkey"):
+            session.clear()
+            return error("This account cannot sign in.", 401)
+        return jsonify(ok=True, redirect="/")
+
+    @app.post("/account/security/passkey/options")
+    def account_passkey_options():
+        """Prepare a registration ceremony for the signed-in account."""
+        if g.user is None:
+            return error("Please sign in.", 401)
+        if not security_change_allowed():
+            return error("Too many security changes. Please try again later.", 429)
+        try:
+            body = json_object()
+        except ValueError as exc:
+            return error(str(exc), 400)
+        problem = passkey_reauth_problem(body.get("password", ""), body.get("code", ""))
+        if problem is not None:
+            return error(problem, 403)
+        try:
+            rp_id, _origin = webauthn_target()
+        except passkeys.PasskeyError as exc:
+            return error(str(exc), 400)
+        payload, challenge = passkeys.registration_options(
+            rp_id, g.user, db.passkey_credentials(g.user["id"]),
+        )
+        remember_ceremony("register", challenge, g.user["id"])
+        return Response(payload, mimetype="application/json")
+
+    @app.post("/account/security/passkey/register")
+    def account_passkey_register():
+        """Verify one attestation and store the credential."""
+        if g.user is None:
+            return error("Please sign in.", 401)
+        if not security_change_allowed():
+            return error("Too many security changes. Please try again later.", 429)
+        try:
+            body = json_object()
+        except ValueError as exc:
+            return error(str(exc), 400)
+        problem = passkey_reauth_problem(body.get("password", ""), body.get("code", ""))
+        if problem is not None:
+            return error(problem, 403)
+        challenge = take_ceremony("register", g.user["id"])
+        if challenge is None:
+            return error("Your passkey request expired. Please try again.", 403)
+        try:
+            rp_id, origin = webauthn_target()
+        except passkeys.PasskeyError as exc:
+            return error(str(exc), 400)
+        credential = body.get("credential")
+        try:
+            verified = passkeys.verify_registration(credential, challenge, rp_id, origin)
+        except passkeys.PasskeyError as exc:
+            return error(str(exc), 400)
+        transports = credential.get("response", {}).get("transports", []) if isinstance(credential, dict) else []
+        try:
+            db.passkey_add(
+                g.user["id"],
+                passkeys.credential_id_text(verified.credential_id),
+                passkeys.public_key_text(verified.credential_public_key),
+                verified.sign_count,
+                body.get("name", ""),
+                transports,
+            )
+        except ValueError as exc:
+            return error(str(exc), 409 if "already" in str(exc) else 400)
+        db.audit("mfa.passkey_added", g.user["id"])
+        return jsonify(ok=True)
+
+    @app.post("/account/security/passkey/remove")
+    def account_passkey_remove():
+        if g.user is None:
+            return redirect("/login")
+        if not security_change_allowed():
+            flash("Too many security changes. Please try again later.", "error")
+            return redirect("/account/security")
+        problem = passkey_reauth_problem(
+            form_data().get("password", ""), form_data().get("code", ""),
+        )
+        if problem is not None:
+            flash(problem, "error")
+            return redirect("/account/security")
+        try:
+            db.passkey_remove(g.user["id"], form_data().get("credential", ""))
+        except ValueError as exc:
+            flash(str(exc), "error")
+            return redirect("/account/security")
+        db.audit("mfa.passkey_removed", g.user["id"])
+        flash("The passkey was removed.", "success")
+        return redirect("/account/security")
+
     def security_context(**extra):
         status = db.mfa_status(g.user["id"])
         secret = db.totp_pending_secret(g.user["id"]) if status["totp_setup"] else None
+        provisioning_uri = totp.provisioning_uri(secret, g.user["username"]) if secret else None
         context = {
             "user": db.public_user(g.user),
             "csrf_token": g.user["csrf_token"],
             "status": status,
             "secret": secret,
-            "provisioning_uri": totp.provisioning_uri(secret, g.user["username"]) if secret else None,
+            "provisioning_uri": provisioning_uri,
+            "qr": totp.qr_data_uri(provisioning_uri) if provisioning_uri else None,
+            "passkeys": [{
+                "credential_id": row["credential_id"],
+                "name": row["name"],
+                "created": _day(row["created_at"]),
+                "last_used": _day(row["last_used_at"]),
+            } for row in db.passkey_credentials(g.user["id"])],
             "codes": None,
         }
         context.update(extra)
         return context
+
+    def _day(timestamp) -> str | None:
+        if not isinstance(timestamp, int) or timestamp <= 0:
+            return None
+        return time.strftime("%Y-%m-%d", time.gmtime(timestamp))
 
     def security_change_allowed() -> bool:
         return limiter.allow(("mfa-manage", g.user["id"]), 10, 600)

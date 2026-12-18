@@ -27,30 +27,46 @@ The server does not execute OpenCode or clone project directories. A connector
 uses the existing OpenCode service under the local user's account. OpenCode
 remains the source of truth for projects, sessions, messages, and execution.
 
-## Sign-in security in 0.1.0.dev20
+## Sign-in security in 0.1.0.dev22
 
-A password is only the first step. After signing in, an account without a
-confirmed second factor is held on `/account/security`: devices,
-conversations, exports and the relay stay closed until setup completes. Only
-the security page, `/api/me`, the password-change endpoint and sign-out remain
-reachable.
+An account signs in with either of two paths:
 
-Accounts enroll an authenticator app with the RFC 6238 defaults (HMAC-SHA1,
-six digits, thirty-second steps, one step of tolerated clock drift in each
-direction). Confirmation returns ten one-time backup codes; they are shown
-exactly once and stored only as SHA-256 hashes. Enrollment secrets are sealed
-with AES-256-GCM under a key derived from `MCB_SECRET_KEY`. Changing that key
-makes existing secrets unreadable and requires recovery.
+- A **passkey** (WebAuthn discoverable credential) with user verification:
+  Face ID or Touch ID on Apple devices, Windows Hello on Windows. The ceremony
+  starts without a user name; the server resolves the account from the
+  credential ID. A passkey is bound to the portal's host name, so a different
+  domain or port needs a new enrollment. Apple devices need Safari 16 or newer
+  (iOS/iPadOS 16, macOS 13) because earlier versions cannot store passkeys.
+- The **password plus an authenticator code** (RFC 6238 defaults: HMAC-SHA1,
+  six digits, thirty-second steps, one step of tolerated clock drift in either
+  direction) or one of ten one-time backup codes. The setup page renders the
+  setup QR code locally, so the secret does not have to be typed and no
+  external image service is contacted.
 
-Removing or replacing a factor requires the current password plus a live
-authenticator or backup code. The authenticator cannot be removed while no
-other factor exists, so the portal never falls back to password-only access.
-After an upgrade, every existing account must enroll on its next sign-in.
-Paired connectors are unaffected: device tokens, browser sessions of already
-enrolled accounts and stored conversations are untouched.
+A password alone never reaches devices or conversations. An account without a
+confirmed factor is held on `/account/security` until it enrolls a passkey or
+an authenticator, and a passkey-only account rejects password sign-in entirely.
 
-When both the authenticator and the backup codes are lost, recover locally on
-the server:
+Enrollment secrets are sealed with AES-256-GCM under a key derived from
+`MCB_SECRET_KEY`. Changing that key makes existing secrets unreadable and
+requires recovery.
+
+Changing factors reauthenticates with the current password plus a live code
+while an authenticator is active; a passkey-only account uses its signed-in
+passkey session. The last remaining factor cannot be removed, so the portal
+never falls back to password-only access. After an upgrade, every existing
+account must enroll on its next sign-in. Paired connectors are unaffected:
+device tokens, browser sessions of already enrolled accounts and stored
+conversations are untouched.
+
+Passkeys need HTTPS; loopback is the only exception, for development and tests.
+The relying party ID and expected origin follow the request by default.
+`MCB_WEBAUTHN_RP_ID` and `MCB_WEBAUTHN_ORIGIN` pin them when a reverse proxy
+rewrites Host or scheme, for example `MCB_WEBAUTHN_RP_ID=minicode.example.org`
+and `MCB_WEBAUTHN_ORIGIN=https://minicode.example.org`.
+
+When the authenticator, backup codes and every passkey are lost, recover
+locally on the server:
 
 ```sh
 docker exec -it minicodebridge-server-1 flask --app minicodebridge reset-mfa <username>

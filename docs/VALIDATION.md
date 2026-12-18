@@ -4,6 +4,83 @@ First implementation checked on **2026-12-06**. A compiled Windows artifact is
 not evidence that it has been executed on Windows. Local fixtures are not a real
 user's OpenCode history.
 
+## Passkey sign-in and QR authenticator enrollment – 2026-12-18
+
+**Two sign-in paths.** An account now signs in either with a WebAuthn passkey
+(Face ID, Touch ID or Windows Hello) or with the password plus an authenticator
+or backup code. A password login is refused for an account that owns a passkey,
+including before enrollment; an account without any factor still receives the
+existing restricted session that can only open `/account/security` and enroll.
+The passkey path does not ask for a user name: registration requires a
+discoverable credential (`residentKey=required`) and the browser returns the
+account handle, so the server resolves the row from the credential ID.
+
+**Ceremonies.** `server/minicodebridge/passkeys.py` wraps `py_webauthn` 3.1.0.
+The relying party ID and expected origin follow `request.host` / `request.host_url`
+unless `MCB_WEBAUTHN_RP_ID` and `MCB_WEBAUTHN_ORIGIN` pin them; the values are
+validated (domain name only, no path or query, HTTPS unless loopback). Each
+challenge is random, stored in the signed session cookie, bound to the ceremony
+and account, expires after five minutes and is consumed before verification, so
+a failed or replayed attempt cannot be retried with the same state. User
+presence and user verification are both required for registration and sign-in;
+origin, RP ID, type, challenge, signature (ES256/EdDSA/RS256) and the counter are
+checked by the library. The counter update is monotonic in the database, and
+`last_used_at` is recorded. Registration excludes already registered credentials.
+
+**Enrollment and removal.** A passkey can be added on `/account/security`; while
+an authenticator is active the request must include the password and a live
+code, whereas a passkey-only account uses its passkey-authenticated session. The
+last remaining factor cannot be removed, so the portal never falls back to a
+password. The credential name is trimmed to 80 characters, transports are
+restricted to the WebAuthn values, and the credential ID, COSE public key and
+sign counter are stored in the existing `webauthn_credentials` table (SQLite and
+MySQL) with a SHA-256 `id_hash`. Audit events are `mfa.passkey_added` and
+`mfa.passkey_removed`; no challenge, assertion or key material is logged.
+
+**Limits.** Options run at 30 requests per five minutes per address, verification
+at 20 per five minutes per address and 10 per five minutes per credential.
+`login_csrf`/`g.user.csrf_token` protect every JSON endpoint, and the CSP stays
+`script-src 'self'; connect-src 'self'` because `static/passkeys.mjs` is served
+locally. Passkeys are bound to the portal's host name; another domain or port
+needs a new enrollment, and a proxy that rewrites Host/scheme must pin the two
+environment variables.
+
+**QR enrollment.** `totp.qr_data_uri()` renders the `otpauth://` URI locally with
+`segno` 1.6.6 as an inline SVG data URI; the page still shows the base32 secret and
+the setup link for manual entry. No external QR service is contacted and the
+existing `img-src 'self' data:` policy already allows the image. Dependencies are
+`webauthn>=3.1,<4` (adding `cbor2`, `pyOpenSSL`, `pyasn1`, `pyasn1-modules`) and
+`segno>=1.6,<2`.
+
+Executed on Windows (Python 3.11 virtual environment, Node 24.14.1, Chromium
+from Playwright):
+
+- `python -m pytest -q tests/test_passkeys.py tests/test_mfa.py` – **21 passed**.
+  The new software authenticator builds a "none" attestation and ES256
+  assertions (CBOR + `cryptography`) and covers: registration and usernameless
+  sign-in, refusal of password sign-in for a passkey account, required user
+  verification at registration and assertion, wrong origin and RP ID, a stale
+  challenge, a failed attempt consuming the challenge, replay in another
+  session, counter regression, reauthentication for adding a passkey, exclusion
+  of existing credentials, refusal to remove the last factor, removal after an
+  authenticator exists, both sign-in paths on one account, the QR/SVG output and
+  the relying-party validation.
+- `python -m pytest -q` – **732 passed, 58 skipped, 1 failed**. The single
+  failure is the pre-existing Windows-only backup-directory permission check in
+  `tests/test_migration.py` (also fails at the previous commit).
+- `node --test tests/test_passkeys.mjs tests/test_i18n.mjs tests/test_theme.mjs
+  tests/test_security_browser.mjs` – **21 passed**, including five new jsdom
+  cases (option decoding, assertion serialization, cancellation, server errors,
+  hidden block without WebAuthn, enrollment payload) and the existing template
+  translation check for the new labels.
+- Browser fixtures: `layout` – **17/17**, `selection` – **16/16**.
+
+Not executed: a real iPhone/Safari Face ID ceremony, Windows Hello, a Chromium
+virtual-authenticator run, a MySQL in-place upgrade of an existing installation,
+and a deployment with rewritten Host/scheme. Those remain device or deployment
+checks; the actual Face ID prompt can only be confirmed by the account owner on
+the device.
+
 ## Selectable chat palette and conversation names in the tab – 2026-12-18
 
 **Chat palette.** Your own turns and the assistant's answers were told apart only
@@ -196,9 +273,9 @@ MySQL; the SQLite importer treats the new column as optional.
 Removing or replacing the authenticator reauthenticates with the password and a
 live code. Removal is refused while no other factor exists, so the portal cannot
 fall back to passwords. The local `reset-mfa` CLI command clears every factor
-and the account's browser sessions as the recovery path. WebAuthn passkeys are
-the planned second enrollment option; the credential table and the security
-page are prepared, but this entry does not claim passkey support.
+and the account's browser sessions as the recovery path. WebAuthn passkeys were
+not part of this change; the credential table and the security page were
+prepared then and passkey support followed on 2026-12-18 (see above).
 
 Executed on Windows (Python 3.11 virtual environment, Node 24.14.1):
 `python -m pytest -q tests/test_mfa.py` – **13 passed** (RFC 6238 reference

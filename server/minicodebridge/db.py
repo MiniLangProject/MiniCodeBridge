@@ -547,6 +547,105 @@ def verify_second_factor(user_id: str, code: str, at: int | None = None) -> str 
     return None
 
 
+def passkey_identifier(credential_id: str) -> str:
+    """Return the primary key for a credential without storing it twice."""
+    return hashlib.sha256(("minicodebridge-passkey:" + credential_id).encode("utf-8")).hexdigest()
+
+
+def passkey_credentials(user_id: str):
+    """List an account's passkeys in enrollment order."""
+    return get_db().execute(
+        "SELECT * FROM webauthn_credentials WHERE user_id=? ORDER BY created_at,id_hash",
+        (user_id,),
+    ).fetchall()
+
+
+def passkey_credential(credential_id: str):
+    """Resolve the account and key material behind one credential id."""
+    if not isinstance(credential_id, str) or not credential_id or len(credential_id) > 1400:
+        return None
+    return get_db().execute(
+        "SELECT * FROM webauthn_credentials WHERE id_hash=?",
+        (passkey_identifier(credential_id),),
+    ).fetchone()
+
+
+def passkey_add(user_id: str, credential_id: str, public_key: str, sign_count: int,
+                name: str, transports="") -> None:
+    """Store a verified credential and mark the account as enrolled."""
+    if not isinstance(credential_id, str) or not 16 <= len(credential_id) <= 1400:
+        raise ValueError("The passkey identifier is invalid.")
+    if not isinstance(public_key, str) or not 16 <= len(public_key) <= 4096:
+        raise ValueError("The passkey key is invalid.")
+    label = " ".join(str(name or "").split())[:80] or "Passkey"
+    known = {"usb", "nfc", "ble", "smart-card", "internal", "cable", "hybrid"}
+    if isinstance(transports, str):
+        transports = transports.split(",")
+    transport_text = ",".join(
+        item for item in dict.fromkeys(transports or []) if isinstance(item, str) and item in known
+    )[:120]
+    connection = get_db()
+    try:
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """INSERT INTO webauthn_credentials
+                   (id_hash,user_id,credential_id,public_key,sign_count,name,transports,created_at,last_used_at)
+                   VALUES(?,?,?,?,?,?,?,?,NULL)""",
+                (passkey_identifier(credential_id), user_id, credential_id,
+                 public_key, max(0, int(sign_count or 0)), label, transport_text, now()),
+            )
+    except INTEGRITY_ERRORS as exc:
+        raise ValueError("This passkey is already registered.") from exc
+    refresh_mfa_enrollment(user_id)
+
+
+def passkey_used(credential_id: str, sign_count: int, at: int | None = None) -> None:
+    """Record one successful assertion without accepting a replayed counter."""
+    value = max(0, int(sign_count or 0))
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT sign_count FROM webauthn_credentials WHERE id_hash=?",
+            (passkey_identifier(credential_id),),
+        ).fetchone()
+        if row is None:
+            raise ValueError("This passkey is not registered.")
+        if value < int(row["sign_count"]):
+            raise ValueError("The passkey counter went backwards.")
+        connection.execute(
+            "UPDATE webauthn_credentials SET sign_count=?,last_used_at=? WHERE id_hash=?",
+            (value, now() if at is None else at, passkey_identifier(credential_id)),
+        )
+
+
+def passkey_remove(user_id: str, credential_id: str) -> None:
+    """Delete one of the account's passkeys, never the last factor."""
+    connection = get_db()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT 1 FROM webauthn_credentials WHERE user_id=? AND id_hash=?",
+            (user_id, passkey_identifier(credential_id)),
+        ).fetchone()
+        if row is None:
+            raise ValueError("This passkey is not registered.")
+        authenticated = connection.execute(
+            "SELECT 1 FROM user_totp WHERE user_id=? AND confirmed_at IS NOT NULL", (user_id,),
+        ).fetchone()
+        remaining = connection.execute(
+            "SELECT COUNT(*) AS total FROM webauthn_credentials WHERE user_id=?", (user_id,),
+        ).fetchone()["total"]
+        if authenticated is None and int(remaining) <= 1:
+            raise ValueError("Add another factor before removing the last passkey.")
+        connection.execute(
+            "DELETE FROM webauthn_credentials WHERE user_id=? AND id_hash=?",
+            (user_id, passkey_identifier(credential_id)),
+        )
+    refresh_mfa_enrollment(user_id)
+
+
 def refresh_mfa_enrollment(user_id: str) -> None:
     """Keep the users flag in sync with at least one confirmed second factor."""
     connection = get_db()

@@ -31,6 +31,13 @@
         <input id="password" name="password" type="password" autocomplete="current-password" required>
         <button class="button primary wide" type="submit" data-i18n="Sign in">{{ _("Sign in") }}</button>
       </form>
+      <div data-passkey-block hidden>
+        <p class="login-divider" aria-hidden="true"><span data-i18n="or">{{ _("or") }}</span></p>
+        <button type="button" class="button secondary wide" data-passkey-login data-i18n="Sign in with a passkey">{{ _("Sign in with a passkey") }}</button>
+        <p class="muted small" data-i18n="Face ID, Touch ID or the device PIN; no password required.">{{ _("Face ID, Touch ID or the device PIN; no password required.") }}</p>
+        <p class="notice notice-error" data-passkey-status role="alert" aria-live="polite" hidden></p>
+      </div>
+      <script type="module" src="{{ url_for('static', filename='passkeys.mjs') }}"></script>
       <form method="get" action="/login" class="login-preferences" data-preferences-form>
         <div class="display-preferences">
           <label class="preference-control"><span data-i18n="Language">{{ _("Language") }}</span><select data-language-select name="lang" data-i18n-aria-label="Language" aria-label="{{ _("Language") }}"><option value="en"{% if ui_language == 'en' %} selected{% endif %}>English</option><option value="de"{% if ui_language == 'de' %} selected{% endif %}>Deutsch</option></select></label>
